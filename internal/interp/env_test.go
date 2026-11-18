@@ -76,7 +76,7 @@ func TestEnvSetMutatesOuterBinding(t *testing.T) {
 		t.Errorf("outer x = %v after inner Set; want 2", v)
 	}
 	// No local binding was created on the way.
-	if _, local := inner.vars["x"]; local {
+	if inner.hasLocal("x") {
 		t.Error("Set created a binding in the inner scope; it must mutate in place")
 	}
 }

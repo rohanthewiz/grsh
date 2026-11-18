@@ -15,61 +15,20 @@ import (
 
 // evalExpr evaluates an expression to its values (calls and __capture are
 // natively multi-valued).
+//
+// Only three kinds of expression can yield more than one value -- a call,
+// a type assertion in comma-ok position, and a parenthesised one of those
+// -- and only those are evaluated here. Everything else has exactly one
+// value and is evaluated by eval1, which returns it directly; this
+// function merely wraps that value for the callers that want the slice
+// form. The split exists for allocation: see eval1.
 func (in *Interp) evalExpr(env *Env, e ast.Expr) ([]Value, error) {
 	switch n := e.(type) {
-	case *ast.BasicLit:
-		v, err := in.basicLit(n)
-		return []Value{v}, err
-
-	case *ast.Ident:
-		if v, ok := env.Get(n.Name); ok {
-			return []Value{v}, nil
-		}
-		switch n.Name {
-		case "true":
-			return []Value{true}, nil
-		case "false":
-			return []Value{false}, nil
-		case "nil":
-			return []Value{nil}, nil
-		}
-		return nil, in.errAt(n, "undefined: "+n.Name)
-
 	case *ast.ParenExpr:
-		return in.evalExpr(env, n.X)
-
-	case *ast.UnaryExpr:
-		v, err := in.eval1(env, n.X)
-		if err != nil {
-			return nil, err
-		}
-		out, err := in.unaryOp(n, n.Op, v)
-		return []Value{out}, err
-
-	case *ast.BinaryExpr:
-		return in.evalBinary(env, n)
+		return in.evalExpr(env, n.X) // (f()) is as multi-valued as f()
 
 	case *ast.CallExpr:
 		return in.evalCall(env, n)
-
-	case *ast.SelectorExpr:
-		v, err := in.evalSelector(env, n)
-		return []Value{v}, err
-
-	case *ast.IndexExpr:
-		v, err := in.evalIndex(env, n)
-		return []Value{v}, err
-
-	case *ast.SliceExpr:
-		v, err := in.evalSlice(env, n)
-		return []Value{v}, err
-
-	case *ast.CompositeLit:
-		v, err := in.evalComposite(env, n)
-		return []Value{v}, err
-
-	case *ast.FuncLit:
-		return []Value{&Closure{Fn: n, Env: env}}, nil
 
 	case *ast.TypeAssertExpr:
 		if n.Type == nil {
@@ -104,13 +63,106 @@ func (in *Interp) evalExpr(env *Env, e ast.Expr) ([]Value, error) {
 		return []Value{d.Zero(), false}, nil
 
 	default:
-		return nil, in.errAt(e, fmt.Sprintf("%T expression is not supported yet", e))
+		// Every remaining kind is single-valued (or unsupported, which
+		// eval1 reports).
+		v, err := in.eval1(env, e)
+		if err != nil {
+			return nil, err
+		}
+		return []Value{v}, nil
 	}
+}
+
+// singleValued reports whether e is a kind of expression that always
+// yields exactly one value, whatever it evaluates to -- i.e. everything
+// except a call, a type assertion, and a parenthesised expression (which
+// may wrap either). Callers use it to decide whether the multi-value
+// assignment rules can possibly apply.
+func singleValued(e ast.Expr) bool {
+	switch e.(type) {
+	case *ast.Ident, *ast.BasicLit, *ast.BinaryExpr, *ast.UnaryExpr,
+		*ast.SelectorExpr, *ast.IndexExpr, *ast.SliceExpr,
+		*ast.CompositeLit, *ast.FuncLit:
+		return true
+	}
+	return false
 }
 
 // eval1 evaluates to exactly one value (extra values, e.g. the error from
 // $(...), are dropped in single-value contexts).
+//
+// This is the evaluator's hot path, and it is written to return the value
+// DIRECTLY rather than through evalExpr's []Value. That used to be the
+// other way round -- eval1 called evalExpr and unwrapped -- which meant
+// every identifier read, every literal and every operator allocated a
+// one-element slice just to carry its result one frame up:
+//
+//	sum = sum + i     Ident, Ident, BinaryExpr  -> 3 slices
+//	i < n             Ident, Ident, BinaryExpr  -> 3 slices
+//	i++               Ident                     -> 1 slice
+//
+// Seven of the ten allocations a plain counting loop made per iteration
+// were those slices, and a quarter of its time was the garbage collector
+// clearing them away. The kinds below cannot be multi-valued, so nothing
+// is lost by answering them here; the multi-valued kinds fall through to
+// evalExpr exactly as before.
 func (in *Interp) eval1(env *Env, e ast.Expr) (Value, error) {
+	switch n := e.(type) {
+	case *ast.Ident:
+		if v, ok := env.Get(n.Name); ok {
+			return v, nil
+		}
+		switch n.Name {
+		case "true":
+			return true, nil
+		case "false":
+			return false, nil
+		case "nil":
+			return nil, nil
+		}
+		return nil, in.errAt(n, "undefined: "+n.Name)
+
+	case *ast.BasicLit:
+		return in.literal(n)
+
+	case *ast.ParenExpr:
+		// In a single-value context the parentheses are transparent, and
+		// recursing keeps `(a + b)` on this path instead of sending it
+		// through evalExpr for the sake of a wrapper node.
+		return in.eval1(env, n.X)
+
+	case *ast.BinaryExpr:
+		return in.evalBinary(env, n)
+
+	case *ast.UnaryExpr:
+		v, err := in.eval1(env, n.X)
+		if err != nil {
+			return nil, err
+		}
+		return in.unaryOp(n, n.Op, v)
+
+	case *ast.SelectorExpr:
+		return in.evalSelector(env, n)
+
+	case *ast.IndexExpr:
+		return in.evalIndex(env, n)
+
+	case *ast.SliceExpr:
+		return in.evalSlice(env, n)
+
+	case *ast.CompositeLit:
+		return in.evalComposite(env, n)
+
+	case *ast.FuncLit:
+		return &Closure{Fn: n, Env: env, src: in.src}, nil
+
+	case *ast.CallExpr, *ast.TypeAssertExpr:
+		// Multi-valued kinds: evaluated below, first value kept.
+
+	default:
+		return nil, in.errAt(e, fmt.Sprintf("%T expression is not supported yet", e))
+	}
+
 	vals, err := in.evalExpr(env, e)
 	if err != nil {
 		return nil, err
@@ -137,6 +189,51 @@ func (in *Interp) evalBool(env *Env, e ast.Expr) (bool, error) {
 		return false, in.errAt(e, fmt.Sprintf("condition must be bool, got %s", valTypeName(v)))
 	}
 	return b, nil
+}
+
+// litCacheMax bounds a unit's literal cache. A hand-written unit has a
+// few dozen literals and never comes near it; the bound is for {expr}
+// fragments, which are re-parsed into fresh nodes whenever the fragment
+// cache is cleared (see exprCacheMax) and would otherwise leave their old
+// nodes pinned here for the life of the unit. Like that cache it is
+// cleared wholesale: the steady state is small and a hit rate near 1.
+const litCacheMax = 4096
+
+// literal returns a literal's value, parsing its text at most once per
+// unit.
+//
+// basicLit converts the SOURCE TEXT of a literal -- strconv.ParseInt for
+// `10`, strconv.Unquote for `"hello"` -- and it used to run on every
+// evaluation, so a literal inside a loop was re-parsed each time round,
+// and a string literal allocated a fresh copy of itself each time as
+// well. The value of a literal never changes, and the values are
+// immutable scalars, so one parse can be shared by every evaluation.
+//
+// The cache lives on the source (the unit the node was parsed from)
+// rather than on the interpreter. Keyed by node pointer, an
+// interpreter-wide map would pin the AST of every input a long REPL
+// session had ever evaluated; on the source it is collected with the
+// unit, which lives exactly as long as some closure still needs its
+// nodes.
+func (in *Interp) literal(n *ast.BasicLit) (Value, error) {
+	src := in.src
+	if src == nil {
+		return in.basicLit(n) // no unit to cache on (a bare test harness)
+	}
+	if v, ok := src.lits[n]; ok {
+		return v, nil
+	}
+	v, err := in.basicLit(n)
+	if err != nil {
+		return nil, err
+	}
+	if src.lits == nil {
+		src.lits = make(map[*ast.BasicLit]Value, 8)
+	} else if len(src.lits) >= litCacheMax {
+		clear(src.lits)
+	}
+	src.lits[n] = v
+	return v, nil
 }
 
 func (in *Interp) basicLit(n *ast.BasicLit) (Value, error) {
@@ -169,7 +266,10 @@ func (in *Interp) basicLit(n *ast.BasicLit) (Value, error) {
 	return nil, in.errAt(n, "unsupported literal "+n.Value)
 }
 
-func (in *Interp) evalBinary(env *Env, n *ast.BinaryExpr) ([]Value, error) {
+// evalBinary evaluates a binary expression to its one value. (It returned
+// a one-element slice until eval1 stopped going through evalExpr; a
+// binary expression has never had more than one.)
+func (in *Interp) evalBinary(env *Env, n *ast.BinaryExpr) (Value, error) {
 	// Short-circuit logic.
 	if n.Op == token.LAND || n.Op == token.LOR {
 		l, err := in.evalBool(env, n.X)
@@ -177,10 +277,13 @@ func (in *Interp) evalBinary(env *Env, n *ast.BinaryExpr) ([]Value, error) {
 			return nil, err
 		}
 		if (n.Op == token.LAND && !l) || (n.Op == token.LOR && l) {
-			return []Value{l}, nil
+			return l, nil
 		}
 		r, err := in.evalBool(env, n.Y)
-		return []Value{r}, err
+		if err != nil {
+			return nil, err
+		}
+		return r, nil
 	}
 	x, err := in.eval1(env, n.X)
 	if err != nil {
@@ -190,8 +293,7 @@ func (in *Interp) evalBinary(env *Env, n *ast.BinaryExpr) ([]Value, error) {
 	if err != nil {
 		return nil, err
 	}
-	v, err := in.binaryOp(n, n.Op, x, y)
-	return []Value{v}, err
+	return in.binaryOp(n, n.Op, x, y)
 }
 
 func (in *Interp) unaryOp(n ast.Node, op token.Token, v Value) (Value, error) {
@@ -208,6 +310,16 @@ func (in *Interp) unaryOp(n ast.Node, op token.Token, v Value) (Value, error) {
 		}
 		if f, ok := toF64(v); ok {
 			return -f, nil
+		}
+		// A named numeric (`-d` on a time.Duration) negates in its own
+		// type; see namedNumericOp for why these need reflection.
+		if rv := reflect.ValueOf(v); v != nil && rv.Type().PkgPath() != "" {
+			switch classOf(rv.Kind()) {
+			case intClass:
+				return reflect.ValueOf(-reflectI64(rv)).Convert(rv.Type()).Interface(), nil
+			case floatClass:
+				return reflect.ValueOf(-rv.Float()).Convert(rv.Type()).Interface(), nil
+			}
 		}
 		return nil, in.errAt(n, fmt.Sprintf("operator - requires a number, got %s", valTypeName(v)))
 	case token.ADD:
@@ -272,6 +384,15 @@ func (in *Interp) binaryOp(n ast.Node, op token.Token, x, y Value) (Value, error
 		return floatOp(in, n, op, xf, yf)
 	}
 
+	// Named numeric types (time.Duration, time.Month, os.FileMode, ...).
+	// Placed after the builtin-kind paths above so those never pay for the
+	// reflection, and before the fallback equality below, which would
+	// otherwise answer `d == 0` with false for comparing a Duration to an
+	// int by dynamic type.
+	if v, handled, err := in.namedNumericOp(n, op, x, y); handled {
+		return v, err
+	}
+
 	// Script structs compare FIELD-WISE, so they have to be intercepted
 	// before the fallback below -- a *StructVal is a pointer, and the
 	// fallback's `x == y` would compare two identities and call every
@@ -302,6 +423,124 @@ func (in *Interp) binaryOp(n ast.Node, op token.Token, x, y Value) (Value, error
 	// the message is meant to describe the script's own values.
 	return nil, in.errAt(n, fmt.Sprintf("operator %s is not defined on %s and %s",
 		op, valTypeName(x), valTypeName(y)))
+}
+
+// numClass sorts a reflect.Kind into the two arithmetic families grsh
+// computes in. Unsigned kinds ride in the integer family, as they do in
+// toI64 -- the interpreter's integers are int64 throughout.
+type numClass uint8
+
+const (
+	notNumeric numClass = iota
+	intClass
+	floatClass
+)
+
+func classOf(k reflect.Kind) numClass {
+	switch k {
+	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
+		reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64, reflect.Uintptr:
+		return intClass
+	case reflect.Float32, reflect.Float64:
+		return floatClass
+	}
+	return notNumeric
+}
+
+// namedNumericOp implements arithmetic, comparison and bit operations when
+// at least one operand is a NAMED numeric type -- one declared in a
+// package, like time.Duration -- which the type switches in toI64/toF64
+// cannot see (a Duration is not an int64 to a type switch, only to
+// reflection). Before this, every one of these failed with "operator * is
+// not defined on int and time.Duration":
+//
+//	time.Sleep(2 * time.Second)
+//	time.Second / 100
+//	time.Since(start) < time.Second
+//	d == 0
+//
+// handled is false when neither operand is such a type; the caller's
+// ordinary paths and its fallback equality then apply untouched.
+//
+// The result type follows Go where Go has an answer, and is deliberately
+// more permissive where grsh cannot tell what Go would need to know:
+//
+//	Duration op Duration   -> Duration   (Go: same)
+//	Duration op 2          -> Duration   (Go: same, 2 is an untyped const)
+//	Duration op n  (n int) -> Duration   (Go: compile error)
+//	1.5 * Duration         -> Duration   (Go: error, 1.5 truncates)
+//	Duration op Month      -> error      (Go: same -- mismatched types)
+//
+// grsh has no untyped constants: by the time a literal reaches here it is
+// a plain int or float64, indistinguishable from a variable holding one.
+// Rejecting `d * n` to match Go would therefore also reject `d * 2`, so
+// the builtin operand adopts the named operand's type in both cases. A
+// float against an integer-kinded named type is computed in float64 and
+// then converted, which is what makes `1.5 * time.Second` a second and a
+// half rather than an error or a silently truncated one second.
+//
+// Comparisons return bool; everything else is converted back to the named
+// type so the value keeps its methods (`(2 * time.Second).String()`) and
+// still satisfies a parameter of that type at the reflect boundary.
+func (in *Interp) namedNumericOp(n ast.Node, op token.Token, x, y Value) (Value, bool, error) {
+	if x == nil || y == nil {
+		return nil, false, nil
+	}
+	xv, yv := reflect.ValueOf(x), reflect.ValueOf(y)
+	xc, yc := classOf(xv.Kind()), classOf(yv.Kind())
+	if xc == notNumeric || yc == notNumeric {
+		return nil, false, nil
+	}
+	// PkgPath is empty for every predeclared type and set for every type
+	// declared in a package, which is exactly the builtin/named split.
+	xt, yt := xv.Type(), yv.Type()
+	xNamed, yNamed := xt.PkgPath() != "", yt.PkgPath() != ""
+	var rt reflect.Type
+	switch {
+	case xNamed && yNamed:
+		if xt != yt {
+			return nil, true, in.errAt(n, fmt.Sprintf("mismatched types %s and %s for operator %s", xt, yt, op))
+		}
+		rt = xt
+	case xNamed:
+		rt = xt
+	case yNamed:
+		rt = yt
+	default:
+		return nil, false, nil // two builtin kinds: not this function's business
+	}
+
+	// Compute in the wider family, then bring the answer home.
+	var out Value
+	var err error
+	if xc == intClass && yc == intClass {
+		out, err = intOp(in, n, op, reflectI64(xv), reflectI64(yv))
+	} else {
+		out, err = floatOp(in, n, op, reflectF64(xv), reflectF64(yv))
+	}
+	if err != nil {
+		return nil, true, err
+	}
+	if _, isBool := out.(bool); isBool {
+		return out, true, nil // a comparison's answer has no type to restore
+	}
+	return reflect.ValueOf(out).Convert(rt).Interface(), true, nil
+}
+
+// reflectI64 reads an integer-kinded value of any width or signedness.
+func reflectI64(v reflect.Value) int64 {
+	if v.CanInt() {
+		return v.Int()
+	}
+	return int64(v.Uint())
+}
+
+// reflectF64 reads any numeric-kinded value as a float64.
+func reflectF64(v reflect.Value) float64 {
+	if v.CanFloat() {
+		return v.Float()
+	}
+	return float64(reflectI64(v))
 }
 
 func intOp(in *Interp, n ast.Node, op token.Token, x, y int64) (Value, error) {
@@ -515,6 +754,28 @@ func (in *Interp) assign(env *Env, as *ast.AssignStmt) error {
 			return err
 		}
 		return in.setLValue(env, as.Lhs[0], nv)
+	}
+
+	// One target, one single-valued source: `x := y + 1`, `s = s + i`.
+	// This is most assignments, and none of assignRHS's rules can apply to
+	// it -- they concern calls, comma-ok and multi-value spreading -- so
+	// it is answered here without building the []Value those rules need.
+	if len(as.Lhs) == 1 && len(as.Rhs) == 1 && singleValued(as.Rhs[0]) {
+		v, err := in.eval1(env, as.Rhs[0])
+		if err != nil {
+			return err
+		}
+		if as.Tok != token.DEFINE {
+			return in.setLValue(env, as.Lhs[0], v)
+		}
+		id, ok := as.Lhs[0].(*ast.Ident)
+		if !ok {
+			return in.errAt(as.Lhs[0], ":= target must be an identifier")
+		}
+		if id.Name != "_" {
+			env.Define(id.Name, copyOnStore(v)) // see the general case below
+		}
+		return nil
 	}
 
 	vals, err := in.assignRHS(env, as)
@@ -1962,6 +2223,7 @@ func (in *Interp) evalDecl(env *Env, ds *ast.DeclStmt) error {
 }
 
 func (in *Interp) evalSwitch(env *Env, n *ast.SwitchStmt) (control, error) {
+	label := in.takeLabel() // before Init or Tag can run a loop; see evalFor
 	// As with if: this scope carries `switch x := f(); x` and nothing
 	// else, since a case expression cannot declare. The per-case body
 	// scope in runCaseBody is a separate matter and stays -- a CaseClause
@@ -2010,17 +2272,19 @@ func (in *Interp) evalSwitch(env *Env, n *ast.SwitchStmt) (control, error) {
 				match = b
 			}
 			if match {
-				return in.runCaseBody(scope, cc)
+				return in.runCaseBody(scope, cc, label)
 			}
 		}
 	}
 	if deflt != nil {
-		return in.runCaseBody(scope, deflt)
+		return in.runCaseBody(scope, deflt, label)
 	}
 	return control{}, nil
 }
 
-func (in *Interp) runCaseBody(env *Env, cc *ast.CaseClause) (control, error) {
+// runCaseBody runs one case's statements. label is the enclosing switch's
+// own label ("" if it has none), which decides whose a labeled break is.
+func (in *Interp) runCaseBody(env *Env, cc *ast.CaseClause, label string) (control, error) {
 	scope := NewEnv(env)
 	for _, s := range cc.Body {
 		ctl, err := in.evalStmt(scope, s)
@@ -2029,9 +2293,15 @@ func (in *Interp) runCaseBody(env *Env, cc *ast.CaseClause) (control, error) {
 		}
 		switch ctl.kind {
 		case ctlBreak:
-			return control{}, nil // break leaves the switch
+			// A plain break, or one naming this switch, leaves the
+			// switch. One naming an enclosing loop is that loop's: the
+			// common `break outer` from inside a switch inside a loop.
+			if ctl.passes(label) {
+				return ctl, nil
+			}
+			return control{}, nil
 		case ctlReturn, ctlContinue:
-			return ctl, nil
+			return ctl, nil // continue is never a switch's to handle
 		}
 	}
 	return control{}, nil

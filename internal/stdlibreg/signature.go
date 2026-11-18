@@ -49,6 +49,14 @@ func Signature(pkg, sym string) (string, bool) {
 		v = bind(io.Discard, io.Discard)
 	}
 
+	// A registered TYPE (time.Duration) is stored as its reflect.Type, and
+	// describing that value like any other would print reflection's own
+	// internals. In Go a call on a type is a conversion, so that is how the
+	// hint line shows it: `time.Duration(x) — type, underlying int64`.
+	if rt, isType := v.(reflect.Type); isType {
+		return pkg + "." + sym + "(x) — type, underlying " + rt.Kind().String(), true
+	}
+
 	t := reflect.TypeOf(v)
 	if t == nil {
 		// A registry entry holding an untyped nil: it exists, but there is

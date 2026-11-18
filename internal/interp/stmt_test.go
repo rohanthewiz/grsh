@@ -245,15 +245,22 @@ case 2:
 //
 // These pin the surface: each is a construct a user might reasonably
 // reach for, and each must fail with a message that says so rather than
-// misbehaving quietly. A labeled break is the one that matters most --
-// if labels ever parsed while BranchStmt kept ignoring the label, a
-// `break outer` would silently leave only the inner loop.
+// misbehaving quietly.
+//
+// Labels used to head this list, with the note that "if labels ever
+// parsed while BranchStmt kept ignoring the label, a `break outer` would
+// silently leave only the inner loop". That is what was happening in real
+// scripts all along, by a route this harness could not see: it feeds the
+// evaluator directly, and in the full pipeline the CLASSIFIER took the
+// `outer:` line for a shell command, so no LabeledStmt ever arrived here
+// to be refused -- while the `break outer` under it did, and was run as a
+// plain break. Labels are implemented now; see label_test.go, and
+// testdata/scripts/labels.grsh for the same thing through every stage.
 
 func TestUnsupportedStatementsReportThemselves(t *testing.T) {
 	tests := []struct {
 		name, src string
 	}{
-		{"labeled statement", "outer:\nfor i := 0; i < 1; i++ {\n}"},
 		{"goto", "goto done\ndone:\nfmt.Println(1)"},
 		{"go statement", "go fmt.Println(1)"},
 		{"select", "select {\n}"},

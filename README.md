@@ -184,7 +184,8 @@ Run any script with `--explain` to see each line's decision and rule.
 - `$VAR` never word-splits (zsh-like); `$(cmd)` output does (unquoted).
 - `{expr}` interpolation produces exactly one word for a string; use a
   `[]string` to splice multiple argv words.
-- `$?` is spelled `status()`; `set -e` is `errexit(true)`.
+- From Go, `$?` is spelled `status()` (or `ok()`); in a shell word
+  `$?`, `$$` and `$!` expand as in bash. `set -e` is `errexit(true)`.
 - `FOO=bar cmd` sets a per-command environment (like bash); bare
   `FOO=bar` is rejected — variables are Go (`FOO := "bar"`) or
   environment (`export FOO=bar`).

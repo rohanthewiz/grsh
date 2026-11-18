@@ -70,9 +70,16 @@ var loopShapes = []struct {
 		// BlockStmt handler, plus the arithmetic's boxing. It costs a
 		// single allocation because nothing is declared into it and the
 		// map is deferred.
+		//
+		// What is left at 3 is exactly that scope and the two boxed ints
+		// (`s + i` and `i++`, each a fresh int once past 255). The other
+		// eight were not doing anything: seven were one-element []Value
+		// slices that evalExpr built to return a single value, and one
+		// was the loop bound's literal being re-parsed and re-boxed every
+		// time round. See eval1 and Interp.literal.
 		name:   "plain",
 		body:   func(n int) string { return fmt.Sprintf("s := 0\nfor i := 0; i < %d; i++ {\n\ts = s + i\n}", n) },
-		allocs: 11,
+		allocs: 3,
 	},
 	{
 		// A nested if now costs only its own body scope. Before the
@@ -83,18 +90,26 @@ var loopShapes = []struct {
 		body: func(n int) string {
 			return fmt.Sprintf("s := 0\nfor i := 0; i < %d; i++ {\n\tif i > 0 {\n\t\ts = s + i\n\t}\n}", n)
 		},
-		allocs: 15,
+		allocs: 4,
 	},
 	{
 		// range keeps its per-iteration scope: `:= v` declares into it,
 		// and that scope is what gives each closure its own v. So this
 		// shape moved least -- one allocation, from the body block's
 		// deferred map.
+		//
+		// It also moved least when the result slices came out (10 to 7):
+		// its per-iteration cost is the scope, the map and the cell for
+		// v, none of which were ever slices.
+		//
+		// The map and the cell are what moved it next (7 to 5): a scope's
+		// bindings are a slice with the values inline now, so declaring v
+		// is one backing array rather than a map plus a separate cell.
 		name: "range",
 		body: func(n int) string {
 			return fmt.Sprintf("xs := make([]int, %d)\ns := 0\nfor _, v := range xs {\n\ts = s + v\n}", n)
 		},
-		allocs: 10,
+		allocs: 5,
 	},
 	{
 		// A closure call adds a call scope for the parameters, a frame,
@@ -111,7 +126,15 @@ var loopShapes = []struct {
 		body: func(n int) string {
 			return fmt.Sprintf("f := func(a int) int { return a + 1 }\ns := 0\nfor i := 0; i < %d; i++ {\n\ts = f(i)\n}", n)
 		},
-		allocs: 20,
+		// 20 until the single-value path: besides the result slices, a
+		// call rebuilt its flattened parameter list every time (now kept
+		// on the Closure). The 11 that remain are the call's real work --
+		// argument slice, parameter scope with its map and cell, frame,
+		// body scope, the returned []Value -- plus the loop's own three.
+		//
+		// 11 became 9 when the parameter scope's map and cell became one
+		// slice (see Env).
+		allocs: 9,
 	},
 	{
 		// The priced case for Go 1.22 clause variables: a func literal
@@ -126,7 +149,7 @@ var loopShapes = []struct {
 		body: func(n int) string {
 			return fmt.Sprintf("s := 0\nfor i := 0; i < %d; i++ {\n\tf := func() int { return i + 1 }\n\ts = f()\n}", n)
 		},
-		allocs: 23,
+		allocs: 11,
 	},
 }
 
@@ -179,10 +202,23 @@ func perIterationAllocs(t *testing.T, body func(n int) string) float64 {
 // baseline to be written down in the commit that earns it, next to the
 // cases in scope_test.go that say the semantics did not move with it.
 //
-// It has already done that job once. The counts below were 14 / 23 / 11 /
+// It has already done that job twice. The counts below were 14 / 23 / 11 /
 // 24 before the redundant Env wraps came out of evalFor, evalRange, the
 // if handler and evalSwitch, and before Env deferred its map to the first
 // Define. All four floors tripped; scope_test.go passed unchanged.
+//
+// They were then 11 / 15 / 10 / 20 / 23 until eval1 stopped routing every
+// single-valued expression through evalExpr's []Value, literals stopped
+// being re-parsed per evaluation, and a Closure started keeping its
+// flattened parameter list: 3 / 4 / 7 / 11 / 15 after that. All five
+// floors tripped; scope_test.go passed unchanged again, as it should --
+// nothing about scoping moved, only how a value travels one frame up.
+//
+// And 3 / 4 / 5 / 9 / 11 once a scope's bindings became a slice holding
+// its values inline instead of a map of separately allocated cells. Only
+// the three shapes that DECLARE something per iteration tripped that
+// time, which is the shape of the change: an empty scope cost one
+// allocation before and costs one now.
 //
 // These counts are marginal, and are higher than a naive
 // allocs-per-run divided by the trip count reports: the first 256

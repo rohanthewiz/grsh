@@ -188,6 +188,18 @@ func lookupVar(st *State, name string) ([]string, bool) {
 		return []string{strconv.Itoa(len(st.ScriptArgs))}, false
 	case "0":
 		return []string{st.ScriptName}, false
+	case "?":
+		// The status of the last pipeline to finish. Run records it after
+		// every and-or item, so `false; echo $?` sees 1 within one line.
+		return []string{strconv.Itoa(st.LastStatus)}, false
+	case "$":
+		return []string{strconv.Itoa(os.Getpid())}, false
+	case "!":
+		// Empty until a job has been launched, as in bash.
+		if pid := st.Jobs.LastPid(); pid != 0 {
+			return []string{strconv.Itoa(pid)}, false
+		}
+		return []string{""}, false
 	}
 	if len(name) == 1 && name[0] >= '1' && name[0] <= '9' {
 		n := int(name[0] - '1')

@@ -13,8 +13,58 @@ import (
 	"github.com/rohanthewiz/serr"
 )
 
+// source is the parse a piece of AST came from: the fileset its positions
+// index, and the column correction for the lines the transform rewrote.
+//
+// It exists because a script function outlives the input that defined it.
+// Every Run gets a fresh fileset (one per script, per sourced file, per
+// REPL input), and a token.Pos is only an offset into ITS fileset. So a
+// function defined in one unit and called from a later one has a body
+// whose positions mean nothing in the caller's fileset -- and at a prompt
+// that is every function, since each is defined in an earlier input than
+// the one that calls it. Errors raised inside them printed `:0:0:`.
+//
+//	unit 1   func boom(n int) int { return n / (n - n) }   <- body's Pos
+//	unit 2   boom(3)                                          index fset 1
+//
+// Each Closure therefore carries the source it was created under, and
+// callClosure installs it for the duration of the body (see there).
+//
+// A shared, session-long fileset would also keep positions valid, but a
+// FileSet never forgets a file: a host that evaluates in a loop would grow
+// it without bound. A per-unit fileset referenced from the closures that
+// need it is collected with them.
+type source struct {
+	fset *token.FileSet
+	// colFix maps (script line, emitted column) to the script's column;
+	// nil means the two agree (see transform.ColEdit).
+	colFix func(line, col int) int
+	// name is the unit's file name as given to the parser ("<eval>" for
+	// every REPL input, a path for a script). pos uses it to notice a
+	// position in a DIFFERENT unit that happens to share the running
+	// unit's name.
+	name string
+	// lits caches the value of each literal in this unit's AST, so its
+	// text is parsed once rather than on every evaluation. See
+	// Interp.literal for why it lives here.
+	lits map[*ast.BasicLit]Value
+}
+
 type Interp struct {
-	fset    *token.FileSet
+	fset *token.FileSet
+	// src is the source whose AST is currently being evaluated -- fset and
+	// its companions, as one pointer a Closure can hold. fset stays a
+	// field of its own because it is read on every position lookup and
+	// several tests install one directly; the two are changed together,
+	// by enter.
+	src *source
+	// run is the source of the Run in progress (the innermost one, when a
+	// `source` builtin nests them). It differs from src exactly while a
+	// closure from another unit is executing.
+	run *source
+	// label is the pending label of a LabeledStmt, in transit to the
+	// statement it names; see takeLabel.
+	label   string
 	sh      *shellexec.State
 	stdio   shellexec.Stdio
 	tab     []*shellparse.CmdList
@@ -46,6 +96,22 @@ type deferredCall struct {
 	node ast.Node
 	fn   Value
 	args []Value
+}
+
+// strayBranch reports a labeled break or continue that unwound all the
+// way out of a function body (or the script) without meeting the
+// statement it names. go/parser does not resolve labels, so this is the
+// only place a misspelled or out-of-scope one can be caught -- and it
+// must be: dropped silently, `break outre` would end the loops it passed
+// through and then carry on as if nothing had been asked.
+//
+// The unlabeled forms are left alone, as they always have been; a bare
+// `break` outside any loop is a no-op here rather than an error.
+func (in *Interp) strayBranch(at ast.Node, ctl control) error {
+	if (ctl.kind == ctlBreak || ctl.kind == ctlContinue) && ctl.label != "" {
+		return in.errAt(at, "label "+ctl.label+" is not defined on an enclosing for, range or switch")
+	}
+	return nil
 }
 
 func (in *Interp) pushFrame() *frame {
@@ -87,6 +153,42 @@ type Closure struct {
 	Name string
 	Fn   *ast.FuncLit
 	Env  *Env
+
+	// src is the parse Fn belongs to; nil for a closure built outside a
+	// Run (tests), which then evaluates under whatever is current.
+	src *source
+
+	// params is Fn's parameter list flattened to names, computed on the
+	// first call and kept. It depends only on Fn, which never changes,
+	// and rebuilding it was an allocation (more for several parameters,
+	// as the slice grew) on every call of every script function.
+	params      []param
+	paramsReady bool
+}
+
+// paramList returns the closure's flattened parameters, building them on
+// first use. Not synchronized: closures are only ever called from the
+// evaluator's goroutine.
+func (c *Closure) paramList() []param {
+	if !c.paramsReady {
+		c.params = flattenParams(c.Fn.Type.Params)
+		c.paramsReady = true
+	}
+	return c.params
+}
+
+// enter makes s the source positions are resolved against, returning the
+// previous one so the caller can restore it. The {expr} fragment cache is
+// keyed by text and line only and its entries hold positions in the
+// fileset they were parsed into, so it cannot be shared across sources:
+// the caller saves and restores in.exprCache alongside.
+func (in *Interp) enter(s *source) (prev *source) {
+	prev = in.src
+	in.src = s
+	if s != nil {
+		in.fset = s.fset
+	}
+	return prev
 }
 
 func (c *Closure) String() string {
@@ -108,6 +210,27 @@ const (
 type control struct {
 	kind ctlKind
 	vals []Value
+	// label names the statement a break or continue is aimed at; "" for
+	// the plain forms, which target the innermost loop (or switch).
+	label string
+}
+
+// takeLabel returns the label attached to the statement about to run and
+// clears it. A LabeledStmt sets in.label immediately before dispatching to
+// the for/range/switch it wraps, and that statement takes it first thing
+// -- so the label names exactly one statement and cannot leak into a loop
+// nested inside it, or into one that merely happens to run next.
+func (in *Interp) takeLabel() string {
+	l := in.label
+	in.label = ""
+	return l
+}
+
+// passes reports whether a break or continue is addressed to some OTHER
+// statement than the one named mine, and so must keep unwinding. An
+// unlabeled one is always for the innermost statement that can take it.
+func (c control) passes(mine string) bool {
+	return c.label != "" && c.label != mine
 }
 
 func New(sh *shellexec.State, stdio shellexec.Stdio, builtinFns map[string]any) *Interp {
@@ -151,12 +274,26 @@ func (in *Interp) AddTab(frags []*shellparse.CmdList) int {
 // and popped symmetrically, and the recursion limit counting across a
 // source is right -- those frames are genuinely on the stack.
 func (in *Interp) Run(fset *token.FileSet, f *ast.File) error {
-	outer, outerCache, outerChain := in.fset, in.exprCache, in.errChain
+	return in.RunUnit(fset, f, nil)
+}
+
+// RunUnit is Run with the transform's column correction attached: colFix
+// maps (script line, column in the emitted Go) to the script's own column,
+// so an error on a line the transform rewrote still points at the right
+// character. nil means the emitted columns are already the script's.
+func (in *Interp) RunUnit(fset *token.FileSet, f *ast.File, colFix func(line, col int) int) error {
+	outer, outerSrc, outerRun := in.fset, in.src, in.run
+	outerCache, outerChain := in.exprCache, in.errChain
 	defer func() {
-		in.fset, in.exprCache, in.errChain = outer, outerCache, outerChain
+		in.fset, in.src, in.run = outer, outerSrc, outerRun
+		in.exprCache, in.errChain = outerCache, outerChain
 	}()
 
-	in.fset = fset
+	unit := &source{fset: fset, colFix: colFix}
+	if tf := fset.File(f.Pos()); tf != nil {
+		unit.name = tf.Name()
+	}
+	in.fset, in.src, in.run = fset, unit, unit
 	in.exprCache = nil // fragment positions belong to the previous fset
 	in.errChain = ""   // nothing from a previous unit is in flight
 	var body *ast.BlockStmt
@@ -170,7 +307,7 @@ func (in *Interp) Run(fset *token.FileSet, f *ast.File) error {
 	}
 	for _, st := range body.List {
 		if name, fl, ok := topFuncAssign(st); ok {
-			in.globals.Define(name, &Closure{Name: name, Fn: fl, Env: in.globals})
+			in.globals.Define(name, &Closure{Name: name, Fn: fl, Env: in.globals, src: in.src})
 		}
 	}
 	in.pushFrame()
@@ -186,6 +323,10 @@ func (in *Interp) Run(fset *token.FileSet, f *ast.File) error {
 		}
 		if ctl.kind == ctlReturn {
 			break // top-level return ends the script
+		}
+		if err := in.strayBranch(st, ctl); err != nil {
+			runErr = err
+			break
 		}
 	}
 	return in.popFrame(runErr)
@@ -208,9 +349,38 @@ func topFuncAssign(st ast.Stmt) (string, *ast.FuncLit, bool) {
 	return id.Name, fl, true
 }
 
+// earlierPrefix marks a position that lies in a different unit from the
+// one being run but under the same file name. Only REPL inputs collide
+// that way -- every one of them is "<eval>" -- and there the distinction
+// matters: `<eval>:2:13` invites the reader (and the REPL's caret) to look
+// at line 2 of what they just typed, when the failure is on line 2 of the
+// function they defined some inputs ago. Script and sourced-file names are
+// unique, so their positions need no qualifier.
+const earlierPrefix = "earlier "
+
+// pos renders a node's position as file:line[:col], in the SCRIPT's
+// coordinates.
+//
+// Two corrections separate that from what go/token reports. The column is
+// passed through the unit's colFix, because the transform changes the
+// length of the lines it rewrites (see transform.ColEdit). And a column of
+// zero -- go/token's "unknown" -- is left off rather than printed: `:0`
+// reads as a real position that is simply wrong.
 func (in *Interp) pos(n ast.Node) string {
 	p := in.fset.Position(n.Pos())
-	return fmt.Sprintf("%s:%d:%d", p.Filename, p.Line, p.Column)
+	name, col := p.Filename, p.Column
+	if in.src != nil {
+		if in.src.colFix != nil {
+			col = in.src.colFix(p.Line, col)
+		}
+		if in.run != nil && in.src != in.run && name == in.run.name {
+			name = earlierPrefix + name
+		}
+	}
+	if col <= 0 {
+		return fmt.Sprintf("%s:%d", name, p.Line)
+	}
+	return fmt.Sprintf("%s:%d:%d", name, p.Line, col)
 }
 
 func (in *Interp) errAt(n ast.Node, msg string, kv ...string) error {
@@ -222,6 +392,18 @@ func (in *Interp) wrapAt(n ast.Node, err error, kv ...string) error {
 }
 
 func (in *Interp) evalStmt(env *Env, st ast.Stmt) (control, error) {
+	// The interrupt check. Every statement passes through here, so this
+	// is where a pending Ctrl+C becomes an error: straight-line code,
+	// loop bodies and function bodies are all covered by one test, and
+	// the cost on the path that matters is a single atomic load.
+	//
+	// Taking the request consumes it (see shellexec/interrupt.go). From
+	// here ErrInterrupted unwinds as an ordinary error, which is what lets
+	// each frame's deferred calls run on the way out instead of being
+	// stopped by the same flag at their own first statement.
+	if in.sh.Interrupted() && in.sh.TakeInterrupt() {
+		return control{}, shellexec.ErrInterrupted
+	}
 	switch n := st.(type) {
 	case *ast.EmptyStmt:
 		return control{}, nil
@@ -331,12 +513,32 @@ func (in *Interp) evalStmt(env *Env, st ast.Stmt) (control, error) {
 	case *ast.RangeStmt:
 		return in.evalRange(env, n)
 
+	case *ast.LabeledStmt:
+		// `outer:` followed by a loop or switch. The label rides to that
+		// statement in in.label; see takeLabel.
+		//
+		// Go also allows a label on any other statement (to break out of a
+		// labeled block, or as a goto target). Those are refused rather
+		// than ignored: a label that silently did nothing is the bug this
+		// case exists to fix -- `continue outer` used to run as a plain
+		// `continue`, on the inner loop, and print wrong answers.
+		switch n.Stmt.(type) {
+		case *ast.ForStmt, *ast.RangeStmt, *ast.SwitchStmt:
+			in.label = n.Label.Name
+			return in.evalStmt(env, n.Stmt)
+		}
+		return control{}, in.errAt(n, "label "+n.Label.Name+": a label is supported only on a for, range or switch statement")
+
 	case *ast.BranchStmt:
+		label := ""
+		if n.Label != nil {
+			label = n.Label.Name
+		}
 		switch n.Tok {
 		case token.BREAK:
-			return control{kind: ctlBreak}, nil
+			return control{kind: ctlBreak, label: label}, nil
 		case token.CONTINUE:
-			return control{kind: ctlContinue}, nil
+			return control{kind: ctlContinue, label: label}, nil
 		}
 		return control{}, in.errAt(n, n.Tok.String()+" is not supported yet")
 
@@ -434,6 +636,10 @@ func loopCaptures(n *ast.ForStmt) bool {
 }
 
 func (in *Interp) evalFor(env *Env, n *ast.ForStmt) (control, error) {
+	// Taken before anything else runs: Init or Cond may call a function
+	// containing loops of its own, and they must not see this one's label.
+	label := in.takeLabel()
+
 	// The clause scope holds the loop variable from `for i := 0; ...`. A
 	// condition-only or bare for declares nothing, so it needs no scope.
 	//
@@ -483,6 +689,15 @@ func (in *Interp) evalFor(env *Env, n *ast.ForStmt) (control, error) {
 		if i > 100_000_000 {
 			return control{}, in.errAt(n, "loop iteration limit exceeded")
 		}
+		// A loop with an EMPTY body runs no statements, so evalStmt's
+		// interrupt check never fires inside it: `for {}` and
+		// `for !ready() {}` would spin unstoppably. Checking at the head
+		// covers them. (The iteration limit above predates interruption
+		// and was the only way out of such a loop; it stays as the
+		// backstop for sessions with no keyboard to press Ctrl+C on.)
+		if in.sh.Interrupted() && in.sh.TakeInterrupt() {
+			return control{}, shellexec.ErrInterrupted
+		}
 
 		// iter parents to env rather than to scope because it re-declares
 		// everything scope holds: scope is built fresh and only Init runs
@@ -522,10 +737,28 @@ func (in *Interp) evalFor(env *Env, n *ast.ForStmt) (control, error) {
 		if err != nil {
 			return control{}, err
 		}
+		// A labeled break or continue aimed at an ENCLOSING statement is
+		// not this loop's to act on: it leaves the loop like a return
+		// does and keeps unwinding until the statement that owns the
+		// label takes it.
+		//
+		//	outer:
+		//	for ... {            <- owns "outer": acts on it
+		//	    for ... {        <- sees `continue outer`, passes it up
+		//	        continue outer
+		//
+		// An unlabeled one, or one carrying this loop's own label, is
+		// handled here exactly as before.
 		if ctl.kind == ctlBreak {
+			if ctl.passes(label) {
+				return ctl, nil
+			}
 			break
 		}
 		if ctl.kind == ctlReturn {
+			return ctl, nil
+		}
+		if ctl.kind == ctlContinue && ctl.passes(label) {
 			return ctl, nil
 		}
 
@@ -543,6 +776,7 @@ func (in *Interp) evalFor(env *Env, n *ast.ForStmt) (control, error) {
 }
 
 func (in *Interp) evalRange(env *Env, n *ast.RangeStmt) (control, error) {
+	label := in.takeLabel() // before n.X is evaluated; see evalFor
 	x, err := in.eval1(env, n.X)
 	if err != nil {
 		return control{}, err
@@ -585,7 +819,17 @@ func (in *Interp) evalRange(env *Env, n *ast.RangeStmt) (control, error) {
 		}
 		switch ctl.kind {
 		case ctlBreak:
+			// Stop iterating either way; a break labeled for an outer
+			// statement is additionally handed back so it keeps going.
+			if ctl.passes(label) {
+				ret = ctl
+			}
 			return false, nil
+		case ctlContinue:
+			if ctl.passes(label) {
+				ret = ctl
+				return false, nil
+			}
 		case ctlReturn:
 			ret = ctl
 			return false, nil

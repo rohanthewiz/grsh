@@ -58,6 +58,9 @@ type State struct {
 
 	// Jobs tracks background (&) jobs for this session.
 	Jobs *JobTable
+
+	// intr is the pending Ctrl+C request; see interrupt.go.
+	intr interruptState
 }
 
 func NewState() *State {

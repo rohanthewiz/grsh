@@ -22,6 +22,13 @@ import (
 func Run(st *State, list *shellparse.CmdList, ev WordEvaluator, stdio Stdio) (int, error) {
 	status := 0
 	for _, ao := range list.Items {
+		// An interrupt abandons the rest of the list: `sleep 5; sleep 5`
+		// must not start its second sleep after Ctrl+C killed the first.
+		// Checked before every item including the first, so a request
+		// raised while Go code was running stops a command from starting.
+		if st.TakeInterrupt() {
+			return 128 + int(syscall.SIGINT), ErrInterrupted
+		}
 		var err error
 		if ao.Background {
 			status, err = launchJob(st, ao, ev, stdio)
@@ -63,6 +70,11 @@ func runAndOr(st *State, ao *shellparse.AndOr, ev WordEvaluator, stdio Stdio) (i
 	}
 	for i, op := range ao.Ops {
 		st.SetStatus(status)
+		// Same rule inside a chain: after Ctrl+C, `a || b` must not run b
+		// as the "fallback" for a command the user cancelled.
+		if st.TakeInterrupt() {
+			return 128 + int(syscall.SIGINT), ErrInterrupted
+		}
 		if op == shellparse.AndOp && status != 0 {
 			continue
 		}
@@ -134,6 +146,7 @@ func runSimple(st *State, cmd *shellparse.Command, ev WordEvaluator, stdio Stdio
 		return runForegroundEmbedded(st, []*exec.Cmd{c}, []string{strings.Join(argv, " ")}, sio, nil)
 	}
 	if err := c.Run(); err != nil {
+		st.noteExecErr(err)
 		return externalStatus(sio, argv[0], err)
 	}
 	return 0, nil
@@ -264,6 +277,12 @@ func runPipes(st *State, cmds []*shellparse.Command, ev WordEvaluator, stdio Std
 			continue
 		}
 		if err := c.Wait(); err != nil {
+			// Last command only, as in runForegroundJobControl: a
+			// pipeline is interrupted when the stage that decides its
+			// status died of the signal, not when any stage did.
+			if i == n-1 {
+				st.noteExecErr(err)
+			}
 			statuses[i], _ = externalStatus(stdio, c.Path, err)
 		}
 	}
@@ -499,8 +518,16 @@ func splitQuoted(s string) []string {
 
 // userErr reports a user-level failure bash-style: message on stderr,
 // status 1, script continues (unless errexit).
+//
+// An interrupt is the exception. It reaches here when Ctrl+C lands during
+// an expansion -- `echo $(sleep 5) $(sleep 5)` -- and it is not a failure
+// of this command to report and move past: it is a request to stop, so it
+// goes back up the error return with nothing printed.
 func userErr(stdio Stdio, err error) (int, error) {
-	fmt.Fprintf(stdio.Err, "grsh: %s\n", serr.StringFromErr(err))
+	if errors.Is(err, ErrInterrupted) {
+		return 128 + int(syscall.SIGINT), err
+	}
+	fmt.Fprintf(stdio.Err, "grsh: %s\n", userText(err))
 	return 1, nil
 }
 

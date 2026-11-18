@@ -483,6 +483,77 @@ func TestReefEditorNonzeroExitStatus(t *testing.T) {
 	}
 }
 
+// TestCtrlCStopsEvaluationEndToEnd presses the real key on a real
+// terminal. The runner's interrupt tests cover the mechanism through the
+// embedding API's Interrupt(); what only a pty can show is that the
+// KEYSTROKE reaches it, by the two different routes it takes:
+//
+//	no child running     the shell is the terminal's foreground group, the
+//	                     kernel sends it SIGINT, and the REPL's signal
+//	                     goroutine raises the request
+//	a job-controlled     the CHILD's group owns the terminal, so the shell
+//	child running        gets no signal at all -- it learns of the key
+//	                     from the child's wait status
+//
+// Each phase would previously have hung this test: `for {}` until the
+// 100M-iteration cap (~25s, past waitFor's deadline), and the loop of
+// sleeps for one Ctrl+C per iteration.
+func TestCtrlCStopsEvaluationEndToEnd(t *testing.T) {
+	if testing.Short() {
+		t.Skip("builds a binary and drives a pty")
+	}
+	p := startShell(t)
+	p.waitFor("grsh ")
+
+	// Markers are built by concatenation so the echo of the typed source
+	// can never satisfy a waitFor meant for evaluated output.
+
+	// Route 1: pure Go, no child. The loop announces itself so the key is
+	// provably sent while it is spinning.
+	p.send("fmt.Println(\"spin\" + \"ning\")\r")
+	p.waitFor("spinning")
+	p.waitFor("grsh ")
+	p.send("for { }\r")
+	time.Sleep(300 * time.Millisecond) // let the loop start; nothing to wait on
+	p.send("\x03")
+	p.waitFor("[130]") // back at a prompt, flagged as interrupted
+
+	// Route 2: a loop of job-controlled commands. One Ctrl+C must end the
+	// LOOP, not just the sleep it lands on. Each iteration prints, so a
+	// loop that carried on would show a second mark.
+	//
+	// Sent as a multi-line unit: a shell command inside a Go block has to
+	// sit on a line of its own (the classifier works per line).
+	p.send("for i := 0; i < 20; i++ {\r")
+	p.send("fmt.Println(\"it\" + \"er\", i)\r")
+	p.send("sleep 5\r")
+	p.send("}\r")
+	p.waitFor("iter 0")
+	time.Sleep(200 * time.Millisecond) // the sleep is now the foreground job
+	p.send("\x03")
+	p.waitFor("[130]")
+
+	// The shell survived both and still evaluates; and iteration 1 never
+	// started, which is the whole point of route 2.
+	p.send("fmt.Println(\"still\" + \"-here\")\r")
+	p.waitFor("still-here")
+	p.mu.Lock()
+	tail := p.out.String()
+	p.mu.Unlock()
+	if strings.Contains(tail, "iter 1") {
+		t.Errorf("the loop ran another iteration after Ctrl+C:\n%s", tail)
+	}
+
+	// An interrupt that found nothing left to cancel must not cancel the
+	// next unit: a single killed command, then an ordinary one.
+	p.send("sleep 5\r")
+	time.Sleep(300 * time.Millisecond)
+	p.send("\x03")
+	p.waitFor("[130]")
+	p.send("fmt.Println(\"not\" + \"-cancelled\")\r")
+	p.waitFor("not-cancelled")
+}
+
 // TestReefExplainHintEndToEnd covers the wiring the unit tests cannot: that
 // --explain, parsed in main, reaches the hinter the display engine calls.
 // Everything in between — Options.Explain, Session.Explaining, newHinter —

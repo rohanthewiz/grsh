@@ -26,6 +26,11 @@ func TestPendingConstructs(t *testing.T) {
 		{"else branch", "if true {\nx := 1\n} else {", true, 1, "else"},
 		{"shell continuation", "ls |", true, 0, ""},
 		{"mid-statement go", "x := (1 +", true, 0, ""},
+		// A label is not a statement: the unit is incomplete until the
+		// loop it names has been typed (and then until that loop closes).
+		{"label alone", "outer:", true, 0, ""},
+		{"label then open loop", "outer:\nfor i := range 3 {", true, 1, "for"},
+		{"label then closed loop", "outer:\nfor i := range 3 {\n}", false, 0, ""},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

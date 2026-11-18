@@ -144,6 +144,11 @@ func (c *Classifier) File(src string) ([]Chunk, error) {
 	gs := newGoSrc(src)
 
 	var chunks []Chunk
+	// labelOpen is true from a label line until the statement it labels
+	// has been classified. A label is not a statement by itself, so a
+	// source that ENDS on one is incomplete -- which is how the REPL knows
+	// to keep reading after `outer:` instead of evaluating a bare label.
+	labelOpen := false
 	i := 0
 	for i < len(lines) {
 		t := strings.TrimSpace(lines[i])
@@ -152,6 +157,26 @@ func (c *Classifier) File(src string) ([]Chunk, error) {
 			i++
 			continue
 		}
+		// A label on a line of its own (`outer:`), which is where gofmt
+		// puts one. It is emitted as a complete one-line Go chunk and
+		// deliberately kept away from consumeGo: a Go line ending in a
+		// colon is not semicolon-terminated, so consumeGo would join it to
+		// the `for ... {` below, see a brace whose head token is not a
+		// block keyword, take it for a composite literal, and swallow the
+		// whole loop as one Go fragment -- shell lines in the body and
+		// all. Emitted separately, the loop's own line is classified
+		// exactly as it would be without a label, and go/parser reunites
+		// the two because the transform keeps them adjacent.
+		//
+		// It changes no depth and declares nothing, so neither the block
+		// tracker nor the scope hears about it.
+		if isLabelLine(t) {
+			chunks = append(chunks, Chunk{Kind: Go, Text: lines[i], StartLine: i + 1, EndLine: i + 1, Depth: c.depth, Rule: "label"})
+			labelOpen = true
+			i++
+			continue
+		}
+		labelOpen = false
 		kind, rule := c.classifyLine(t)
 		if kind == Shell {
 			text, end, err := joinShell(lines, i)
@@ -176,7 +201,46 @@ func (c *Classifier) File(src string) ([]Chunk, error) {
 		chunks = append(chunks, Chunk{Kind: Go, Text: text, StartLine: i + 1, EndLine: end + 1, Depth: startDepth, Rule: rule})
 		i = end + 1
 	}
+	if labelOpen {
+		return chunks, serr.Wrap(ErrIncomplete, "line", "a label with no statement after it")
+	}
 	return chunks, nil
+}
+
+// isLabelLine reports whether t (already trimmed) is a Go label standing
+// alone on its line: an identifier, a colon, and nothing else but an
+// optional `//` comment set off by a space.
+//
+// It is strict on purpose, because it runs BEFORE every other rule and a
+// false positive would turn a command into Go:
+//
+//	outer:              label
+//	outer:  // retry    label
+//	default:            not a label -- a keyword (the switch clause)
+//	x := 1              not a label -- `:=`
+//	http://host/        not a label -- nothing may touch the colon
+//	label: for ...      not a label LINE; see below
+//
+// The same-line form (`outer: for i := ... {`) is left to the ordinary
+// rules. It classifies as Go and runs when the loop body is pure Go, but
+// a shell line inside such a loop is not recognised, for the reason given
+// where File calls this. Put the label on its own line, as gofmt does.
+func isLabelLine(t string) bool {
+	tok := firstToken(t)
+	if tok == "" || tok == "_" || goKeywords[tok] {
+		return false
+	}
+	rest := t[len(tok):]
+	if !strings.HasPrefix(rest, ":") {
+		return false
+	}
+	rest = rest[1:]
+	if rest == "" {
+		return true
+	}
+	// Anything after the colon must be whitespace then a comment.
+	trimmed := strings.TrimLeft(rest, " \t")
+	return len(trimmed) < len(rest) && strings.HasPrefix(trimmed, "//")
 }
 
 // tailChunk wraps the unconsumable remainder of the input (an unfinished

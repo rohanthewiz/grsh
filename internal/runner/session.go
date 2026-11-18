@@ -16,6 +16,7 @@ import (
 	"io"
 	"os"
 	"runtime/debug"
+	"sync/atomic"
 	"syscall"
 
 	"github.com/rohanthewiz/grsh/internal/builtins"
@@ -50,6 +51,13 @@ type Session struct {
 	in      *interp.Interp
 	tabLen  int
 	explain io.Writer
+
+	// depth counts RunSource calls in flight: 1 while a unit evaluates, 2+
+	// while that unit is inside a `source`. It answers two questions --
+	// "is this the outermost run?" (asked by RunSource itself, on the
+	// evaluator's goroutine) and "is anything running at all?" (asked by
+	// Interrupt, from any goroutine) -- hence atomic.
+	depth atomic.Int32
 }
 
 // ParseError marks a script syntax error (exit code 1 vs 2 for runtime).
@@ -65,12 +73,34 @@ func UserMessage(err error) string {
 	if pe, ok := errors.AsType[ParseError](err); ok {
 		err = pe.Err
 	}
+	// Whatever wrapped it on the way up (a call chain, a source builtin),
+	// a cancellation reads as one word.
+	if errors.Is(err, shellexec.ErrInterrupted) {
+		return "interrupted"
+	}
 	se := serr.WrapAsSErr(err)
 	msg := se.GetError().Error()
 	if loc, ok := se.GetAttribute("loc"); ok {
 		return fmt.Sprintf("%v: %s", loc, msg)
 	}
 	return msg
+}
+
+// CallChain returns the script-level call path an error was raised under
+// -- "run > helper" -- or "" for an error raised at top level. The REPL
+// uses it to say which function a failure is in when the failure's
+// position lies in an earlier input (see repl.userMsg).
+func CallChain(err error) string {
+	if err == nil {
+		return ""
+	}
+	if pe, ok := errors.AsType[ParseError](err); ok {
+		err = pe.Err
+	}
+	if v, ok := serr.WrapAsSErr(err).GetAttribute("in_func"); ok {
+		return fmt.Sprint(v)
+	}
+	return ""
 }
 
 func NewSession(o Options) *Session {
@@ -199,6 +229,41 @@ func (s *Session) SignalForeground(sig syscall.Signal) bool {
 	return s.st.SignalForeground(sig)
 }
 
+// Interrupt is Ctrl+C for whatever the session is doing: it asks the
+// evaluator to abandon the current unit at its next statement (a `for {}`
+// in Go, the rest of a `;` list, a `wait`) and delivers SIGINT to the
+// embedded foreground pipeline if one is running. Safe from any goroutine.
+//
+// It reports whether there was anything to interrupt. Nothing is raised
+// while the session is idle: a request with no evaluation to take it
+// would otherwise sit until the next unit and cancel that instead.
+// (RunSource also clears stale requests on entry; not raising one is the
+// first line of defence, the clear is the second.)
+//
+// The REPL calls this from its SIGINT goroutine. There the signal half is
+// a no-op -- an interactive foreground job owns the terminal and gets the
+// keystroke directly -- and only the request matters.
+func (s *Session) Interrupt() bool {
+	running := s.depth.Load() > 0
+	if running {
+		s.st.Interrupt()
+	}
+	signaled := s.st.SignalForeground(syscall.SIGINT)
+	return running || signaled
+}
+
+// Kill is the escalation for a foreground pipeline that ignored
+// Interrupt: SIGKILL to its process group, plus the same request to stop
+// evaluating, so a loop does not simply start the next command.
+func (s *Session) Kill() bool {
+	running := s.depth.Load() > 0
+	if running {
+		s.st.Interrupt()
+	}
+	signaled := s.st.SignalForeground(syscall.SIGKILL)
+	return running || signaled
+}
+
 func (s *Session) RunFile(path string) error {
 	b, err := os.ReadFile(path)
 	if err != nil {
@@ -232,8 +297,26 @@ func (s *Session) RunSource(name, src string) (err error) {
 	// mixed unit keeps its last shell pipeline's status — including the case
 	// where the shell ran from INSIDE Go (a {expr} interpolation, a $()
 	// capture), which no inspection of the chunk kinds would have caught.
+	// An interrupt request left over from before this unit is not for this
+	// unit. One can be pending legitimately: a lone `sleep 10` killed by
+	// Ctrl+C raises it and then simply finishes, with nothing left to
+	// cancel. Only the OUTERMOST run clears -- a `source` nested inside a
+	// running unit must not swallow a Ctrl+C aimed at that unit.
+	if s.depth.Add(1) == 1 {
+		s.st.TakeInterrupt()
+	}
+	defer s.depth.Add(-1)
+
 	seq := s.st.StatusSeq
 	defer func() {
+		// Interrupted is 130 whichever leg was running. The shell leg
+		// usually set that already (the child died of SIGINT), but an
+		// interrupted Go loop set nothing, and a status of 1 -- "general
+		// error" -- would be the wrong thing to show for a cancellation.
+		if errors.Is(err, shellexec.ErrInterrupted) {
+			s.st.SetStatus(128 + int(syscall.SIGINT))
+			return
+		}
 		if s.st.StatusSeq != seq {
 			return // the shell leg spoke; its status is the unit's status
 		}
@@ -274,7 +357,7 @@ func (s *Session) RunSource(name, src string) (err error) {
 	fset := token.NewFileSet()
 	astf, err := parser.ParseFile(fset, name, res.GoSrc, parser.SkipObjectResolution)
 	if err != nil {
-		return ParseError{Err: goParseErr(err)}
+		return ParseError{Err: goParseErr(err, res)}
 	}
 
 	// The input is syntactically valid: commit the classifier state.
@@ -294,21 +377,34 @@ func (s *Session) RunSource(name, src string) (err error) {
 				"script", name, "stack", string(debug.Stack()))
 		}
 	}()
-	if err := s.in.Run(fset, astf); err != nil {
+	if err := s.in.RunUnit(fset, astf, res.OrigCol); err != nil {
 		if _, isExit := errors.AsType[shellexec.ExitErr](err); isExit {
 			return err
+		}
+		// Returned bare, like an exit: there is no script position worth
+		// attaching to "the user pressed Ctrl+C", and callers match it
+		// with errors.Is either way.
+		if errors.Is(err, shellexec.ErrInterrupted) {
+			return shellexec.ErrInterrupted
 		}
 		return serr.Wrap(err, "script", name)
 	}
 	return nil
 }
 
-// goParseErr formats a go/parser error list; //line directives mean the
-// positions already point into the .grsh source.
-func goParseErr(err error) error {
+// goParseErr formats a go/parser error list. The //line directive means
+// the file and line already point into the .grsh source; the column is
+// the emitted program's and goes through res.OrigCol, which differs from
+// it only on lines the transform rewrote. A zero column (go/token's
+// "unknown") is left off rather than printed as `:0`.
+func goParseErr(err error, res *transform.Result) error {
 	if list, ok := err.(scanner.ErrorList); ok && len(list) > 0 {
 		e := list[0]
-		return serr.New(e.Msg, "loc", fmt.Sprintf("%s:%d:%d", e.Pos.Filename, e.Pos.Line, e.Pos.Column))
+		loc := fmt.Sprintf("%s:%d", e.Pos.Filename, e.Pos.Line)
+		if col := res.OrigCol(e.Pos.Line, e.Pos.Column); col > 0 {
+			loc = fmt.Sprintf("%s:%d", loc, col)
+		}
+		return serr.New(e.Msg, "loc", loc)
 	}
 	return err
 }

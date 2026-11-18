@@ -230,8 +230,8 @@ Deliberate v1 semantics (each differs from bash — see §8):
   a `$(...)` capture, background output is **discarded** — redirect to a
   file to keep it.
 - The interactive prompt announces finished jobs (`[1]  Done    cmd &`);
-  scripts exit without waiting for jobs (use `wait`). There is no `$!`;
-  use `wait %N` + `status()`.
+  scripts exit without waiting for jobs (use `wait`). `$!` is the pid of
+  the last job started with `&`; `wait %N` + `status()` collects one.
 
 ### Suspending with Ctrl+Z (interactive only)
 
@@ -267,8 +267,10 @@ A failing command prints its own stderr and sets the status; the script
 
 `errexit(true)` enables `set -e` behavior: any failing statement-position
 command silently ends the script with that command's status. Read the
-last status from Go with `status()` (int) or `ok()` (bool). There is no
-`$?`.
+last status from Go with `status()` (int) or `ok()` (bool). In a shell
+word, `$?` expands to the same number, `$$` to the shell's pid and `$!`
+to the pid of the most recent background job — they used to print
+literally, which answered `echo $?` with `$?`.
 
 A pipeline's status is its **last** command's status (bash default).
 `pipefail(true)` switches to the rightmost *nonzero* status, like
@@ -325,8 +327,23 @@ captures buffer output.
   not supported — call them.
 - `if`/`else` (with init), all `for` forms, `range` (slices, strings,
   maps, integers), expression `switch` (with init and `default`),
-  `break`/`continue` (unlabeled), `defer` (LIFO, args evaluated at defer
-  time), `return`
+  `break`/`continue` — plain and **labeled** — `defer` (LIFO, args
+  evaluated at defer time), `return`. A label goes on a line of its own
+  above a `for`, `range` or `switch`, as gofmt writes it:
+
+  ```
+  outer:
+  for _, f := range files {
+      for _, line := range lines(readFile(f)) {
+          if line == "STOP" {
+              break outer
+          }
+      }
+  }
+  ```
+
+  A label on any other statement, and a `break`/`continue` naming a
+  label that is not on an enclosing statement, are errors.
 - Functions: `func name(...)` at top level (hoisted — forward references
   and recursion work), closures via `f := func(...)`, variadic parameters,
   multiple returns
@@ -335,8 +352,17 @@ captures buffer output.
   the taken branch evaluates, so `iff(len(xs) > 0, xs[0], "none")` is
   safe on an empty slice. Nest it for chains.
 - Conversions: `int(x)`, `float64(x)`, `string(r)` (from rune/byte/[]byte),
-  `rune(x)`, `byte(x)`, `int64(x)`. **`string(65)` of an int is refused**
-  (a classic Go footgun) — use `strconv.Itoa`.
+  `rune(x)`, `byte(x)`, `int64(x)`, and `time.Duration(x)`.
+  **`string(65)` of an int is refused** (a classic Go footgun) — use
+  `strconv.Itoa`.
+- Arithmetic and comparison on **named numeric types** such as
+  `time.Duration`: `2 * time.Second`, `time.Second / 100`,
+  `time.Since(t) < time.Minute`, `d += 500 * time.Millisecond`. The
+  result keeps the named type. grsh has no untyped constants, so it is
+  more permissive than Go here: a plain int or float variable may stand
+  where Go wants a constant (`time.Second * n`), and `1.5 * time.Second`
+  is a second and a half rather than a compile error. Two *different*
+  named types still do not mix.
 - Type assertions `v.(T)` incl. comma-ok; map comma-ok `v, ok := m[k]`
 - Indexing, slicing `s[i:j]`, string concatenation and comparison
 - Methods on **registry values** via reflection (e.g.
@@ -345,7 +371,7 @@ captures buffer output.
 ### Not supported yet
 
 Goroutines/channels/`select`, struct embedding, method values, interfaces
-beyond `any`/`error`, generics, labels, type switches, `fallthrough`,
+beyond `any`/`error`, generics, `goto`, type switches, `fallthrough`,
 spread calls (`xs...`), fixed-size arrays, pointers (beyond method
 receivers). Unsupported constructs fail with a positioned error naming
 the construct.
@@ -608,21 +634,33 @@ shell sees 40
   `fmt.Println`), Go keywords, and file paths (path-shaped words
   always complete as files).
 - **Ctrl+C** — at the prompt, discards the current line (and any pending
-  continuation). While a command runs, interrupts the command; the shell
-  survives.
+  continuation). While something runs, it cancels the whole input, not
+  just the process in front: a Go loop with no command in it (`for {}`),
+  the remaining iterations of a loop whose current command it killed,
+  the rest of an `a; b; c` list, a `wait`, a `time.Sleep`. Deferred
+  functions still run. The prompt then shows `[130]`. A program that
+  handles Ctrl+C itself (an editor, a pager, a REPL) is not affected —
+  only a command that *died* of the signal cancels what follows it.
 - **Ctrl+D** — on an empty line, exits with the last status.
   Mid-continuation, abandons the open block.
 - **`exit [n]`** — exits the shell. `errexit(true)` at the prompt sets
   the status on failures but never exits the interactive shell (bash
   behaves the same interactively).
 - Single-line eval errors print without a location; multi-line inputs
-  keep their line number, and when a column is known the offending
-  line is echoed with a caret:
+  keep their line number, and the offending line is echoed with a caret
+  under the column:
 
   ```
   grsh: line 2: undefined: nope
       y := x + nope
                ^
+  ```
+
+  An error inside a function you defined in an earlier input names the
+  function instead — its line numbers count that input, not this one:
+
+  ```
+  grsh: in boom, line 2 of an earlier input: integer division by zero
   ```
 
 | Exit code | Meaning |
@@ -644,7 +682,7 @@ typing, before you press Enter.
 |------|------|-----|
 | `$VAR` word-splits | never splits | eliminates the #1 quoting bug class |
 | `"$v"` needed everywhere | quoting rarely needed | strings are values |
-| `$?` | `status()` / `ok()` | Go-side, explicit |
+| `$?` | `$?` in a shell word; `status()` / `ok()` from Go | one status, two spellings — each leg reads it its own way |
 | `set -e` | `errexit(true)` | explicit, greppable |
 | `set -o pipefail` | `pipefail(true)` | same |
 | `` `cmd` `` backticks | not supported | `$(...)` only |
@@ -653,7 +691,7 @@ typing, before you press Enter.
 | `FOO=bar` shell variable | rejected with hint | one variable model: Go (`:=`) + environment (`export`) |
 | `${VAR:-default}` etc. | rejected with hint | silent empty expansion is the worst outcome; `iff(...)` covers it |
 | `cmd &` subshell (lazy expansion, builtins ok) | eager expansion at launch; external commands only | single-threaded interpreter; no fork |
-| `$!` | `wait %N` + `status()` | explicit, like `$?` → `status()` |
+| `$!` | `$!` (pid); `wait %N` + `status()` to collect | job specs are the handle; the pid is there for `kill -0 $!` and friends |
 | bg job shares tty stdin | stdin is `/dev/null` | jobs can't steal interactive input |
 | `wait` blocks on stopped jobs | warns and skips them | a blocked shell could never resume them |
 | heredoc bodies expand `` ` `` and `{`...`}` freely | `$VAR`/`$(...)` only; `{expr}` stays literal | JSON/config bodies survive; quote the delimiter for fully raw |

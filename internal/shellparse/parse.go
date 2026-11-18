@@ -642,6 +642,23 @@ func (p *parser) parseDollar(quoted bool) (Segment, error) {
 	case c == '@' || c == '#':
 		p.i++
 		return EnvVar{Name: string(c), Quoted: quoted}, nil
+	case c == '?' || c == '$' || c == '!':
+		// The three status-shaped special parameters: $? (last status),
+		// $$ (this shell's pid), $! (the last background job's pid).
+		//
+		// grsh's own spelling of $? is status(), and that stays the form
+		// to use from Go. But these three used to fall to the default
+		// case below and print LITERALLY -- `echo $?` answered "$?" and
+		// `kill -0 $$` passed the string "$$" to kill. A bash habit that
+		// errors teaches the grsh spelling; one that silently prints
+		// something else just produces a wrong script. They are cheap to
+		// honor and cannot collide with anything: none of the three
+		// characters can start an identifier.
+		//
+		// Values are resolved at expansion time by shellexec.lookupVar,
+		// like every other EnvVar -- the parser only names them.
+		p.i++
+		return EnvVar{Name: string(c), Quoted: quoted}, nil
 	case c >= '0' && c <= '9':
 		p.i++
 		return EnvVar{Name: string(c), Quoted: quoted}, nil
@@ -666,8 +683,8 @@ func (p *parser) parseDollar(quoted bool) (Segment, error) {
 // params @ and #. Operator forms (${VAR:-x}, ${VAR%.txt}, ${#VAR}, ...)
 // are parameter expansions grsh does not implement.
 func validParamName(s string) bool {
-	if s == "@" || s == "#" {
-		return true
+	if s == "@" || s == "#" || s == "?" || s == "$" || s == "!" {
+		return true // the braced spellings of the special parameters
 	}
 	digits := true
 	for i := 0; i < len(s); i++ {

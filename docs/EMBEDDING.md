@@ -52,9 +52,14 @@ wrapper that posts events to your UI loop).
 **Cancellation.** Foreground pipelines run in their own process group
 (never the host's), so `Interrupt` (SIGINT) and `Kill` (SIGKILL) are
 your stop button: safe to call from any goroutine while `Eval` is
-blocked, and they cannot signal the host process. Both return false
-when nothing signalable is running — builtins and pure-Go evaluation
-(an interpreted `for {}`) are not currently interruptible.
+blocked, and they cannot signal the host process. Both also stop the
+evaluator itself at its next statement, so they cancel work that is not
+a single child: an interpreted `for {}`, the remaining iterations of a
+loop whose current command was just killed, the rest of a `a; b; c`
+list, a `wait`, a `time.Sleep`. Deferred functions still run. The
+cancelled `Eval` returns an error for which `grsh.Interrupted(err)` is
+true, and `LastStatus()` reads 130. Both return false only when the
+session is idle, and an idle call cancels nothing later.
 
 **No terminal claims.** An embedded session never calls `tcsetpgrp`,
 and children — including `$()` substitutions — read EOF instead of the

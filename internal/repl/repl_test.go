@@ -165,6 +165,46 @@ func TestUserMsgCaret(t *testing.T) {
 	}
 }
 
+// TestLoopShowsCaretForRuntimeError drives the real path end to end, with
+// no synthesized error. TestUserMsgCaret above hands userMsg a column; for
+// a long time that was the only place a column ever came from, because
+// the transform's //line directive told go/token columns were unknown and
+// every real error arrived as `<eval>:1:0`. The caret never fired at an
+// actual prompt. This is the test that would have said so.
+func TestLoopShowsCaretForRuntimeError(t *testing.T) {
+	_, stderr, _, _ := run(t,
+		step{line: "x := 1"},
+		step{line: "y := x + nope"},
+		// A line the transform rewrites: the caret must sit under the
+		// script's column, not the emitted program's two-bytes-wider one.
+		step{line: "out := $(echo hi) + missing"},
+	)
+	want := "grsh: undefined: nope\n    y := x + nope\n             ^\n" +
+		"grsh: undefined: missing\n    out := $(echo hi) + missing\n                        ^\n"
+	if stderr != want {
+		t.Errorf("stderr:\n%s\nwant:\n%s", stderr, want)
+	}
+}
+
+// TestLoopNamesFunctionForEarlierInputError: a function's body belongs to
+// the input that defined it. An error inside it used to print `:0:0:`
+// (its positions were resolved against the calling input's fileset); it
+// must now say which function and which line of that function's input,
+// and must NOT echo a line of the call -- line 2 here would be nonsense
+// against the one-line input `boom(3)`.
+func TestLoopNamesFunctionForEarlierInputError(t *testing.T) {
+	_, stderr, _, _ := run(t,
+		step{line: "func boom(n int) int {"},
+		step{line: "return n / (n - n)"},
+		step{line: "}"},
+		step{line: "boom(3)"},
+	)
+	want := "grsh: in boom, line 2 of an earlier input: integer division by zero\n"
+	if stderr != want {
+		t.Errorf("stderr = %q\n   want %q", stderr, want)
+	}
+}
+
 // TestLoopBreadcrumbPrompt: continuation prompts must show the open
 // construct trail and depth-based indent.
 func TestLoopBreadcrumbPrompt(t *testing.T) {

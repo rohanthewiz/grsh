@@ -61,6 +61,23 @@ func runForegroundEmbedded(st *State, execs []*exec.Cmd, names []string, stdio S
 		if pgid == 0 {
 			pgid = c.Process.Pid
 			st.setForegroundPgid(pgid)
+			// Close the start-up race with the host's Interrupt. That
+			// call raises the request and THEN signals the registered
+			// group; if it ran between this pipeline being decided on
+			// and the line above, it found no group to signal, and the
+			// command would run to completion before anything noticed
+			// the request. Each side writes its own half and then reads
+			// the other's, so one of them always sees both:
+			//
+			//	Interrupt:  raise request ──▶ read pgid  (signal if set)
+			//	here:       register pgid ──▶ read request (signal if raised)
+			//
+			// The request is left pending -- this only delivers the
+			// signal Interrupt could not. It is taken at the next check
+			// once the pipeline has died.
+			if st.Interrupted() {
+				_ = syscall.Kill(-pgid, syscall.SIGINT)
+			}
 		}
 	}
 	// Evals are strictly sequential per session, so a plain clear (not a

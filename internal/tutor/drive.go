@@ -36,7 +36,6 @@ import (
 	"os"
 	"strings"
 	"sync"
-	"syscall"
 
 	"github.com/rohanthewiz/grsh/internal/classify"
 	"github.com/rohanthewiz/grsh/internal/repl"
@@ -260,17 +259,18 @@ func (d *Driver) Submit(line string) {
 }
 
 // Interrupt sends SIGINT to the student's running foreground pipeline —
-// the browser's stop button.
+// the browser's stop button — and asks the evaluator to abandon the unit,
+// so it also stops a `for {}` that has no pipeline to signal.
 //
 // It deliberately takes neither the driver's own serialization nor the
 // eval gate: the one moment it matters is while Submit holds both, and a
 // stop button that waits for the command it is stopping is not a stop
-// button. SignalForeground is documented safe from any goroutine.
+// button. Session.Interrupt is documented safe from any goroutine.
 func (d *Driver) Interrupt() bool {
 	if d.ch == nil {
 		return false
 	}
-	return d.ch.sess.SignalForeground(syscall.SIGINT)
+	return d.ch.sess.Interrupt()
 }
 
 // Kill is Interrupt's escalation, for a pipeline that ignored SIGINT.
@@ -278,7 +278,7 @@ func (d *Driver) Kill() bool {
 	if d.ch == nil {
 		return false
 	}
-	return d.ch.sess.SignalForeground(syscall.SIGKILL)
+	return d.ch.sess.Kill()
 }
 
 // Close tears the driver down and removes its playground. Idempotent, so

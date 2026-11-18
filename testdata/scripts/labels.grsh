@@ -1,0 +1,52 @@
+# Labeled break and continue. A label sits on its own line, as gofmt
+# writes it; the loop under it may hold shell lines like any other.
+
+# continue <label> advances the OUTER loop; break <label> ends it.
+outer:
+for i := 0; i < 3; i++ {
+    for j := 0; j < 3; j++ {
+        if j == 1 {
+            continue outer
+        }
+        if i == 2 {
+            break outer
+        }
+        fmt.Println("pair", i, j)
+    }
+}
+
+# Out of a range loop from inside a switch: a plain break there would
+# only leave the switch. Shell lines in the labeled body still classify.
+rows:
+for _, r := range []string{"a", "b", "c"} {
+    echo row {r}
+    switch r {
+    case "b":
+        break rows
+    }
+}
+
+# A label on the switch itself; break <label> leaves the switch only,
+# so the loop around it carries on.
+for _, n := range []int{1, 2} {
+    pick:
+    switch {
+    case n > 0:
+        if n == 1 {
+            break pick
+        }
+        fmt.Println("big", n)
+    }
+    fmt.Println("after-switch", n)
+}
+
+# An unlabeled break in a nested loop still means the inner loop.
+for i := 0; i < 2; i++ {
+    for j := 0; j < 5; j++ {
+        if j == 1 {
+            break
+        }
+        fmt.Println("inner", i, j)
+    }
+}
+echo done

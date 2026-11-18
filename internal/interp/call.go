@@ -194,6 +194,13 @@ func (in *Interp) evalCall(env *Env, call *ast.CallExpr) ([]Value, error) {
 		if pkg, ok := fn.X.(*ast.Ident); ok {
 			if _, bound := env.Get(pkg.Name); !bound {
 				if sym, ok := in.lookupPkg(pkg.Name, fn.Sel.Name); ok {
+					// A registry symbol that IS a type makes the call a
+					// conversion: time.Duration(n). The registry holds
+					// such a type as its reflect.Type.
+					if rt, isType := sym.(reflect.Type); isType {
+						v, err := in.convertToNamed(env, call, rt, pkg.Name+"."+fn.Sel.Name)
+						return []Value{v}, err
+					}
 					return in.callValue(env, call, sym, pkg.Name+"."+fn.Sel.Name)
 				}
 				if stdlibreg.Has(pkg.Name) {
@@ -218,11 +225,31 @@ func (in *Interp) evalCall(env *Env, call *ast.CallExpr) ([]Value, error) {
 		return in.callValue(env, call, m.Interface(), fn.Sel.Name)
 
 	case *ast.FuncLit:
-		return in.callValue(env, call, &Closure{Fn: fn, Env: env}, "func literal")
+		return in.callValue(env, call, &Closure{Fn: fn, Env: env, src: in.src}, "func literal")
 
 	default:
 		return nil, in.errAt(call, fmt.Sprintf("cannot call %T", call.Fun))
 	}
+}
+
+// convertToNamed evaluates T(x) for a registry type T -- the conversion
+// form of a call, as in time.Duration(n). Only numeric-to-numeric is
+// offered: reflect's ConvertibleTo also allows int -> string (a rune
+// conversion, almost never what a script means) and that is refused here
+// the same way the builtin conversions refuse it.
+func (in *Interp) convertToNamed(env *Env, call *ast.CallExpr, rt reflect.Type, name string) (Value, error) {
+	if len(call.Args) != 1 {
+		return nil, in.errAt(call, name+" conversion expects one argument")
+	}
+	v, err := in.eval1(env, call.Args[0])
+	if err != nil {
+		return nil, err
+	}
+	rv := reflect.ValueOf(v)
+	if v == nil || classOf(rv.Kind()) == notNumeric || classOf(rt.Kind()) == notNumeric {
+		return nil, in.errAt(call, fmt.Sprintf("cannot convert %s to %s", valTypeName(v), name))
+	}
+	return rv.Convert(rt).Interface(), nil
 }
 
 func (in *Interp) evalImport(call *ast.CallExpr) error {
@@ -256,6 +283,21 @@ func lastSlash(s string) int {
 }
 
 func (in *Interp) lookupPkg(pkg, sym string) (any, bool) {
+	// time.Sleep is the one registry function bound to the SESSION rather
+	// than to the standard library or to stdio. The real one cannot be
+	// woken, and the evaluator only notices an interrupt between
+	// statements -- so `time.Sleep(time.Minute)` at a prompt was a minute
+	// during which Ctrl+C did nothing. The session's Sleep wakes on the
+	// interrupt and returns ErrInterrupted, which the statement-position
+	// rule (a returned error aborts) then propagates like any other.
+	//
+	// It is intercepted here, not registered in stdlibreg, because the
+	// registry is process-wide and has no session to bind to; its own
+	// entry stays as the real time.Sleep so signature help still reads
+	// `time.Sleep(time.Duration)`.
+	if pkg == "time" && sym == "Sleep" {
+		return in.sh.Sleep, true
+	}
 	if v, ok := stdlibreg.LookupBound(pkg, sym, in.stdio.Out, in.stdio.Err); ok {
 		return v, true
 	}
@@ -263,7 +305,13 @@ func (in *Interp) lookupPkg(pkg, sym string) (any, bool) {
 }
 
 func (in *Interp) evalArgs(env *Env, call *ast.CallExpr) ([]Value, error) {
+	// Sized up front: the count is known, and growing by append cost an
+	// allocation per doubling on every call with more than one argument.
+	// A call with no arguments keeps a nil slice, as before.
 	var args []Value
+	if len(call.Args) > 0 {
+		args = make([]Value, 0, len(call.Args))
+	}
 	for _, a := range call.Args {
 		v, err := in.eval1(env, a)
 		if err != nil {
@@ -308,7 +356,7 @@ func (in *Interp) callClosure(call ast.Node, cl *Closure, args []Value) ([]Value
 	defer func() { in.callChain = in.callChain[:len(in.callChain)-1] }()
 
 	scope := NewEnv(cl.Env)
-	params := flattenParams(cl.Fn.Type.Params)
+	params := cl.paramList()
 	variadic := len(params) > 0 && params[len(params)-1].variadic
 
 	fixed := len(params)
@@ -326,6 +374,28 @@ func (in *Interp) callClosure(call ast.Node, cl *Closure, args []Value) ([]Value
 		rest := make([]Value, 0, len(args)-fixed)
 		rest = append(rest, args[fixed:]...)
 		scope.Define(params[len(params)-1].name, rest)
+	}
+
+	// Evaluate the body under the source it was parsed from. In the common
+	// case -- caller and callee in the same unit -- the two pointers are
+	// equal and this is one comparison. When they differ (a function from
+	// an earlier REPL input, from ~/.grshrc, from a sourced library) the
+	// body's positions index a different fileset from the caller's, and
+	// reporting them against the caller's printed `:0:0:` for every error
+	// raised inside the function.
+	//
+	// The switch sits AFTER the argument-count check above on purpose:
+	// that error is positioned at the call expression, which belongs to
+	// the caller. It is undone by defer so the frame's own deferred calls,
+	// which popFrame runs below and which are also the callee's AST, still
+	// see the callee's source.
+	if cl.src != nil && cl.src != in.src {
+		prev, prevCache := in.enter(cl.src), in.exprCache
+		in.exprCache = nil // its entries hold positions in the caller's fileset
+		defer func() {
+			in.enter(prev)
+			in.exprCache = prevCache
+		}()
 	}
 
 	in.pushFrame()
@@ -369,6 +439,10 @@ func (in *Interp) callClosure(call ast.Node, cl *Closure, args []Value) ([]Value
 	}
 	if ctl.kind == ctlReturn {
 		return ctl.vals, nil
+	}
+	// A label does not reach across a function boundary.
+	if err := in.strayBranch(cl.Fn, ctl); err != nil {
+		return nil, err
 	}
 	return nil, nil
 }

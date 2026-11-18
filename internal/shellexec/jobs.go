@@ -69,6 +69,38 @@ type JobInfo struct {
 type JobTable struct {
 	mu   sync.Mutex
 	jobs []*Job
+
+	// last is the most recently launched background (&) job, kept for $!.
+	// It is a separate pointer rather than "the newest entry in jobs"
+	// because jobs is pruned as jobs are collected: after `sleep 5 &` and
+	// `wait`, the table is empty but $! must still name that sleep.
+	// Adopted (^Z-suspended) jobs do not set it -- bash's $! is the last
+	// job *started in the background*, and a suspended foreground job
+	// was not.
+	last *Job
+}
+
+// LastPid returns the process-group leader's pid of the most recently
+// launched background job, or 0 when there has been none (or it never
+// managed to start a process).
+//
+// A job's processes are started by its own goroutine, so immediately
+// after `cmd &` the pid may not exist yet. pgidSet closes as soon as the
+// leader is running -- or the job finished without starting anything --
+// so waiting on it here bounds the wait to one fork, the same window
+// Signal already waits out. Without the wait, `cmd & echo $!` on one line
+// would race the launch and usually print nothing.
+func (t *JobTable) LastPid() int {
+	t.mu.Lock()
+	j := t.last
+	t.mu.Unlock()
+	if j == nil {
+		return 0
+	}
+	<-j.pgidSet
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return j.pgid
 }
 
 func NewJobTable() *JobTable { return &JobTable{} }
@@ -87,6 +119,13 @@ func (t *JobTable) Add(cmdline string) *Job {
 	j := &Job{ID: id, Cmdline: cmdline, Done: make(chan struct{}), pgidSet: make(chan struct{})}
 	t.jobs = append(t.jobs, j)
 	return j
+}
+
+// markLast records j as the job $! refers to.
+func (t *JobTable) markLast(j *Job) {
+	t.mu.Lock()
+	t.last = j
+	t.mu.Unlock()
 }
 
 func (t *JobTable) setPgid(j *Job, pgid int) {
@@ -335,6 +374,7 @@ func launchJob(st *State, ao *shellparse.AndOr, ev WordEvaluator, stdio Stdio) (
 	}
 
 	job := st.Jobs.Add(strings.Join(names, " | ") + " &")
+	st.Jobs.markLast(job) // $! names this job from here on
 	// PipeFail is captured at launch, like the rest of the expansion.
 	go runJob(st.Jobs, job, pipes, ao.Ops, stdio, st.PipeFail)
 	return 0, nil
@@ -412,7 +452,7 @@ func runPreparedPipeline(jt *JobTable, job *Job, cmds []preparedCmd, stdio Stdio
 		allClosers = append(allClosers, closers...)
 		if err != nil {
 			closeAll(parentFiles)
-			fmt.Fprintf(stdio.Err, "grsh: %s\n", serr.StringFromErr(err))
+			fmt.Fprintf(stdio.Err, "grsh: %s\n", userText(err))
 			return 1
 		}
 		execs[i].Stdin, execs[i].Stdout, execs[i].Stderr = sio.In, sio.Out, sio.Err

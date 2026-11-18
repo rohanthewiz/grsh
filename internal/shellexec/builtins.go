@@ -108,7 +108,11 @@ func builtinWait(st *State, args []string, stdio Stdio) (int, error) {
 				fmt.Fprintf(stdio.Err, "grsh: wait: job %d is stopped (fg/bg it first)\n", j.ID)
 				continue
 			}
-			st.Jobs.Wait(j)
+			// Interruptible: Ctrl+C abandons the wait (the jobs keep
+			// running and stay in the table) rather than doing nothing.
+			if _, interrupted := st.waitJob(j); interrupted {
+				return 128 + int(syscall.SIGINT), ErrInterrupted
+			}
 			st.Jobs.Reap(j)
 		}
 		return 0, nil
@@ -124,7 +128,10 @@ func builtinWait(st *State, args []string, stdio Stdio) (int, error) {
 			fmt.Fprintf(stdio.Err, "grsh: wait: job %d is stopped (fg/bg it first)\n", j.ID)
 			return 1, nil
 		}
-		status = st.Jobs.Wait(j)
+		var interrupted bool
+		if status, interrupted = st.waitJob(j); interrupted {
+			return status, ErrInterrupted
+		}
 		st.Jobs.Reap(j)
 	}
 	return status, nil
@@ -169,7 +176,14 @@ func builtinFg(st *State, args []string, stdio Stdio) (int, error) {
 		return status, nil
 	}
 
-	status := st.Jobs.Wait(j)
+	// A running background job has no terminal to be handed (its stdin is
+	// /dev/null), so `fg` on one is a wait -- and like wait it must be
+	// abandonable. Ctrl+C returns to the prompt and leaves the job where
+	// it was, still running in the background.
+	status, interrupted := st.waitJob(j)
+	if interrupted {
+		return status, ErrInterrupted
+	}
 	st.Jobs.Reap(j)
 	return status, nil
 }
@@ -247,7 +261,7 @@ func builtinKillJob(st *State, args []string, stdio Stdio) (int, error) {
 			continue
 		}
 		if err := st.Jobs.Signal(j, sig); err != nil {
-			fmt.Fprintf(stdio.Err, "grsh: kill: %s: %s\n", spec, serr.StringFromErr(err))
+			fmt.Fprintf(stdio.Err, "grsh: kill: %s: %s\n", spec, userText(err))
 			status = 1
 			continue
 		}

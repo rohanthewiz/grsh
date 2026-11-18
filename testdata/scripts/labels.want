@@ -1,0 +1,10 @@
+pair 0 0
+pair 1 0
+row a
+row b
+after-switch 1
+big 2
+after-switch 2
+inner 0 0
+inner 1 0
+done

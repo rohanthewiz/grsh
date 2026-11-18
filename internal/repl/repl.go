@@ -141,10 +141,20 @@ func RunOptions(sess *runner.Session, opt Options) int {
 	// The terminal is in cooked mode while a command runs (readline is raw
 	// only inside Readline), so Ctrl+C sends SIGINT to the whole foreground
 	// group: the child must die, the shell must not.
+	//
+	// Surviving is half of it. The other half is that Ctrl+C has to stop
+	// what the SHELL is doing too, when that is more than one child: a Go
+	// loop with no child at all, or the rest of a loop whose current
+	// command the signal just killed. Each SIGINT is therefore passed to
+	// the session as an interrupt request, which the evaluator takes at
+	// its next statement (see shellexec/interrupt.go). At the prompt
+	// itself none arrive -- readline holds the terminal raw and reads ^C
+	// as a byte -- and Interrupt raises nothing while idle regardless.
 	sigc := make(chan os.Signal, 1)
 	signal.Notify(sigc, os.Interrupt)
 	go func() {
 		for range sigc {
+			sess.Interrupt()
 		}
 	}()
 	defer signal.Stop(sigc)
@@ -244,7 +254,12 @@ func loop(sess *runner.Session, rd lineReader, outW, errW io.Writer, hist *histo
 			if xe, ok := errors.AsType[shellexec.ExitErr](err); ok {
 				return xe.Code // exit builtin, or errexit tripping (set -e exits the shell)
 			}
-			fmt.Fprintf(errW, "grsh: %s\n", userMsg(src, err))
+			// A cancelled unit is not an error to explain: the terminal
+			// already echoed ^C and the prompt will show [130]. bash
+			// prints nothing here either.
+			if !errors.Is(err, shellexec.ErrInterrupted) {
+				fmt.Fprintf(errW, "grsh: %s\n", userMsg(src, err))
+			}
 		}
 		// Graded after the error is reported, so the tutor's feedback is
 		// the last thing on screen before the next prompt.
@@ -258,6 +273,12 @@ func loop(sess *runner.Session, rd lineReader, outW, errW io.Writer, hist *histo
 // eval errors.
 var evalLoc = regexp.MustCompile(`^<eval>:(\d+)(?::(\d+))?: `)
 
+// earlierLoc matches the prefix of an error positioned in a previous
+// input unit (interp marks those "earlier <eval>:line[:col]"). Every REPL
+// input is named <eval>, so without the marker such a position would be
+// indistinguishable from one in the input just typed.
+var earlierLoc = regexp.MustCompile(`^earlier <eval>:(\d+)(?::\d+)?: `)
+
 // userMsg renders an eval error for the prompt: single-line inputs drop
 // the pointless location, multi-line inputs keep just the line number.
 // When the error carries a column, the offending source line is echoed
@@ -268,6 +289,17 @@ var evalLoc = regexp.MustCompile(`^<eval>:(\d+)(?::(\d+))?: `)
 //	         ^
 func userMsg(src string, err error) string {
 	msg := runner.UserMessage(err)
+	if m := earlierLoc.FindStringSubmatch(msg); m != nil {
+		// The failure is inside a function defined by an EARLIER input.
+		// Its line number counts lines of that input, not of src, so there
+		// is no source line here to echo and no caret to draw -- naming
+		// the function is what tells the reader where to look.
+		where := "line " + m[1] + " of an earlier input"
+		if chain := runner.CallChain(err); chain != "" {
+			where = "in " + chain + ", " + where
+		}
+		return where + ": " + msg[len(m[0]):]
+	}
 	m := evalLoc.FindStringSubmatch(msg)
 	if m == nil {
 		return msg

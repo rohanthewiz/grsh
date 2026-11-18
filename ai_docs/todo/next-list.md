@@ -1,0 +1,338 @@
+# grsh — Next list
+
+The one living list of grsh's open follow-ups. Sessions edit it in place
+(`/sess-save` records what changed as `Closed: … Raised: … Moved: …`), so
+nothing is copied forward from doc to doc and an item that leaves is a
+visible deletion in git history.
+
+Seeded 2026-11-18 from two sources: the open items the session docs were
+still carrying, and a reliability / performance / usability audit of the
+whole tree (`2026-1118-1515-audit-reliability-performance-usability`).
+Earlier closures live in the session docs.
+
+## Conventions
+
+- **IDs are permanent** and never reused. Never renumber.
+- **`raised`** is the stem of the session doc an item first appeared in.
+  An audit finding that re-raises an older roadmap line keeps the older
+  stem and says so.
+- **Age is computed, never stored** (session docs between `raised` and
+  the newest doc).
+- **Value** is the payoff of doing it, not the effort:
+  `high` — something is being worked around today, or it silently does
+  the wrong thing; `medium` — a visible defect nobody has to route around
+  yet, or it blocks one named thing; `low` — a gap nobody has bumped into.
+- **Open** is the next build work. **Validate** is the next testing (run,
+  measure, or write/repair a test; no product change planned).
+  **Roadmap** is wanted but later. **Non-goals** is likely never, kept so
+  it stays visibly declined.
+- Nothing leaves Open, Validate or Roadmap without a line in another
+  section. Open, Validate and Roadmap stay in ID order.
+- Each Open item carries a track tag — **[rel]** reliability, **[perf]**
+  performance, **[ux]** usability — so the list reads by concern as well
+  as by ID.
+
+**Next ID: N-047**
+
+## Open
+
+- **N-002** · raised `2026-0824-1627-round1-bugfixes-and-interactive-ux` · value medium · **[ux]**
+  **Bash habits fail with errors that do not say why.** Round 5's
+  "bash-porting hint errors", re-raised with the cases the audit hit:
+  `$((1+2))` → `(1+2): command not found`; backticks print literally;
+  `$'a\nb'` prints `$a\nb`; `if [ -f x ]; then` → `expected type, found
+  ';'`; `for i in 1 2 3; do` → `expected '{', found in`; `function f()`,
+  `local x=1`, `set -e`, `eval`, `trap`, `exec` → `command not found`;
+  `echo {1,2,3}` → a Go parse error about the `{expr}` it was read as
+  (cleaner since N-018, still not a hint). Each should
+  name the grsh spelling (`{1+2}`, `$(...)`, `errexit(true)`, a Go `for`).
+
+- **N-003** · raised `2026-0824-1627-round1-bugfixes-and-interactive-ux` · value medium · **[ux]** **[perf]**
+  **Everyday builtins are missing or forked.** Round 5's builtin list,
+  re-raised: `pushd`/`popd`/`dirs`, `history`, `exec`, and a `type`/`which`
+  that knows aliases and builtins do not exist; `echo`, `true`, `false`,
+  `pwd`, `test`/`[`, `printf` are external, so each costs a fork (~1.2ms —
+  300 `true`s take 360ms); and a builtin cannot appear in a pipeline at
+  all (`builtin 'cd' cannot be used in a pipeline`). `read` needs
+  builtins-in-pipelines first.
+
+- **N-004** · raised `2026-0825-2126-round2-smoke-pass-status-fix` · value low · **[ux]**
+  **`^E` / End do not accept ghost text.** fish accepts on both; only
+  forward-char and forward-word are wired.
+
+- **N-005** · raised `2026-0828-0113-script-struct-types-in-type-position` · value medium · **[rel]**
+  **Still unsupported in type position:** pointer types (`*P` beyond
+  method receivers), qualified types (`time.Duration`), fixed-size arrays.
+  The audit adds the statement forms a Go programmer reaches for and gets
+  `not supported yet`: **type switches** (the natural way to consume
+  `json.Parse` output), `fallthrough`, anonymous `struct{...}` literals.
+
+- **N-006** · raised `2026-0828-0937-struct-map-keys` · value low · **[rel]**
+  `[]map[P]int{{{1}: 2}}` cannot elide the key literal.
+
+- **N-007** · raised `2026-0828-1110-struct-container-storage-types` · value low · **[ux]**
+  `%T` on a container prints storage, not the script's type.
+
+- **N-008** · raised `2026-0828-1145-minted-struct-map-keys` · value low · **[rel]**
+  A re-declared `P` does not find its own earlier keys.
+
+- **N-009** · raised `2026-0829-1837-nan-key-range-crash` · value medium · **[rel]**
+  **Declared types are not applied to the values stored under them.**
+  First seen as `P{X: 1}` storing an int in a `float64` field. The audit
+  found the same root everywhere a type is declared: `var x int = "s"` is
+  accepted and prints `s`; `var d time.Duration = 5` holds a plain int
+  (prints `5`, not `5ns`); `x = "str"` rebinds an int variable to a
+  string; `var i8 int8 = 127; i8++` yields 128. One conversion-or-reject
+  step at declaration, assignment and field store closes all of them.
+
+- **N-010** · raised `2026-0830-0920-phase-4-polish` · value low · **[ux]**
+  Tutor: `:back` cannot cross a chapter boundary.
+
+- **N-011** · raised `2026-0830-0920-phase-4-polish` · value low · **[ux]**
+  Tutor: skips are not remembered across a resume.
+
+- **N-012** · raised `2026-0830-0920-phase-4-polish` · value low · **[ux]**
+  Tutor: the panel does not wrap; a narrow terminal wraps it raggedly
+  (and FORMAT.md does not tell chapter authors they own line length).
+
+- **N-013** · raised `2026-0830-2003-a-process-per-visitor` · value medium · **[rel]**
+  Tour: a worker's background jobs outlive it. `sleep 300 &` gets its own
+  process group, so neither the close nor the kill reaches it. The parent
+  knows the child's pgid, so it is fixable now.
+
+- **N-014** · raised `2026-0830-2003-a-process-per-visitor` · value low · **[rel]**
+  Tour: the `-in-process` path's shutdown still waits for the command in
+  progress, and nothing warns about the difference at runtime.
+
+- **N-017** · raised `2026-1118-1515-audit-reliability-performance-usability` · value medium · **[rel]**
+  **`panic(...)`, `recover()`, `print`, `println`, `clear`, `new` classify
+  as shell commands** — `panic("boom")` reports `panic(boom): command not
+  found` and the script continues with status 127. A `recover()` in a
+  deferred func does not catch a runtime error either (division by zero
+  propagates past it). Predeclare them; make `panic` a positioned abort
+  and let `recover` see interpreter runtime errors.
+
+- **N-023** · raised `2026-1118-1515-audit-reliability-performance-usability` · value medium · **[ux]**
+  **Completion and the command cache.** (a) A completed filename
+  containing a space is inserted unescaped, producing two arguments.
+  (b) `$PATH` is scanned once per session: a command installed afterwards
+  is highlighted red and never completes, and `export PATH=...` is
+  ignored. (c) `$HO<TAB>` does not complete environment variables.
+  (d) `cd <TAB>` offers files.
+
+- **N-024** · raised `2026-1118-1515-audit-reliability-performance-usability` · value low · **[perf]** **[ux]**
+  **`~/.grsh_units` grows without bound** and is read whole at every
+  startup; consecutive duplicates are stored. Cap it (compact on open)
+  and skip a unit identical to the previous one.
+
+- **N-025** · raised `2026-1118-1515-audit-reliability-performance-usability` · value low · **[ux]**
+  `%g` in `$GRSH_PROMPT` reads `.git/HEAD` only when `.git` is a
+  directory; in a worktree or submodule (`.git` is a file holding
+  `gitdir: …`) the branch is blank.
+
+- **N-026** · raised `2026-1118-1515-audit-reliability-performance-usability` · value medium · **[ux]**
+  **Globbing stops at one directory level and brace lists do not exist.**
+  `ls **/*.go` passes the pattern through literally; `echo a{b,c}d` is
+  read as a `{expr}` interpolation and fails. `**` is a contained change;
+  brace lists collide with `{expr}` by design and need a rule (a
+  top-level comma inside braces cannot be a Go expression).
+
+- **N-027** · raised `2026-1118-1515-audit-reliability-performance-usability` · value medium · **[ux]**
+  **A script's exit status ignores the Go that ran last — needs a
+  decision.** `out, err := $(grep x f)` followed by Go code that handles
+  `err` still exits 1, because only shell pipelines write the status and
+  a mixed unit keeps its last pipeline's. bash would exit 0 (the handler
+  ran). `RunSource` documents this as deliberate for the *prompt*; for a
+  *script's exit code* it means "handled" failures leak. Options: leave
+  it; or let a `$()` whose error was bound to a variable not count.
+  **The user's call.**
+
+- **N-042** · raised `2026-1118-1515-audit-reliability-performance-usability` · value low · **[rel]**
+  **A label on the same line as its loop** (`outer: for i := 0; ; {`)
+  only works when the loop body is pure Go. The line classifies as Go, but
+  `consumeGo` sees a brace whose head token is the label, takes it for a
+  composite literal and joins the whole loop into one Go fragment, so a
+  shell line inside is not recognised. Teaching `consumeGo`/`trackGoLine`
+  to skip a leading label means changing the reference oracle with it
+  (`golines_ref_test.go`). The own-line form — gofmt's — is fully
+  supported and is the documented one.
+
+- **N-043** · raised `2026-1118-1515-audit-reliability-performance-usability` · value low · **[rel]**
+  `{expr}` fragment errors carry a column relative to the *fragment*
+  (`echo {nope}` reports `:1:1`), because shell words do not record where
+  in the line they started. The line is right; the caret is not.
+
+- **N-044** · raised `2026-1118-1515-audit-reliability-performance-usability` · value low · **[ux]**
+  `incomplete Go statement at end of script` (and the new "a label with
+  no statement after it") carry no file or line.
+
+- **N-045** · raised `2026-1118-1515-audit-reliability-performance-usability` · value low · **[rel]**
+  The 100M-iteration cap in `evalFor` was the only way out of a runaway
+  loop before N-001. With Ctrl+C working it mostly just fails legitimate
+  long computations (100M iterations is ~11s now). Keep it only for
+  sessions with no keyboard, or drop it; a candidate for an option on
+  the session rather than a constant.
+
+## Validate
+
+Items whose remaining work is purely testing — run, measure, or write or
+repair a test. No product change is planned unless the check finds one.
+
+- **N-028** · raised `2026-0824-1627-round1-bugfixes-and-interactive-ux` · value medium
+  **`internal/transform` has no test file.** Round 4's safety net covered
+  interp and stopped. Line-count preservation and `//line` correctness
+  are the backbone of every error position grsh prints, and nothing pins
+  them directly.
+
+- **N-029** · raised `2026-0824-1627-round1-bugfixes-and-interactive-ux` · value medium
+  **Fuzz targets planned in Round 4 were never written:**
+  `FuzzShellparseParse`, `FuzzClassifyFile`, the differential heredoc
+  scanner check, `FuzzSessionEvalGoOnly`. Only `FuzzConsumeGoMatchesRef`
+  exists. A shell parses whatever is typed at it; a panic there is the
+  REPL's problem.
+
+- **N-030** · raised `2026-0829-0926-ordering-a-map-costs-more-than-decoding-it` · value low
+  `growForRest`'s estimate is untested, and now has two callers.
+
+- **N-031** · raised `2026-0830-2003-a-process-per-visitor` · value low
+  The tour's browser test knows one browser and skips where Chrome is
+  absent, which is most CI images.
+
+- **N-046** · raised `2026-1118-1515-audit-reliability-performance-usability` · value low
+  `TestConsumeGoLinear` is timing-based and failed once under a full
+  `go test ./...` (22x against its 16x threshold; `consumeGo` was not
+  touched). It passes alone, 5 of 5. Either count scanner work instead of
+  wall-clock, or run it serially.
+
+## Roadmap
+
+Wanted, but not next.
+
+- **N-032** · raised `2026-0824-1627-round1-bugfixes-and-interactive-ux` · value medium
+  `xtrace(true)` (= `set -x`).
+
+- **N-033** · raised `2026-0824-1627-round1-bugfixes-and-interactive-ux` · value medium
+  Registry additions: a `net/http` client subset, `bufio.Scanner`,
+  `io.ReadAll`. The audit adds `os.Args`, `os.Exit`, `os.Open`/`Stat`,
+  and `sync`, each of which a script reached for and got `not in the grsh
+  registry`.
+
+- **N-034** · raised `2026-0824-1627-round1-bugfixes-and-interactive-ux` · value medium
+  Typed pipeline stages — `ls -l | each { line -> ... }`. The payoff
+  feature of the hybrid design; design doc first.
+
+- **N-035** · raised `2026-0824-1716-round2-reeflective-editor-swap` · value low
+  One blocking `ESC[6n` cursor probe per keystroke: interactive latency
+  over ssh has a floor of one round trip per character.
+
+- **N-036** · raised `2026-1118-1515-audit-reliability-performance-usability` · value medium
+  **Compile the AST to closures** instead of re-walking it. N-021 and
+  N-022 take the cheap wins; this is the 5-10x one, and it is a rewrite
+  of the evaluator's core. Not before the language surface settles.
+
+- **N-037** · raised `2026-1118-1515-audit-reliability-performance-usability` · value low
+  Process substitution `<(...)` and here-strings `<<<`. Both fail with
+  clear errors today (`missing redirection target`, `missing heredoc
+  delimiter`); README lists `<(...)` as not supported yet.
+
+## Non-goals
+
+- **N-038** · declined `2026-0826-1558-round6-every-pin-closed` — `absorb`
+  allocates two fresh slices per accepted command. Removing it means
+  double-buffering the ghost index, doubling resident memory to save an
+  allocation that happens once per command in the shadow of a process
+  spawn.
+
+- **N-039** · declined `2026-0830-0445-per-map-allocations-in-the-render` —
+  the struct-keyed-map ordering residue, each priced and left: a string
+  first field trails the abandoned text order by 23% at 1k keys (not
+  fixable without giving up fmt's order); the projection reads field 0
+  only; few-but-not-one distinct values get partial benefit; pointer,
+  channel and `unsafe.Pointer` keys stay unordered (irreducible — fmt
+  orders by address); a composite or interface key declines to a
+  deterministic text order that is not fmt's, with ties resolved
+  arbitrarily; a scalar-keyed map field and a nested `[][]T` still render
+  through fmt (measured, the render lost twice); `valBlockFanout` 16 /
+  `keyArrFanout` 8 stay as tuned.
+
+- **N-040** · declined `2026-0828-0436-struct-equality-field-wise` — an
+  `Equal` method is not consulted by `==`. Go does not either.
+
+## Closed
+
+Newest first. Earlier closures live in the session docs.
+
+- **N-041** · raised `2026-1118-1515-audit-reliability-performance-usability` · closed 2026-11-18, `2026-1118-1515-audit-reliability-performance-usability`
+  **Errors inside a function defined in an earlier input printed
+  `:0:0:`.** Found while fixing N-020. Every Run has its own fileset and a
+  closure's body was resolved against the *caller's*; at a prompt that is
+  every function. Each `Closure` now carries the parse it came from and
+  `callClosure` installs it for the body. The REPL renders such an error
+  as `in boom, line 2 of an earlier input: …`. Checked by
+  `TestErrorInEarlierUnitHasAPosition` and
+  `TestLoopNamesFunctionForEarlierInputError`.
+
+- **N-022** · raised `2026-1118-1515-audit-reliability-performance-usability` · closed 2026-11-18, `2026-1118-1515-audit-reliability-performance-usability`
+  Scope lookups hashed the name at every level. `Env` now holds its
+  bindings in a slice with the values inline (an index only past 8 names,
+  i.e. the globals). `fib(27)` 0.26s → 0.15s; a call's allocations 11 → 9;
+  `TestLoopAllocationShape` re-baselined to 3 / 4 / 5 / 9 / 11.
+
+- **N-021** · raised `2026-1118-1515-audit-reliability-performance-usability` · closed 2026-11-18, `2026-1118-1515-audit-reliability-performance-usability`
+  Every expression allocated a slice to return one value. `eval1` now
+  answers single-valued kinds directly, literals are parsed once per unit,
+  single-target assignments skip `assignRHS`, and a `Closure` keeps its
+  flattened parameters. Plain loop 240 → 111 ns/iter and 11 → 3
+  allocations per iteration; a 2M-iteration script 0.57s → 0.26s.
+
+- **N-020** · raised `2026-1118-1515-audit-reliability-performance-usability` · closed 2026-11-18, `2026-1118-1515-audit-reliability-performance-usability`
+  Error columns. The directive is `//line name:1:1` now, and
+  `transform.Result.OrigCol` maps emitted columns back on the lines the
+  transform rewrites (func/method hoist, `$()` captures). The REPL caret
+  had never fired outside its own unit test; `TestLoopShowsCaretForRuntimeError`
+  drives it for real, and `TestErrorColumnsAreScriptColumns` derives each
+  expected column from the source text. *Still open:* `incomplete Go
+  statement at end of script` carries no position (see N-044).
+
+- **N-019** · raised `2026-1118-1515-audit-reliability-performance-usability` · closed 2026-11-18, `2026-1118-1515-audit-reliability-performance-usability`
+  `$?`, `$$`, `$!` (and the braced forms) expand. `$!` waits out the
+  launch so `cmd & echo $!` works on one line, and survives the job being
+  reaped. **This reverses a documented stance** — LANGUAGE.md said "There
+  is no `$?`"; it now says both spellings read one status. If the old
+  stance was the point, the alternative is to reject `$?` with a hint
+  rather than print it literally, which was the actual bug.
+
+- **N-018** · raised `2026-1118-1515-audit-reliability-performance-usability` · closed 2026-11-18, `2026-1118-1515-audit-reliability-performance-usability`
+  Shell-side errors no longer print serr's frame context.
+  `shellexec.userText` renders `[loc: ]message[ (facts)][ — hint]`;
+  `TestUserTextHidesInternals`, `TestPipelineErrorIsClean`.
+
+- **N-016** · raised `2026-1118-1515-audit-reliability-performance-usability` · closed 2026-11-18, `2026-1118-1515-audit-reliability-performance-usability`
+  Labeled `break`/`continue` are implemented, on `for`, `range` and
+  `switch`. A label line is its own Go chunk (it must not reach
+  `consumeGo`); a stray or unknown label is a positioned error. Checked by
+  `TestLabeledBranches`, `TestLabelErrors`, `TestLabelLineIsItsOwnChunk`
+  and the golden `labels.grsh`. *Left open as N-042:* the same-line form.
+
+- **N-015** · raised `2026-1118-1515-audit-reliability-performance-usability` · closed 2026-11-18, `2026-1118-1515-audit-reliability-performance-usability`
+  Named numeric types have arithmetic, comparison and bit operations
+  (`2 * time.Second`, `time.Since(t) < time.Minute`, `d == 0`), unary
+  minus, and `time.Duration(n)` as a conversion. More permissive than Go
+  where grsh cannot tell a constant from a variable; documented in
+  LANGUAGE.md §Go subset. `TestNamedNumericArithmetic`.
+
+- **N-001** · raised `2026-0824-1627-round1-bugfixes-and-interactive-ux` · closed 2026-11-18, `2026-1118-1515-audit-reliability-performance-usability`
+  **Ctrl+C stops evaluation.** A pending-interrupt request on the shell
+  state (`shellexec/interrupt.go`), raised by the REPL's SIGINT goroutine,
+  by a foreground child that died of SIGINT, and by the embedding API's
+  `Interrupt()`/`Kill()`; taken at every statement, every `for` head,
+  between pipelines of a list or chain, and by `wait`, `fg` and
+  `time.Sleep`. Deferred functions still run. Status 130. Along the way:
+  `wait` (and `fg` on a running background job) could not be interrupted
+  at all — the shell was held until the job ended. Checked by
+  `TestInterruptStopsEvaluation` (8 shapes), `TestInterruptRunsDefers`,
+  `TestInterruptAbandonsWait`, `TestChildKilledBySIGINTAbandonsTheList`,
+  and on a real terminal by `TestCtrlCStopsEvaluationEndToEnd`, which was
+  confirmed to fail with either delivery route disabled. *Not covered:* a
+  blocking registry call other than `time.Sleep` still runs to completion
+  before the request is seen.

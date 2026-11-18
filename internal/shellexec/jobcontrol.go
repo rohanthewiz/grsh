@@ -93,6 +93,18 @@ func runForegroundJobControl(st *State, execs []*exec.Cmd, names []string, tty *
 		}
 		delete(left, pid)
 		statuses[order[pid]] = waitStatusCode(ws)
+		// This pipeline owned the terminal, so a Ctrl+C went to it and
+		// not to the shell: its wait status is the only place the shell
+		// can learn the key was pressed. See noteChildDeath.
+		//
+		// Only the LAST command's death counts -- the one whose status
+		// is the pipeline's. In `git log | less`, Ctrl+C kills git while
+		// less catches it and stays up; the user is still reading, and
+		// quitting the pager later must not cancel the loop that pipeline
+		// was running in. bash draws the line in the same place.
+		if order[pid] == len(execs)-1 {
+			st.noteChildDeath(ws)
+		}
 	}
 	return pipelineStatus(statuses, st.PipeFail), nil
 }

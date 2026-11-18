@@ -9,8 +9,11 @@
 //     goroutine-safe (a mutex or an event-posting wrapper both work).
 //   - Cancellation: foreground pipelines run in their own process
 //     group; Interrupt/Kill signal that group from any goroutine
-//     without touching the host process. Pure-Go evaluation (an
-//     interpreted `for {}`) is not currently interruptible.
+//     without touching the host process. They also stop the evaluator
+//     itself at its next statement, so an interpreted `for {}`, the
+//     rest of a loop of commands, and a blocked `wait` are all
+//     cancelable; the Eval in flight returns an error for which
+//     Interrupted reports true.
 //   - No terminal claims: the session never calls tcsetpgrp and never
 //     reads the host's stdin unless Options.Stdin is set explicitly —
 //     children and $() substitutions see EOF by default, so a raw-mode
@@ -51,7 +54,6 @@ import (
 	"os"
 	"runtime/debug"
 	"sync"
-	"syscall"
 
 	"github.com/rohanthewiz/grsh/internal/runner"
 	"github.com/rohanthewiz/grsh/internal/shellexec"
@@ -143,15 +145,25 @@ func (s *Session) Cwd() string {
 	return wd
 }
 
-// Interrupt sends SIGINT to the running foreground pipeline's process
-// group — the host's Ctrl+C / stop button. Safe from any goroutine.
-// Returns false when nothing signalable is running (idle, or a builtin
-// or pure-Go evaluation is in progress).
-func (s *Session) Interrupt() bool { return s.r.SignalForeground(syscall.SIGINT) }
+// Interrupt is the host's Ctrl+C / stop button. It sends SIGINT to the
+// running foreground pipeline's process group and asks the evaluator to
+// abandon the Eval in flight at its next statement — so it stops Go code
+// with no child process (`for {}`), the remaining iterations of a loop
+// whose current command it just killed, and a `wait`. Safe from any
+// goroutine. Returns false only when the session is idle.
+//
+// The interrupted Eval returns an error; Interrupted identifies it.
+func (s *Session) Interrupt() bool { return s.r.Interrupt() }
 
-// Kill sends SIGKILL to the foreground process group — the escalation
-// when Interrupt was ignored. Same visibility rules as Interrupt.
-func (s *Session) Kill() bool { return s.r.SignalForeground(syscall.SIGKILL) }
+// Kill is the escalation when Interrupt was ignored by the child: SIGKILL
+// to the foreground process group, plus the same request to stop
+// evaluating. Same visibility rules as Interrupt.
+func (s *Session) Kill() bool { return s.r.Kill() }
+
+// Interrupted reports whether an Eval error is a cancellation (Interrupt,
+// Kill) rather than a failure. Hosts usually show nothing for one — the
+// user pressed the button and knows.
+func Interrupted(err error) bool { return errors.Is(err, shellexec.ErrInterrupted) }
 
 // UserMessage renders an Eval error as the concise one-liner the
 // standalone shell would print ("script:12: <root cause>").
