@@ -32,7 +32,7 @@ Earlier closures live in the session docs.
   performance, **[ux]** usability — so the list reads by concern as well
   as by ID.
 
-**Next ID: N-048**
+**Next ID: N-049**
 
 ## Open
 
@@ -45,24 +45,6 @@ Earlier closures live in the session docs.
   cell that `&x` can hand out and `*p` can read and write. (Done since:
   qualified types via N-009; type switches, `fallthrough`, `any(x)` in
   4601b82; anonymous `struct{...}` types 2026-11-27.)
-
-- **N-008** · raised `2026-0828-1145-minted-struct-map-keys` · value low · **[rel]**
-  A re-declared `P` does not find its own earlier keys: after an
-  identical `type P struct{X int}` at a prompt, `m[P{1}]` misses the key
-  stored as `P{1}` under the first declaration. **Needs a decision.** The
-  cause is that `StructKey` encodes its declaration (`T *StructType`),
-  while storage interns by shape (a `[]P` accepts a P from either
-  declaration). Encoding the shape's first declaration instead
-  (`keyOwnerOf(keyT)`, cached on the StructType) fixes the lookup — tried
-  2026-11-27 and reverted — but it changes what the map machinery pins
-  today: `TestAStructKeyedMapDeclinesWhereFmtUsesAnAddress/two StructTypes
-  in one map`, `TestADeclinedMapRangesInRenderedTextOrder` and
-  `TestOneArenaServesAWholeMapsKeys` all rely on keys under two
-  same-shaped declarations staying distinct in one map, and a key read
-  back by `range` would decode as the first declaration's P. Question for
-  the user: should identical re-declarations be one key type (and those
-  tests re-baselined), or is the current identity-per-declaration the
-  intended rule (then this is a Non-goal)?
 
 - **N-027** · raised `2026-1118-1515-audit-reliability-performance-usability` · value medium · **[ux]**
   **A script's exit status ignores the Go that ran last — needs a
@@ -89,6 +71,15 @@ Earlier closures live in the session docs.
   for `echo x | cat &`. Forking grsh itself for builtin stages is the
   other option (exact semantics, a fork per stage). The choice decides
   the shape of all three runners.
+
+- **N-048** · raised `2026-1127-2051-n008-one-struct-type-per-shape` · value medium · **[rel]**
+  **A struct as a `map[any]` key is hashed by pointer.** `m :=
+  map[any]int{}; m[P{1}]++; m[P{1}]++` leaves `len(m) == 2`, with one
+  declaration. A `map[P]V` encodes its key through `StructKey`, but an
+  `any` key position takes the erased `*StructVal` as itself, so Go's map
+  compares addresses. Likely fix: encode a `*StructVal` crossing into an
+  interface-typed key the same way (and decode it on `range`), which also
+  touches `map[any]` rendering/ordering. Found writing N-008's loop test.
 
 ## Validate
 
@@ -165,6 +156,17 @@ Wanted, but not next.
 ## Closed
 
 Newest first. Earlier closures live in the session docs.
+
+- **N-008** · raised `2026-0828-1145-minted-struct-map-keys` · closed 2026-11-27, `2026-1127-2051-n008-one-struct-type-per-shape`
+  **An identical re-declaration is one type.** User's call: one key type,
+  not identity-per-declaration. `buildStructType` interns each
+  `*StructType` per interpreter by its signature (`Interp.structBySig`,
+  guarded by `sameDeclaration`), so a re-declared `P` *is* the first P —
+  `m[P{1}]` finds the old key, and `==`, `x.(P)` and type switches agree.
+  A type declared in a loop is one type, as in Go. The three tests that
+  pinned two StructTypes in one map still hold — `declare` uses a fresh
+  interpreter per call, and minted types are process-wide — so they were
+  re-commented, not re-baselined.
 
 - **N-046** · raised `2026-1118-1515-audit-reliability-performance-usability` · closed 2026-11-27, `2026-1127-2033-n045-n030-n046-n031-loop-cap-option-test-hardening`
   **`TestConsumeGoLinear` counts tokens, not time.** `goSrc.scanned`

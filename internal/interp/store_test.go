@@ -152,6 +152,9 @@ func TestMintedTypesInternByShape(t *testing.T) {
 		t.Error("two identical declarations of P got different key types")
 	}
 	if same == again {
+		// declare uses a fresh interpreter per call, and StructType
+		// interning (N-008) is per interpreter -- so these two are twins
+		// that share minted types, which is exactly what this test needs.
 		t.Error("harness: the two declarations should still be distinct StructTypes")
 	}
 	// The two positions must never share a type: one unwraps to a

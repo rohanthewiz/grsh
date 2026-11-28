@@ -1343,9 +1343,12 @@ func (c *keyCmp) keys(a, b *StructVal) int {
 	case b == nil:
 		return 1
 	case a.Type != b.Type:
-		// Two live *StructTypes, ordered by their addresses. Reachable:
-		// a re-declared P mints one storage type but keeps a StructType
-		// per declaration, so one map can hold keys from both.
+		// Two live *StructTypes, ordered by their addresses. Still
+		// reachable, though no longer by re-declaring P at a prompt (one
+		// interpreter interns P by shape, N-008): minted key types are
+		// PROCESS-wide while that interning is per interpreter, so P
+		// declared in two sessions is two StructTypes sharing one key
+		// type, and a map built in one can hold keys from both.
 		c.declined = true
 		return 0
 	}
@@ -1630,14 +1633,42 @@ func (in *Interp) buildStructType(env *Env, name string, st *ast.StructType) (*S
 			}
 		}
 	}
-	t.keyArr = reflect.ArrayOf(len(t.Fields), anyType)
-	t.keyArrZero = mintKeyArrZero(t.keyArr)
-	t.desc = &TypeDesc{RT: structValType, ST: t}
 	// The signature reads FieldTypes, so it can only be taken once the
 	// loop above is done -- and it is exact by then for the reason the
 	// loop relies on: a field's type must already be declared, so every
 	// nested struct already has a signature of its own.
 	t.sig = structSig(t)
+
+	// ONE TYPE PER SHAPE (N-008). An identical re-declaration -- the same
+	// `type P struct{X int}` typed again at a prompt, run again in a loop,
+	// or written in an inner scope -- returns the P already built, rather
+	// than a second *StructType that merely shares its minted storage.
+	//
+	// Twins used to be the rule, and they split the type in two: storage
+	// interns by shape, so a []P or map[P]V accepted a P from either
+	// declaration, while everything that reads the *StructType -- a map
+	// KEY's encoding, ==, x.(P) -- told them apart. The visible failure
+	// was `m[P{1}]` missing the key stored as P{1} before the re-
+	// declaration, because StructKey carries T. Making the two one type
+	// closes every one of those seams at once, instead of teaching each
+	// reader to compare shapes.
+	//
+	// This also matches Go where Go has an answer: a type declared inside
+	// a loop body is ONE type, however many times the body runs. Where Go
+	// would say two -- the same name and shape declared in two different
+	// scopes -- grsh now says one; a shell has no compile-time scopes to
+	// keep them apart in, and the name is part of the signature, so only
+	// a P can ever be mistaken for a P.
+	//
+	// Checked BEFORE the storage below is built, so a re-declaration
+	// costs the field resolution and nothing else.
+	if prev := in.structBySig[t.sig]; prev != nil && sameDeclaration(prev, t) {
+		return prev, nil
+	}
+
+	t.keyArr = reflect.ArrayOf(len(t.Fields), anyType)
+	t.keyArrZero = mintKeyArrZero(t.keyArr)
+	t.desc = &TypeDesc{RT: structValType, ST: t}
 	t.storeT = mintStoreType(t)
 	// The key type is minted only when the struct can BE a key. noCmp was
 	// settled by the loop above, and typeOf refuses map[P]... when it is
@@ -1645,7 +1676,50 @@ func (in *Interp) buildStructType(env *Env, name string, st *ast.StructType) (*S
 	if t.noCmp == nil {
 		t.keyT = mintKeyType(t)
 	}
+	// First declaration of a shape wins and stays. A same-signature type
+	// that sameDeclaration refused is NOT registered over it: it is the
+	// rare one (see sameDeclaration), and replacing the entry would make
+	// the next ordinary re-declaration pick the odd one out.
+	if _, ok := in.structBySig[t.sig]; !ok {
+		if in.structBySig == nil {
+			in.structBySig = map[string]*StructType{}
+		}
+		in.structBySig[t.sig] = t
+	}
 	return t, nil
+}
+
+// sameDeclaration reports whether a freshly resolved struct type t can be
+// replaced by prev, a type already built under the SAME signature.
+//
+// The signature alone is not quite enough, and the gap is the field type
+// grsh does not model: every unresolved field spells "?" in it, so
+// `F func()` and `F someUnmodelledType` sign the same while only the
+// first makes the struct incomparable. Handing back prev there would
+// silently move the == verdict, so the verdict is compared too.
+//
+// The resolved field types are compared by identity as a belt to the
+// signature's braces: a signature spells a Go type by its String(), which
+// two distinct named types can share. ST and KT are already canonical by
+// the time they get here -- a field's struct type was declared, and so
+// interned, first -- so pointer equality is the right test for them. el is
+// deliberately not compared: it is a per-resolution descriptor, rebuilt by
+// every typeOf call, and equal RT already settles what it describes.
+func sameDeclaration(prev, t *StructType) bool {
+	if (prev.noCmp == nil) != (t.noCmp == nil) ||
+		(prev.noCmp != nil && *prev.noCmp != *t.noCmp) {
+		return false
+	}
+	if len(prev.FieldTypes) != len(t.FieldTypes) {
+		return false
+	}
+	for i, d := range t.FieldTypes {
+		p := prev.FieldTypes[i]
+		if p.RT != d.RT || p.ST != d.ST || p.KT != d.KT {
+			return false
+		}
+	}
+	return true
 }
 
 // anonStruct resolves an anonymous struct type -- `struct{A int}` in type

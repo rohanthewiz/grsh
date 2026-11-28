@@ -87,6 +87,13 @@ type Interp struct {
 	// anonByNode caches each `struct{...}` AST node's type; see anonStruct.
 	anonByName map[string]*StructType
 	anonByNode map[*ast.StructType]*StructType
+	// structBySig interns every struct type this interpreter builds by its
+	// signature, so an identical re-declaration of P IS the first P rather
+	// than a twin of it (N-008); see buildStructType. Per interpreter
+	// rather than global for the reason anonByName is: a type is a binding
+	// in a session's world, and two sessions sharing a *StructType would
+	// tie together state that has no business being shared.
+	structBySig map[string]*StructType
 
 	// loopLimit caps the iterations of one `for` loop; 0 is no cap.
 	//

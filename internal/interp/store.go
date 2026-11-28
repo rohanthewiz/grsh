@@ -187,9 +187,13 @@ var (
 //
 // The price is stated where it lands: two separately-declared but
 // identical structs share a storage type, so a []P built under one
-// declaration accepts a P built under the other. They are still distinct
-// StructTypes, so `p.(P)` and `p == q` tell them apart; only the
-// container type does not. Spelling the nested struct out — rather than
+// declaration accepts a P built under the other. Within ONE interpreter
+// that is no longer a price at all: buildStructType interns the
+// *StructType itself by this same signature (N-008), so the two
+// declarations are one P and `p.(P)`, `p == q` and a map key all agree
+// with the container. Across interpreters the StructTypes stay distinct
+// while the minted types are shared, which is the case keyCmp still
+// declines on. Spelling the nested struct out — rather than
 // writing its name — is what keeps that limited to genuinely identical
 // shapes: `type P struct{I Inner}` under two different Inners does not
 // collide.

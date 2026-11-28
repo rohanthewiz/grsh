@@ -2527,10 +2527,12 @@ func TestAStructKeyedMapDeclinesWhereFmtUsesAnAddress(t *testing.T) {
 	})
 
 	t.Run("two StructTypes in one map", func(t *testing.T) {
-		// A re-declared P mints ONE key type -- minting interns on the
-		// struct's shape -- but keeps a StructType per declaration. So a
-		// map really can hold keys carrying different *StructTypes, and
-		// fmt orders those two by the addresses of the StructTypes.
+		// P declared in two INTERPRETERS (declare builds a fresh one per
+		// call) mints ONE key type -- minting interns on the struct's
+		// shape, process-wide -- but is two StructTypes, because the
+		// StructType interning of N-008 is per interpreter. So a map
+		// really can hold keys carrying different *StructTypes, and fmt
+		// orders those two by the addresses of the StructTypes.
 		other := declare(t, `type P struct {
 	A int
 }`, "P")
@@ -2964,11 +2966,12 @@ fmt.Println(m)
 // P{N: 10} first because '0' < '}'. Asserting the text order therefore
 // fails if the decline is missed, and fails if the fallback is skipped.
 //
-// The decline itself is the *StructType one: a re-declared P mints one
-// key type but keeps a StructType per declaration, so one map can hold
-// keys from both, and fmt orders those by the addresses of the two
-// StructTypes -- an answer that changes between runs and that nothing
-// here can or should reproduce.
+// The decline itself is the *StructType one: P declared in two
+// interpreters (declare builds a fresh one per call) mints one key type
+// but is two StructTypes -- re-declaring within ONE interpreter no
+// longer is (N-008) -- so one map can hold keys from both, and fmt
+// orders those by the addresses of the two StructTypes -- an answer that
+// changes between runs and that nothing here can or should reproduce.
 func TestADeclinedMapRangesInRenderedTextOrder(t *testing.T) {
 	st := declare(t, `type P struct {
 	N int
@@ -4661,11 +4664,13 @@ p.X = "s"`, "P.X"},
 // TestTwoDeclarationsOfAStructShareAFieldSlot pins coerceField against
 // the interning rule in store.go rather than against StructType identity.
 //
-// Redeclaring P in an inner scope makes a SECOND *StructType with the
-// same shape, and the two share a minted storage type. Comparing the
-// *StructType pointers would refuse this, and would disagree with what a
-// []P slot already accepts -- one rule, checked the same way in both
-// places.
+// Redeclaring P in an inner scope used to make a SECOND *StructType with
+// the same shape, sharing a minted storage type; since N-008 one
+// interpreter interns it back to the first, so this now passes on
+// identity too. It is kept because coerceField must still accept twins
+// that share a storage type (across interpreters they still exist), and
+// comparing *StructType pointers there would disagree with what a []P
+// slot already accepts -- one rule, checked the same way in both places.
 func TestTwoDeclarationsOfAStructShareAFieldSlot(t *testing.T) {
 	wantOut(t, `type In struct {
 	N int
