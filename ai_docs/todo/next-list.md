@@ -36,19 +36,11 @@ Earlier closures live in the session docs.
 
 ## Open
 
-- **N-004** · raised `2026-0825-2126-round2-smoke-pass-status-fix` · value low · **[ux]**
-  **`^E` / End do not accept ghost text.** fish accepts on both; only
-  forward-char and forward-word are wired.
-
 - **N-005** · raised `2026-0828-0113-script-struct-types-in-type-position` · value medium · **[rel]**
   **Still unsupported in type position:** pointer types (`*P` beyond
   method receivers), fixed-size arrays, anonymous `struct{...}`
   literals. (Qualified types such as `time.Duration` work since N-009;
-  type switches and `fallthrough` since 2026-11-27, see Closed below —
-  this entry keeps its ID for what is left.)
-
-- **N-006** · raised `2026-0828-0937-struct-map-keys` · value low · **[rel]**
-  `[]map[P]int{{{1}: 2}}` cannot elide the key literal.
+  type switches, `fallthrough` and `any(x)` since 4601b82.)
 
 - **N-007** · raised `2026-0828-1110-struct-container-storage-types` · value low · **[ux]**
   `%T` on a container prints storage, not the script's type.
@@ -201,6 +193,21 @@ Wanted, but not next.
 ## Closed
 
 Newest first. Earlier closures live in the session docs.
+
+- **N-006** · raised `2026-0828-0937-struct-map-keys` · closed 2026-11-27
+  **A struct map key nested in a container may elide its type.**
+  `TypeDesc` now carries the element's full descriptor (`el`, set by
+  `typeOf` for slices and maps, read by `Elem`), so `[]map[P]int{{{1}:
+  2}}`, `map[string]map[P]int` and `map[Q]map[P]int` all know their
+  inner key is the declared P — still never a guess from the shape
+  registry; a same-shaped Q is refused. The pinned-divergence test
+  became `TestStructMapKeyElisionWhenNested`.
+
+- **N-004** · raised `2026-0825-2126-round2-smoke-pass-status-fix` · closed 2026-11-27
+  **Already done** — stale when this run reached it: commit 650f70d
+  ("Round 2: ^E / End accept ghost text", 2026-08-25) overrides the
+  `end-of-line` command to accept the suggestion, covered by
+  `TestReefEndOfLineAcceptsGhost`.
 
 - **N-003** · raised `2026-0824-1627-round1-bugfixes-and-interactive-ux` · closed 2026-11-27, `2026-1127-2004-n026-n023-n003-globstar-braces-completion-builtins`
   **The everyday builtins exist.** `pushd`/`popd`/`dirs`, `type` (alias,

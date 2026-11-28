@@ -1092,7 +1092,7 @@ func (in *Interp) typeOf(env *Env, e ast.Expr) (TypeDesc, error) {
 		// the script struct P. storeRT is what the SLICE is built over --
 		// a script struct in a slot is its own minted type, so []P and
 		// []Q stop being the same reflect.Type here (see store.go).
-		return TypeDesc{RT: reflect.SliceOf(el.storeRT()), ST: el.ST}, nil
+		return TypeDesc{RT: reflect.SliceOf(el.storeRT()), ST: el.ST, el: inSlot(el)}, nil
 	case *ast.MapType:
 		k, err := in.typeOf(env, t.Key)
 		if err != nil {
@@ -1142,7 +1142,7 @@ func (in *Interp) typeOf(env *Env, e ast.Expr) (TypeDesc, error) {
 		if err != nil {
 			return TypeDesc{}, err
 		}
-		return TypeDesc{RT: reflect.MapOf(keyRT, v.storeRT()), ST: v.ST, KT: k.ST}, nil
+		return TypeDesc{RT: reflect.MapOf(keyRT, v.storeRT()), ST: v.ST, KT: k.ST, el: inSlot(v)}, nil
 	case *ast.InterfaceType:
 		if len(t.Methods.List) == 0 {
 			return TypeDesc{RT: typeIdents["any"]}, nil
@@ -1277,12 +1277,13 @@ func (in *Interp) elidedElem(env *Env, e ast.Expr, want TypeDesc) (Value, error)
 	// `[]any{{1}}` lands here: an interface element type says nothing
 	// about what to build, and Go rejects it for the same reason. Naming
 	// the type is the fix in both languages, so say so.
-	// A struct map key whose identity did not survive the trip: TypeDesc
-	// carries ONE key leaf, so a map nested inside another container
-	// arrives knowing its key is a struct but not WHICH. The minted type
-	// could name a struct of that SHAPE, and that is exactly what must
-	// not be guessed at -- see TypeDesc.Key. The literal has to name it,
-	// and only elision is lost: `[]map[P]int{{P{1}: 2}}` works.
+	// A struct map key whose identity did not survive the trip. A type
+	// typeOf built carries every level's descriptor down (TypeDesc.el),
+	// so `[]map[P]int{{{1}: 2}}` knows its key is P and never gets here
+	// (N-006). A descriptor read off a VALUE has no such tree: it knows a
+	// key is some struct but not which. The minted type could name a
+	// struct of that SHAPE, and that is exactly what must not be guessed
+	// at -- see TypeDesc.Key. The literal has to name it.
 	if keyOwnerOf(want.RT) != nil && want.ST == nil {
 		return nil, in.errAt(e, "a struct map key must name its type here",
 			"hint", "write P{...} instead of {...}: a map nested in another container does not carry its key type down")

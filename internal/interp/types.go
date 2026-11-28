@@ -81,6 +81,17 @@ type TypeDesc struct {
 	RT reflect.Type // storage type; nil only for a type that did not resolve
 	ST *StructType  // the script struct at RT's element leaf, if any
 	KT *StructType  // the script struct at RT's key leaf, if any
+
+	// el is the element's own full descriptor, for a slice or map built
+	// by typeOf, or nil (a scalar, a struct, or a descriptor read off a
+	// value). ST and KT summarise ONE level; a container nested in a
+	// container needs the level below intact. `[]map[P]int` is the case:
+	// the slice's element is a map whose KEY is P, and ST/KT on the
+	// slice cannot say that -- its ST is the map's element leaf (none)
+	// and a slice has no key -- so the map arrived at its literal knowing
+	// its key was some struct but not which, and `{{1}: 2}` had to be
+	// refused (N-006). Elem returns el when it is there.
+	el *TypeDesc
 }
 
 // IsStruct reports whether this descriptor IS a script struct — not a
@@ -123,7 +134,20 @@ func (d TypeDesc) storeRT() reflect.Type {
 // Elem is the element descriptor of a slice or map type. ST rides along
 // because the leaf it names is reached through element edges; KT does not,
 // because a key edge belongs to one map only.
-func (d TypeDesc) Elem() TypeDesc { return TypeDesc{RT: d.RT.Elem(), ST: d.ST} }
+func (d TypeDesc) Elem() TypeDesc {
+	if d.el != nil {
+		return *d.el
+	}
+	return TypeDesc{RT: d.RT.Elem(), ST: d.ST}
+}
+
+// inSlot is d as an element descriptor: the same type, held as it is
+// inside a container -- a script struct as its minted storage type rather
+// than the bare *StructVal -- which is what Elem has always answered with.
+func inSlot(d TypeDesc) *TypeDesc {
+	d.RT = d.storeRT()
+	return &d
+}
 
 // Key is the key descriptor of a map type, and KT becomes its ST: from
 // here down, the key's struct is the one that matters.

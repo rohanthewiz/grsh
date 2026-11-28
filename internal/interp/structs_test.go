@@ -1268,22 +1268,36 @@ m := map[P]int{}
 m[P{[]int{1}}] = 1`, "cannot use []int as part of a map key")
 }
 
-// KNOWN DIVERGENCE, pinned.
-//
-// TypeDesc carries ONE key leaf, so a map nested inside another container
-// arrives knowing its key is a struct but not WHICH. Only ELISION is
-// lost; naming the type works, and so does the map itself.
-func TestStructMapKeyElisionNeedsTheTypeWhenNested(t *testing.T) {
+// A struct map key nested in another container may elide its type
+// (N-006). This was a pinned divergence while TypeDesc carried one key
+// leaf: the inner map arrived knowing its key was a struct but not which.
+// Each level's descriptor now rides down whole (TypeDesc.el), so the key
+// type is the declared one -- never a guess from the shape registry.
+func TestStructMapKeyElisionWhenNested(t *testing.T) {
 	wantOut(t, `type P struct {
 	X int
 }
 xs := []map[P]int{{P{1}: 2}}
 fmt.Println(xs[0][P{1}])`, "2\n")
+	wantOut(t, `type P struct {
+	X int
+}
+type Q struct {
+	S string
+}
+xs := []map[P]int{{{1}: 2}, {{3}: 4}}
+m := map[string]map[P]int{"a": {{5}: 6}}
+k := map[Q]map[P]int{{"q"}: {{7}: 8}}
+fmt.Println(xs[1][P{3}], m["a"][P{5}], k[Q{"q"}][P{7}])`, "4 6 8\n")
+	// The key is the DECLARED P: a Q of the same shape is still refused.
 	wantErr(t, `type P struct {
 	X int
 }
-xs := []map[P]int{{{1}: 2}}
-_ = xs`, "a struct map key must name its type here")
+type Q struct {
+	X int
+}
+xs := []map[P]int{{Q{1}: 2}}
+_ = xs`, "as P")
 }
 
 // KNOWN DIVERGENCE, pinned.
