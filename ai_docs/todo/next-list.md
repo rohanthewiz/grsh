@@ -182,14 +182,14 @@ Wanted, but not next.
 
 Newest first. Earlier closures live in the session docs.
 
-- **N-025** · raised `2026-1118-1515-audit-reliability-performance-usability` · closed 2026-11-27
+- **N-025** · raised `2026-1118-1515-audit-reliability-performance-usability` · closed 2026-11-27, `2026-1127-2023-n014-n024-n025-tour-shutdown-units-cap-gitdir`
   **`%g` follows a `.git` file.** In a worktree or submodule `.git` is a
   file holding `gitdir:`; `gitBranch` now reads HEAD from there
   (relative paths against the file's directory), and the first `.git`
   found ends the walk — inside a submodule it used to walk on up and
   print the parent repository's branch. `TestGitBranchFollowsAGitdirFile`.
 
-- **N-024** · raised `2026-1118-1515-audit-reliability-performance-usability` · closed 2026-11-27
+- **N-024** · raised `2026-1118-1515-audit-reliability-performance-usability` · closed 2026-11-27, `2026-1127-2023-n014-n024-n025-tour-shutdown-units-cap-gitdir`
   **`~/.grsh_units` is bounded.** The file skips a unit identical to the
   one before it (the in-memory session keeps every unit, since `session
   save` is a script); on open, consecutive repeats collapse and the file
@@ -197,7 +197,7 @@ Newest first. Earlier closures live in the session docs.
   atomically (temp + rename, 0600) and only when that changed something.
   `TestUnitHistoryIsBounded`.
 
-- **N-014** · raised `2026-0830-2003-a-process-per-visitor` · closed 2026-11-27
+- **N-014** · raised `2026-0830-2003-a-process-per-visitor` · closed 2026-11-27, `2026-1127-2023-n014-n024-n025-tour-shutdown-units-cap-gitdir`
   **Mostly already fixed by N-001, finished here.** The in-process
   shutdown no longer waits out a running command — checked by the new
   `TestInProcessShutdownDoesNotWaitForASleepingStudent`, which passes on
