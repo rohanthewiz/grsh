@@ -272,40 +272,52 @@ func TestIncomparableStructMintsNoKeyType(t *testing.T) {
 func TestMintedValuesDoNotEscapeToScripts(t *testing.T) {
 	for _, tc := range []struct{ name, body string }{
 		{"index", `xs := []P{{1}}
-fmt.Printf("%T\n", xs[0])`},
+fmt.Println(goType(xs[0]))`},
 		{"map read", `m := map[string]P{"k": {1}}
-fmt.Printf("%T\n", m["k"])`},
+fmt.Println(goType(m["k"]))`},
 		{"map miss", `m := map[string]P{}
-fmt.Printf("%T\n", m["zz"])`},
+fmt.Println(goType(m["zz"]))`},
 		{"comma-ok", `m := map[string]P{"k": {1}}
 v, _ := m["k"]
-fmt.Printf("%T\n", v)`},
+fmt.Println(goType(v))`},
 		{"range slice", `for _, p := range []P{{1}} {
-	fmt.Printf("%T\n", p)
+	fmt.Println(goType(p))
 }`},
 		{"range map", `for _, p := range map[string]P{"k": {1}} {
-	fmt.Printf("%T\n", p)
+	fmt.Println(goType(p))
 }`},
 		{"make fill", `xs := make([]P, 1)
-fmt.Printf("%T\n", xs[0])`},
+fmt.Println(goType(xs[0]))`},
 		// The key side. A minted KEY unwraps through a different door --
 		// decodeMintedKey, which decodes rather than dereferences -- and
 		// range is the only path that hands one back to a script.
 		{"range map keys", `for k := range map[P]int{{1}: 2} {
-	fmt.Printf("%T\n", k)
+	fmt.Println(goType(k))
 }`},
 		{"range map keys, nil key", `m := map[P]int{}
 m[nil] = 1
 for k := range m {
-	fmt.Printf("%T\n", k)
+	fmt.Println(goType(k))
 }`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			// %T is the one place the erasure is visible to a script at
-			// all, so it is the sharpest probe: whatever comes back must
-			// be the plain *StructVal every other path already deals in,
-			// never a minted carrier.
-			wantOut(t, "type P struct {\n\tX int\n}\n"+tc.body, "*interp.StructVal\n")
+			// goType is reflect.TypeOf, exposed to the script. It used to
+			// be fmt's %T, the one place the erasure was visible to a
+			// script at all -- until N-007 made %T name the script's types,
+			// which answers "P" for a minted carrier and a *StructVal
+			// alike. A Go function taking `any` receives the value exactly
+			// as the script holds it, so it is still the sharpest probe:
+			// whatever comes back must be the plain *StructVal every other
+			// path deals in, never a minted carrier.
+			goType := func(v any) string { return reflect.TypeOf(v).String() }
+			src := "type P struct {\n\tX int\n}\n" + tc.body
+			out, err := eval(t, src, map[string]any{"goType": goType})
+			if err != nil {
+				t.Fatalf("run: %v", err)
+			}
+			if out != "*interp.StructVal\n" {
+				t.Errorf("got %q, want *interp.StructVal\nsource:\n%s", out, src)
+			}
 		})
 	}
 }
