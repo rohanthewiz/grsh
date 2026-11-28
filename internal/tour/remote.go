@@ -64,10 +64,10 @@ type engine interface {
 // gate, so one student's long command stops every other student.
 //
 // The lock is what lets Close be called from another goroutine, which the
-// interface requires. It cannot make Close prompt the way the worker's
-// is: tutor.Driver is not safe for concurrent use, so a teardown here
-// genuinely has to wait for the command in progress. Kill is the way out
-// of that, and it is the same way out the terminal tutor has.
+// interface requires. tutor.Driver is not safe for concurrent use, so a
+// teardown here has to wait for the command in progress to END -- and
+// Close makes sure it ends, by killing it until the lock comes free (see
+// Close).
 type localEngine struct {
 	mu sync.Mutex
 	d  *tutor.Driver
@@ -114,10 +114,36 @@ func (l *localEngine) Dir() string {
 	return l.d.Dir()
 }
 
+// Close tears the driver down, killing whatever it is running until it
+// can.
+//
+// It takes the lock a running command holds. Most of what used to make
+// that a long wait (N-014) was closed by N-001: visitor.stop's Kill also
+// raises the interrupt request, so `echo hi; sleep 300` is abandoned at
+// the next pipeline rather than running on. What one Kill still cannot
+// cover is a Kill that lands before evaluation has begun -- after Submit
+// took the lock, before the session counts itself as running -- where it
+// finds nothing to stop. So, like the remote engine, the lock is taken on
+// a goroutine while Kill repeats every killRetry until it is. Kill takes
+// no lock, so the two never wait on each other.
 func (l *localEngine) Close() {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	l.d.Close()
+	done := make(chan struct{})
+	go func() {
+		l.mu.Lock()
+		defer l.mu.Unlock()
+		l.d.Close()
+		close(done)
+	}()
+	tick := time.NewTicker(killRetry)
+	defer tick.Stop()
+	for {
+		select {
+		case <-done:
+			return
+		case <-tick.C:
+			l.d.Kill()
+		}
+	}
 }
 
 // Interrupt and Kill take no lock, exactly as tutor.Driver's own do and

@@ -60,10 +60,6 @@ Earlier closures live in the session docs.
   tests re-baselined), or is the current identity-per-declaration the
   intended rule (then this is a Non-goal)?
 
-- **N-014** · raised `2026-0830-2003-a-process-per-visitor` · value low · **[rel]**
-  Tour: the `-in-process` path's shutdown still waits for the command in
-  progress, and nothing warns about the difference at runtime.
-
 - **N-024** · raised `2026-1118-1515-audit-reliability-performance-usability` · value low · **[perf]** **[ux]**
   **`~/.grsh_units` grows without bound** and is read whole at every
   startup; consecutive duplicates are stored. Cap it (compact on open)
@@ -195,6 +191,17 @@ Wanted, but not next.
 ## Closed
 
 Newest first. Earlier closures live in the session docs.
+
+- **N-014** · raised `2026-0830-2003-a-process-per-visitor` · closed 2026-11-27
+  **Mostly already fixed by N-001, finished here.** The in-process
+  shutdown no longer waits out a running command — checked by the new
+  `TestInProcessShutdownDoesNotWaitForASleepingStudent`, which passes on
+  the old code too, because Kill now raises the interrupt request and the
+  list is abandoned at the next pipeline. Added the rest:
+  `localEngine.Close` repeats Kill until it gets the lock (the remote
+  engine's answer, for a Kill that lands before evaluation starts), and
+  `-in-process` now warns at startup that one student's command makes
+  the others wait.
 
 - **N-012** · raised `2026-0830-0920-phase-4-polish` · closed 2026-11-27, `2026-1127-2019-n008-n010-n011-n012-key-identity-question-tutor-polish`
   **The panel fits the terminal.** `wrapProse` prints a paragraph as

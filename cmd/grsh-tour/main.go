@@ -122,6 +122,14 @@ func run(args []string, stdout, stderr io.Writer) int {
 		InProcess:   *inProcess,
 		Ready:       ready,
 	}
+	if *inProcess {
+		// Said at runtime as well as in -help (N-014): the flag reads like
+		// a deployment detail, and what it actually trades away is
+		// isolation between students.
+		fmt.Fprintln(stderr, "grsh-tour: -in-process: every visitor shares this process, so one"+
+			" student's running command makes every other student wait. Drop the flag for a"+
+			" worker per tab.")
+	}
 	var store tutor.Store
 	if *progress {
 		store = openStore()
