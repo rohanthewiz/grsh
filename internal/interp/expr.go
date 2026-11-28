@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"cmp"
 	"fmt"
+	"github.com/rohanthewiz/grsh/internal/stdlibreg"
 	"go/ast"
 	"go/token"
 	"reflect"
@@ -643,8 +644,15 @@ func valTypeName(v Value) string {
 	if sv, ok := v.(*StructVal); ok && sv != nil {
 		return sv.Type.Name
 	}
+	if _, ok := v.(*Closure); ok {
+		return "func" // the carrier, *interp.Closure, is grsh's, not the script's
+	}
 	return scriptTypeName(reflect.TypeOf(v))
 }
+
+// fmt's %T reports the script's own type names, as valTypeName spells
+// them for error messages: P, []P, map[string][]P (N-007).
+func init() { stdlibreg.TypeName = valTypeName }
 
 // safeEqual is `==` for everything binaryOp's typed cases did not claim:
 // nil, errors, slices, maps, and whatever a Go builtin handed back.

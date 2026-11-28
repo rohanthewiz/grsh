@@ -42,9 +42,6 @@ Earlier closures live in the session docs.
   literals. (Qualified types such as `time.Duration` work since N-009;
   type switches, `fallthrough` and `any(x)` since 4601b82.)
 
-- **N-007** · raised `2026-0828-1110-struct-container-storage-types` · value low · **[ux]**
-  `%T` on a container prints storage, not the script's type.
-
 - **N-008** · raised `2026-0828-1145-minted-struct-map-keys` · value low · **[rel]**
   A re-declared `P` does not find its own earlier keys.
 
@@ -193,6 +190,17 @@ Wanted, but not next.
 ## Closed
 
 Newest first. Earlier closures live in the session docs.
+
+- **N-007** · raised `2026-0828-1110-struct-container-storage-types` · closed 2026-11-27
+  **`%T` names the script's types.** fmt answers `%T` from
+  `reflect.TypeOf` before any Formatter, so a struct printed
+  `*interp.StructVal` and a `[]P` the minted carrier with its tag. The fmt
+  formatting functions now go through `stdlibreg.withTypeNames`, which
+  appends each `%T`'s name (from `interp.valTypeName`, the same spelling
+  error messages use: `P`, `[]P`, `map[string][]P`, `func`) as an extra
+  argument and rewrites the format with explicit indexes, so `%T %[1]v`
+  still prints the value. Checked by `TestWithTypeNames` (13 formats)
+  and `TestPercentTNamesScriptTypes`.
 
 - **N-006** · raised `2026-0828-0937-struct-map-keys` · closed 2026-11-27
   **A struct map key nested in a container may elide its type.**

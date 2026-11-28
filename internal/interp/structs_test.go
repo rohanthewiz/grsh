@@ -4683,3 +4683,15 @@ var o Out
 o.I = mk()
 fmt.Println(o.I.N)`, "7\n")
 }
+
+// %T names the script's types, not grsh's storage (N-007): fmt answers
+// %T from reflect.TypeOf, which for a struct is *interp.StructVal and
+// for a []P the minted carrier with its grsh:"P|..." tag.
+func TestPercentTNamesScriptTypes(t *testing.T) {
+	wantOut(t, `type P struct {
+	X int
+}
+p := P{1}
+fmt.Printf("%T %T %T %T %T\n", p, []P{p}, map[string][]P{}, map[P]int{}, func() {})
+fmt.Println(fmt.Sprintf("%T", [][]P{}), fmt.Errorf("%T", p))`, "P []P map[string][]P map[P]int func\n[][]P P\n")
+}
