@@ -43,7 +43,22 @@ Earlier closures live in the session docs.
   type switches, `fallthrough` and `any(x)` since 4601b82.)
 
 - **N-008** · raised `2026-0828-1145-minted-struct-map-keys` · value low · **[rel]**
-  A re-declared `P` does not find its own earlier keys.
+  A re-declared `P` does not find its own earlier keys: after an
+  identical `type P struct{X int}` at a prompt, `m[P{1}]` misses the key
+  stored as `P{1}` under the first declaration. **Needs a decision.** The
+  cause is that `StructKey` encodes its declaration (`T *StructType`),
+  while storage interns by shape (a `[]P` accepts a P from either
+  declaration). Encoding the shape's first declaration instead
+  (`keyOwnerOf(keyT)`, cached on the StructType) fixes the lookup — tried
+  2026-11-27 and reverted — but it changes what the map machinery pins
+  today: `TestAStructKeyedMapDeclinesWhereFmtUsesAnAddress/two StructTypes
+  in one map`, `TestADeclinedMapRangesInRenderedTextOrder` and
+  `TestOneArenaServesAWholeMapsKeys` all rely on keys under two
+  same-shaped declarations staying distinct in one map, and a key read
+  back by `range` would decode as the first declaration's P. Question for
+  the user: should identical re-declarations be one key type (and those
+  tests re-baselined), or is the current identity-per-declaration the
+  intended rule (then this is a Non-goal)?
 
 - **N-010** · raised `2026-0830-0920-phase-4-polish` · value low · **[ux]**
   Tutor: `:back` cannot cross a chapter boundary.
