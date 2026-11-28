@@ -32,7 +32,9 @@ func (in *Interp) evalExpr(env *Env, e ast.Expr) ([]Value, error) {
 
 	case *ast.TypeAssertExpr:
 		if n.Type == nil {
-			return nil, in.errAt(n, "type switches are not supported yet")
+			// x.(type) is only legal as a type switch's guard, which
+			// evalTypeSwitch takes apart without evaluating it here.
+			return nil, in.errAt(n, "use of .(type) outside a type switch")
 		}
 		v, err := in.eval1(env, n.X)
 		if err != nil {
@@ -42,22 +44,7 @@ func (in *Interp) evalExpr(env *Env, e ast.Expr) ([]Value, error) {
 		if err != nil {
 			return nil, err
 		}
-		// Every script struct erases to the same *StructVal, so
-		// AssignableTo would answer yes for x.(P) whatever struct x
-		// actually holds. Compare the declared type itself instead.
-		if d.IsStruct() {
-			if sv, ok := v.(*StructVal); ok && sv != nil && sv.Type == d.ST {
-				return []Value{v, true}, nil
-			}
-			return []Value{d.Zero(), false}, nil
-		}
-		// A container answers on its TYPE alone, at both leaves: its
-		// element type and its key type are each minted per struct, so
-		// []P and []Q — and map[P]int and map[Q]int — are genuinely
-		// different reflect.Types. This used to need a walk over the
-		// values to decide the key leaf, which could not answer for an
-		// EMPTY map; the type answers for one now.
-		if v != nil && reflect.TypeOf(v).AssignableTo(d.RT) {
+		if holdsType(v, d) {
 			return []Value{v, true}, nil
 		}
 		return []Value{d.Zero(), false}, nil
@@ -71,6 +58,25 @@ func (in *Interp) evalExpr(env *Env, e ast.Expr) ([]Value, error) {
 		}
 		return []Value{v}, nil
 	}
+}
+
+// holdsType is the test both x.(T) and a type switch's `case T:` apply:
+// does the dynamic value v hold type d?
+func holdsType(v Value, d TypeDesc) bool {
+	// Every script struct erases to the same *StructVal, so AssignableTo
+	// would answer yes for x.(P) whatever struct x actually holds.
+	// Compare the declared type itself instead.
+	if d.IsStruct() {
+		sv, ok := v.(*StructVal)
+		return ok && sv != nil && sv.Type == d.ST
+	}
+	// A container answers on its TYPE alone, at both leaves: its element
+	// type and its key type are each minted per struct, so []P and []Q —
+	// and map[P]int and map[Q]int — are genuinely different reflect.Types.
+	// This used to need a walk over the values to decide the key leaf,
+	// which could not answer for an EMPTY map; the type answers for one
+	// now.
+	return v != nil && reflect.TypeOf(v).AssignableTo(d.RT)
 }
 
 // singleValued reports whether e is a kind of expression that always
@@ -2308,21 +2314,65 @@ func (in *Interp) evalSwitch(env *Env, n *ast.SwitchStmt) (control, error) {
 				match = b
 			}
 			if match {
-				return in.runCaseBody(scope, cc, label)
+				return in.runCasesFrom(scope, n.Body, cc, label)
 			}
 		}
 	}
 	if deflt != nil {
-		return in.runCaseBody(scope, deflt, label)
+		return in.runCasesFrom(scope, n.Body, deflt, label)
 	}
 	return control{}, nil
 }
 
+// runCasesFrom runs the clause cc and, for as long as each one ends in
+// `fallthrough`, the clause after it in SOURCE order -- which is Go's
+// rule, and why the default clause, wherever it is written, falls into
+// whatever follows it rather than being skipped.
+func (in *Interp) runCasesFrom(env *Env, body *ast.BlockStmt, cc *ast.CaseClause, label string) (control, error) {
+	i := 0
+	for i < len(body.List) && body.List[i] != ast.Stmt(cc) {
+		i++
+	}
+	for {
+		cur := body.List[i].(*ast.CaseClause)
+		ctl, err := in.runCaseBody(env, cur, label)
+		if err != nil || ctl.kind != ctlFallthrough {
+			return ctl, err
+		}
+		i++
+		if i >= len(body.List) {
+			return control{}, in.errAt(cur.Body[len(cur.Body)-1], "cannot fallthrough final case in switch")
+		}
+	}
+}
+
 // runCaseBody runs one case's statements. label is the enclosing switch's
 // own label ("" if it has none), which decides whose a labeled break is.
+//
+// A `fallthrough` is recognised here, syntactically, as the clause's last
+// statement, and reported as ctlFallthrough for runCasesFrom to act on.
+// It is never evaluated as a statement: anywhere else -- mid-clause, in a
+// loop body, in a type switch -- it is an error at evalStmt, so the
+// control kind cannot leak out of the switch that owns it.
 func (in *Interp) runCaseBody(env *Env, cc *ast.CaseClause, label string) (control, error) {
 	scope := NewEnv(env)
-	for _, s := range cc.Body {
+	stmts := cc.Body
+	falls := false
+	if k := len(stmts); k > 0 {
+		if br, ok := stmts[k-1].(*ast.BranchStmt); ok && br.Tok == token.FALLTHROUGH {
+			stmts, falls = stmts[:k-1], true
+		}
+	}
+	ctl, err := in.runClauseStmts(scope, stmts, label)
+	if err == nil && falls && ctl.kind == ctlNone {
+		return control{kind: ctlFallthrough}, nil
+	}
+	return ctl, err
+}
+
+// runClauseStmts runs a case body's statements in scope.
+func (in *Interp) runClauseStmts(scope *Env, stmts []ast.Stmt, label string) (control, error) {
+	for _, s := range stmts {
 		ctl, err := in.evalStmt(scope, s)
 		if err != nil {
 			return control{}, err

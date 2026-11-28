@@ -986,6 +986,14 @@ func (in *Interp) conversion(env *Env, name string, call *ast.CallExpr) (Value, 
 		target = reflect.TypeFor[byte]()
 	case "string":
 		target = reflect.TypeFor[string]()
+	case "any":
+		// any(x) is x: every value already is one. It is how a script
+		// gets an interface-typed value to switch on, `switch any(n).(type)`.
+		if len(call.Args) != 1 {
+			return nil, true, in.errAt(call, "any conversion expects one argument")
+		}
+		v, err := in.eval1(env, call.Args[0])
+		return v, true, err
 	default:
 		// The sized numeric types: int8(x), uint32(x), float32(x). They
 		// are in typeIdents for type position, and a conversion is the

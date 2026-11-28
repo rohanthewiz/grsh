@@ -42,11 +42,10 @@ Earlier closures live in the session docs.
 
 - **N-005** · raised `2026-0828-0113-script-struct-types-in-type-position` · value medium · **[rel]**
   **Still unsupported in type position:** pointer types (`*P` beyond
-  method receivers), fixed-size arrays. (Qualified types such as
-  `time.Duration` work since N-009.)
-  The audit adds the statement forms a Go programmer reaches for and gets
-  `not supported yet`: **type switches** (the natural way to consume
-  `json.Parse` output), `fallthrough`, anonymous `struct{...}` literals.
+  method receivers), fixed-size arrays, anonymous `struct{...}`
+  literals. (Qualified types such as `time.Duration` work since N-009;
+  type switches and `fallthrough` since 2026-11-27, see Closed below —
+  this entry keeps its ID for what is left.)
 
 - **N-006** · raised `2026-0828-0937-struct-map-keys` · value low · **[rel]**
   `[]map[P]int{{{1}: 2}}` cannot elide the key literal.

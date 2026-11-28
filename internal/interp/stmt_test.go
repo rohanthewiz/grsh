@@ -232,13 +232,15 @@ case 2:
 }`, "one\n")
 }
 
-func TestFallthroughIsNotSupported(t *testing.T) {
-	wantErr(t, `switch 1 {
+// fallthrough used to be refused as "not supported"; it runs the next
+// clause now (N-005), and TestFallthrough has the full set of rules.
+func TestFallthroughRunsTheNextClause(t *testing.T) {
+	wantOut(t, `switch 1 {
 case 1:
 	fallthrough
 case 2:
 	fmt.Println("two")
-}`, "not supported")
+}`, "two\n")
 }
 
 // ---- statements the evaluator declines ----
@@ -264,7 +266,8 @@ func TestUnsupportedStatementsReportThemselves(t *testing.T) {
 		{"goto", "goto done\ndone:\nfmt.Println(1)"},
 		{"go statement", "go fmt.Println(1)"},
 		{"select", "select {\n}"},
-		{"type switch", "var v any = 1\nswitch v.(type) {\ncase int:\n\tfmt.Println(\"int\")\n}"},
+		// The type switch left this list when N-005 implemented it; see
+		// typeswitch_test.go.
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

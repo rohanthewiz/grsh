@@ -269,6 +269,10 @@ const (
 	ctlBreak
 	ctlContinue
 	ctlReturn
+	// ctlFallthrough is a case clause ending in `fallthrough`. Only
+	// runCaseBody produces it and only runCasesFrom consumes it, so it
+	// never travels further than the switch it belongs to.
+	ctlFallthrough
 )
 
 type control struct {
@@ -590,7 +594,7 @@ func (in *Interp) evalStmt(env *Env, st ast.Stmt) (control, error) {
 		// case exists to fix -- `continue outer` used to run as a plain
 		// `continue`, on the inner loop, and print wrong answers.
 		switch n.Stmt.(type) {
-		case *ast.ForStmt, *ast.RangeStmt, *ast.SwitchStmt:
+		case *ast.ForStmt, *ast.RangeStmt, *ast.SwitchStmt, *ast.TypeSwitchStmt:
 			in.label = n.Label.Name
 			return in.evalStmt(env, n.Stmt)
 		}
@@ -606,6 +610,10 @@ func (in *Interp) evalStmt(env *Env, st ast.Stmt) (control, error) {
 			return control{kind: ctlBreak, label: label}, nil
 		case token.CONTINUE:
 			return control{kind: ctlContinue, label: label}, nil
+		case token.FALLTHROUGH:
+			// The legal one -- last in an expression switch's clause -- is
+			// taken by runCaseBody before it gets here.
+			return control{}, in.errAt(n, "fallthrough statement out of place")
 		}
 		return control{}, in.errAt(n, n.Tok.String()+" is not supported yet")
 
@@ -633,6 +641,9 @@ func (in *Interp) evalStmt(env *Env, st ast.Stmt) (control, error) {
 
 	case *ast.SwitchStmt:
 		return in.evalSwitch(env, n)
+
+	case *ast.TypeSwitchStmt:
+		return in.evalTypeSwitch(env, n)
 
 	case *ast.DeferStmt:
 		// Go semantics: callee and arguments evaluate now, call runs at

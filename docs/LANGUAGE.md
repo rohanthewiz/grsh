@@ -380,6 +380,11 @@ captures buffer output.
   is a second and a half rather than a compile error. Two *different*
   named types still do not mix.
 - Type assertions `v.(T)` incl. comma-ok; map comma-ok `v, ok := m[k]`
+- Type switches, `switch x := v.(type) { case int: ... case nil: ... }`
+  — the way to take apart `json.Parse` output. A clause naming one type
+  binds `x` as that type; `any(x)` makes an interface value to switch on.
+- `fallthrough` as the last statement of an expression switch's clause,
+  into the next clause in source order (as in Go)
 - Indexing, slicing `s[i:j]`, string concatenation and comparison
 - Methods on **registry values** via reflection (e.g.
   `regexp.MustCompile(p).FindString(s)`, `time.Now().Year()`)
@@ -387,9 +392,9 @@ captures buffer output.
 ### Not supported yet
 
 Goroutines/channels/`select`, struct embedding, method values, interfaces
-beyond `any`/`error`, generics, `goto`, type switches, `fallthrough`,
-spread calls (`xs...`), fixed-size arrays, pointers (beyond method
-receivers). Unsupported constructs fail with a positioned error naming
+beyond `any`/`error`, generics, `goto`, spread calls (`xs...`),
+fixed-size arrays, pointers (beyond method receivers), anonymous
+`struct{...}` types. Unsupported constructs fail with a positioned error naming
 the construct.
 
 All compound assignments work, including the bitwise set
