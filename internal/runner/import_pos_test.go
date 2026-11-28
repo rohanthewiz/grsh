@@ -54,3 +54,21 @@ func TestFragmentErrorsAreAtTheirScriptColumn(t *testing.T) {
 		}
 	}
 }
+
+// N-044: the classifier's end-of-input errors say where.
+func TestIncompleteInputIsPositioned(t *testing.T) {
+	sess := NewSession(Options{Stdin: strings.NewReader(""), Stdout: &bytes.Buffer{}, Stderr: &bytes.Buffer{}})
+	for _, c := range []struct{ src, want string }{
+		{"x := 1\nfmt.Println(x,\n", "s.grsh:2: incomplete Go statement at end of script"},
+		{"echo a\nouter:\n", "s.grsh:2: label outer has no statement after it"},
+	} {
+		err := sess.RunSource("s.grsh", c.src)
+		if err == nil || UserMessage(err) != c.want {
+			t.Errorf("%q: got %v, want %q", c.src, err, c.want)
+		}
+	}
+	// Still incomplete as far as the REPL is concerned: it keeps reading.
+	if !sess.NeedsMore("outer:\n") {
+		t.Error("a trailing label must still ask the REPL for more input")
+	}
+}

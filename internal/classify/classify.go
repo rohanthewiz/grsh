@@ -17,6 +17,7 @@ package classify
 import (
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"unicode"
 
@@ -150,6 +151,7 @@ func (c *Classifier) File(src string) ([]Chunk, error) {
 	// source that ENDS on one is incomplete -- which is how the REPL knows
 	// to keep reading after `outer:` instead of evaluating a bare label.
 	labelOpen := false
+	labelLine := 0 // 1-based line of the open label, for its error
 	i := 0
 	for i < len(lines) {
 		t := strings.TrimSpace(lines[i])
@@ -173,7 +175,7 @@ func (c *Classifier) File(src string) ([]Chunk, error) {
 		// tracker nor the scope hears about it.
 		if isLabelLine(t) {
 			chunks = append(chunks, Chunk{Kind: Go, Text: lines[i], StartLine: i + 1, EndLine: i + 1, Depth: c.depth, Rule: "label"})
-			labelOpen = true
+			labelOpen, labelLine = true, i+1
 			i++
 			continue
 		}
@@ -195,7 +197,12 @@ func (c *Classifier) File(src string) ([]Chunk, error) {
 		text, end, err := gs.consumeGo(lines, i)
 		if err != nil {
 			chunks = append(chunks, tailChunk(Go, lines, i, c.depth))
-			return chunks, serr.Wrap(err, "line", strings.TrimSpace(lines[i]))
+			// lineno is the 1-based line the unfinished statement STARTS
+			// on. The classifier has no file name, so it is the runner that
+			// turns this into the `name:line` every other error carries
+			// (N-044); before, "incomplete Go statement at end of script"
+			// said neither where nor which.
+			return chunks, serr.Wrap(err, "line", strings.TrimSpace(lines[i]), "lineno", strconv.Itoa(i+1))
 		}
 		startDepth := c.depth
 		c.trackGoLine(text)
@@ -203,10 +210,21 @@ func (c *Classifier) File(src string) ([]Chunk, error) {
 		i = end + 1
 	}
 	if labelOpen {
-		return chunks, serr.Wrap(ErrIncomplete, "line", "a label with no statement after it")
+		// Its own message, still ErrIncomplete underneath (the REPL keeps
+		// reading on it), at the label's own line.
+		at := labelLine
+		name := strings.TrimSuffix(firstToken(strings.TrimSpace(lines[at-1])), ":")
+		return chunks, serr.Wrap(labelOpenErr{name: name}, "lineno", strconv.Itoa(at))
 	}
 	return chunks, nil
 }
+
+// labelOpenErr is a source that ends on a label. It reads as itself and
+// matches ErrIncomplete, so the REPL still keeps reading after `outer:`.
+type labelOpenErr struct{ name string }
+
+func (e labelOpenErr) Error() string        { return "label " + e.name + " has no statement after it" }
+func (e labelOpenErr) Is(target error) bool { return target == ErrIncomplete }
 
 // isLabelLine reports whether t (already trimmed) is a Go label standing
 // alone on its line: an identifier, a colon, and nothing else but an

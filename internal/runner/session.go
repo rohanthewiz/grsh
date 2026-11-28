@@ -376,7 +376,14 @@ func (s *Session) RunSource(name, src string) (err error) {
 	cls := s.cls.Clone()
 	chunks, err := cls.File(src)
 	if err != nil {
-		return ParseError{Err: serr.Wrap(err, "stage", "classify")}
+		// The classifier reports a line number without a file; this is
+		// where the file is known, so the error gets the same `name:line`
+		// location as every other (N-044).
+		fields := []string{"stage", "classify"}
+		if n, ok := serr.WrapAsSErr(err).GetAttribute("lineno"); ok {
+			fields = append(fields, "loc", fmt.Sprintf("%s:%v", name, n))
+		}
+		return ParseError{Err: serr.Wrap(err, fields...)}
 	}
 	if s.explain != nil {
 		for _, ch := range chunks {

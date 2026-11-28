@@ -70,10 +70,6 @@ Earlier closures live in the session docs.
   it; or let a `$()` whose error was bound to a variable not count.
   **The user's call.**
 
-- **N-044** · raised `2026-1118-1515-audit-reliability-performance-usability` · value low · **[ux]**
-  `incomplete Go statement at end of script` (and the new "a label with
-  no statement after it") carry no file or line.
-
 - **N-045** · raised `2026-1118-1515-audit-reliability-performance-usability` · value low · **[rel]**
   The 100M-iteration cap in `evalFor` was the only way out of a runaway
   loop before N-001. With Ctrl+C working it mostly just fails legitimate
@@ -166,6 +162,14 @@ Wanted, but not next.
 ## Closed
 
 Newest first. Earlier closures live in the session docs.
+
+- **N-044** · raised `2026-1118-1515-audit-reliability-performance-usability` · closed 2026-11-27
+  **End-of-input errors are positioned.** The classifier attaches the
+  1-based line an unfinished statement starts on (`lineno`) and the
+  runner turns it into `name:line`: `s.grsh:2: incomplete Go statement
+  at end of script`. A trailing label has its own message, `label outer
+  has no statement after it`, and still matches `ErrIncomplete` so the
+  REPL keeps reading. `TestIncompleteInputIsPositioned`.
 
 - **N-043** · raised `2026-1118-1515-audit-reliability-performance-usability` · closed 2026-11-27
   **`{expr}` errors carry the script's column.** The interpreter now
