@@ -43,6 +43,11 @@ type Options struct {
 	// so SignalForeground can cancel them without touching the host,
 	// and nothing ever claims the terminal.
 	Embedded bool
+
+	// MaxLoopIterations caps the iterations of any one `for` loop, as a
+	// backstop for a host that cannot interrupt a runaway script. 0 is no
+	// cap, the default (see interp.Interp.loopLimit).
+	MaxLoopIterations int
 }
 
 type Session struct {
@@ -143,6 +148,7 @@ func NewSession(o Options) *Session {
 		in:      interp.New(st, stdio, fns),
 		explain: o.Explain,
 	}
+	s.in.SetLoopLimit(o.MaxLoopIterations)
 	st.SourceFn = s.RunFile
 	// `type name` reports Go functions too; the interpreter is the one
 	// that knows them.

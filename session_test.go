@@ -204,3 +204,20 @@ func TestSessionCwd(t *testing.T) {
 		t.Error("Cwd returned empty")
 	}
 }
+
+// N-045: no loop cap by default; a host can set one.
+func TestMaxLoopIterations(t *testing.T) {
+	var out bytes.Buffer
+	s := NewSession(Options{Stdout: &out, Stderr: &out})
+	if err := s.Eval("n := 0\nfor i := 0; i < 2000; i++ {\n\tn++\n}\nfmt.Println(n)"); err != nil {
+		t.Fatalf("uncapped: %v", err)
+	}
+	capped := NewSession(Options{Stdout: &out, Stderr: &out, MaxLoopIterations: 1000})
+	err := capped.Eval("for i := 0; i < 2000; i++ {\n}")
+	if err == nil || !strings.Contains(err.Error(), "loop iteration limit exceeded (1000)") {
+		t.Errorf("capped: got %v", err)
+	}
+	if err := capped.Eval("for i := 0; i < 999; i++ {\n}"); err != nil {
+		t.Errorf("under the cap: %v", err)
+	}
+}

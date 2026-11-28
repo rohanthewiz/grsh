@@ -83,6 +83,16 @@ type Interp struct {
 	// `source` builtin nests them). It differs from src exactly while a
 	// closure from another unit is executing.
 	run *source
+	// loopLimit caps the iterations of one `for` loop; 0 is no cap.
+	//
+	// It used to be a constant 100M, from before Ctrl+C could stop a
+	// running loop, when it was the only way out of `for {}` (N-045). Now
+	// that an interrupt reaches every loop head it mostly just failed a
+	// legitimate long computation -- 100M iterations is about 11s -- so the
+	// default is none, as in Go and bash, and a host with no keyboard to
+	// press Ctrl+C on (and no Interrupt to call) sets one.
+	loopLimit int
+
 	// label is the pending label of a LabeledStmt, in transit to the
 	// statement it names; see takeLabel.
 	label   string
@@ -321,6 +331,10 @@ func (in *Interp) takeLabel() string {
 func (c control) passes(mine string) bool {
 	return c.label != "" && c.label != mine
 }
+
+// SetLoopLimit caps the iterations of any one `for` loop; n <= 0 removes
+// the cap (the default). See Interp.loopLimit.
+func (in *Interp) SetLoopLimit(n int) { in.loopLimit = max(n, 0) }
 
 func New(sh *shellexec.State, stdio shellexec.Stdio, builtinFns map[string]any) *Interp {
 	g := NewEnv(nil)
@@ -792,15 +806,13 @@ func (in *Interp) evalFor(env *Env, n *ast.ForStmt) (control, error) {
 	// is cond, body, post, cond, body, post either way.
 	first := true
 	for i := 0; ; i++ {
-		if i > 100_000_000 {
-			return control{}, in.errAt(n, "loop iteration limit exceeded")
+		if in.loopLimit > 0 && i >= in.loopLimit {
+			return control{}, in.errAt(n, fmt.Sprintf("loop iteration limit exceeded (%d)", in.loopLimit))
 		}
 		// A loop with an EMPTY body runs no statements, so evalStmt's
 		// interrupt check never fires inside it: `for {}` and
 		// `for !ready() {}` would spin unstoppably. Checking at the head
-		// covers them. (The iteration limit above predates interruption
-		// and was the only way out of such a loop; it stays as the
-		// backstop for sessions with no keyboard to press Ctrl+C on.)
+		// covers them.
 		if in.sh.Interrupted() && in.sh.TakeInterrupt() {
 			return control{}, shellexec.ErrInterrupted
 		}

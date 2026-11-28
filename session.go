@@ -69,6 +69,13 @@ type Options struct {
 	Stderr     io.Writer
 	ScriptName string   // $0 as seen by scripts; defaults to "grsh"
 	ScriptArgs []string // $1..
+
+	// MaxLoopIterations, when positive, fails any one `for` loop that
+	// runs more iterations than this, with "loop iteration limit
+	// exceeded". The default, 0, is no limit: a runaway loop runs until
+	// Interrupt or Kill stops it. Set one if nothing in the host can call
+	// those -- a batch runner with no cancel path, say.
+	MaxLoopIterations int
 }
 
 // Session is a persistent embedded grsh session: variables, aliases,
@@ -98,6 +105,8 @@ func NewSession(o Options) *Session {
 		ScriptName: name,
 		ScriptArgs: o.ScriptArgs,
 		Embedded:   true,
+
+		MaxLoopIterations: o.MaxLoopIterations,
 	})}
 }
 

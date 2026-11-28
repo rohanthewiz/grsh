@@ -61,6 +61,11 @@ cancelled `Eval` returns an error for which `grsh.Interrupted(err)` is
 true, and `LastStatus()` reads 130. Both return false only when the
 session is idle, and an idle call cancels nothing later.
 
+**Loop limit.** There is none by default: a runaway `for` runs until
+`Interrupt` or `Kill` stops it, as it would in Go. A host with no way to
+call those can set `Options.MaxLoopIterations`, which fails any one
+`for` loop that runs longer with `loop iteration limit exceeded (N)`.
+
 **No terminal claims.** An embedded session never calls `tcsetpgrp`,
 and children — including `$()` substitutions — read EOF instead of the
 process stdin unless `Options.Stdin` is set. A raw-mode tty owned by

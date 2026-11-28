@@ -70,13 +70,6 @@ Earlier closures live in the session docs.
   it; or let a `$()` whose error was bound to a variable not count.
   **The user's call.**
 
-- **N-045** · raised `2026-1118-1515-audit-reliability-performance-usability` · value low · **[rel]**
-  The 100M-iteration cap in `evalFor` was the only way out of a runaway
-  loop before N-001. With Ctrl+C working it mostly just fails legitimate
-  long computations (100M iterations is ~11s now). Keep it only for
-  sessions with no keyboard, or drop it; a candidate for an option on
-  the session rather than a constant.
-
 - **N-047** · raised `2026-1127-2004-n026-n023-n003-globstar-braces-completion-builtins` · value medium · **[ux]** **[perf]**
   **Builtins as pipeline stages.** Split from N-003. Every pipeline stage
   is an `exec.Cmd`, in all three runners (plain, job control, embedded),
@@ -162,6 +155,15 @@ Wanted, but not next.
 ## Closed
 
 Newest first. Earlier closures live in the session docs.
+
+- **N-045** · raised `2026-1118-1515-audit-reliability-performance-usability` · closed 2026-11-27
+  **The loop cap is a session option, off by default.** The constant
+  100M in `evalFor` predated Ctrl+C reaching loop heads and mostly
+  failed legitimate long loops (~11 s). It is now
+  `Interp.SetLoopLimit`, set from `runner.Options.MaxLoopIterations`
+  and the public `grsh.Options.MaxLoopIterations` (EMBEDDING.md); 0, the
+  default, is no cap — a runaway loop runs until Ctrl+C / Interrupt, as
+  in Go and bash. `TestMaxLoopIterations`.
 
 - **N-044** · raised `2026-1118-1515-audit-reliability-performance-usability` · closed 2026-11-27, `2026-1127-2028-n042-n043-n044-same-line-labels-fragment-columns-positions`
   **End-of-input errors are positioned.** The classifier attaches the
