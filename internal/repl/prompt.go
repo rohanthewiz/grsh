@@ -83,10 +83,29 @@ func colorEnabled() bool {
 
 // gitBranch reads .git/HEAD directly (no `git` fork per prompt), walking
 // up from dir. Detached HEAD shows the short hash.
+//
+// `.git` is not always a directory (N-025). In a linked worktree or a
+// submodule it is a FILE holding `gitdir: <path>`, the real git directory
+// -- relative to the file's own directory when it is not absolute -- and
+// HEAD is read from there. Before, such a `.git` was walked past: the
+// branch was blank in a worktree, and inside a submodule the walk went on
+// up and printed the PARENT repository's branch. The first `.git` found
+// ends the walk either way, since that is the repository dir is in.
 func gitBranch(dir string) string {
 	for d := dir; ; d = filepath.Dir(d) {
-		head := filepath.Join(d, ".git", "HEAD")
-		if b, err := os.ReadFile(head); err == nil {
+		dotGit := filepath.Join(d, ".git")
+		if fi, err := os.Stat(dotGit); err == nil {
+			gitDir := dotGit
+			if !fi.IsDir() {
+				gitDir = gitDirFromFile(dotGit, d)
+				if gitDir == "" {
+					return ""
+				}
+			}
+			b, err := os.ReadFile(filepath.Join(gitDir, "HEAD"))
+			if err != nil {
+				return ""
+			}
 			s := strings.TrimSpace(string(b))
 			if ref, ok := strings.CutPrefix(s, "ref: refs/heads/"); ok {
 				return ref
@@ -100,4 +119,23 @@ func gitBranch(dir string) string {
 			return "" // reached the filesystem root
 		}
 	}
+}
+
+// gitDirFromFile reads a `.git` file's `gitdir:` line and resolves it
+// against base, the directory the file is in. "" when it is not one.
+func gitDirFromFile(path, base string) string {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return ""
+	}
+	line, _, _ := strings.Cut(string(b), "\n")
+	p, ok := strings.CutPrefix(strings.TrimSpace(line), "gitdir:")
+	if !ok {
+		return ""
+	}
+	p = strings.TrimSpace(p)
+	if !filepath.IsAbs(p) {
+		p = filepath.Join(base, p)
+	}
+	return p
 }

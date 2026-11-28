@@ -60,11 +60,6 @@ Earlier closures live in the session docs.
   tests re-baselined), or is the current identity-per-declaration the
   intended rule (then this is a Non-goal)?
 
-- **N-025** · raised `2026-1118-1515-audit-reliability-performance-usability` · value low · **[ux]**
-  `%g` in `$GRSH_PROMPT` reads `.git/HEAD` only when `.git` is a
-  directory; in a worktree or submodule (`.git` is a file holding
-  `gitdir: …`) the branch is blank.
-
 - **N-027** · raised `2026-1118-1515-audit-reliability-performance-usability` · value medium · **[ux]**
   **A script's exit status ignores the Go that ran last — needs a
   decision.** `out, err := $(grep x f)` followed by Go code that handles
@@ -186,6 +181,13 @@ Wanted, but not next.
 ## Closed
 
 Newest first. Earlier closures live in the session docs.
+
+- **N-025** · raised `2026-1118-1515-audit-reliability-performance-usability` · closed 2026-11-27
+  **`%g` follows a `.git` file.** In a worktree or submodule `.git` is a
+  file holding `gitdir:`; `gitBranch` now reads HEAD from there
+  (relative paths against the file's directory), and the first `.git`
+  found ends the walk — inside a submodule it used to walk on up and
+  print the parent repository's branch. `TestGitBranchFollowsAGitdirFile`.
 
 - **N-024** · raised `2026-1118-1515-audit-reliability-performance-usability` · closed 2026-11-27
   **`~/.grsh_units` is bounded.** The file skips a unit identical to the

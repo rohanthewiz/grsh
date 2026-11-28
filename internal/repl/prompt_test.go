@@ -91,3 +91,40 @@ func TestLoadRC(t *testing.T) {
 	}
 	os.Unsetenv("GRSH_RC_TEST")
 }
+
+// N-025: a `.git` FILE (linked worktree, submodule) points at the real
+// git directory, and a nested one wins over the repository around it.
+func TestGitBranchFollowsAGitdirFile(t *testing.T) {
+	root := t.TempDir()
+	mk := func(p, body string) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// The outer repository is on main.
+	mk(filepath.Join(root, ".git", "HEAD"), "ref: refs/heads/main\n")
+	// A submodule inside it: .git is a file, relative gitdir.
+	mk(filepath.Join(root, ".git", "modules", "sub", "HEAD"), "ref: refs/heads/feature\n")
+	mk(filepath.Join(root, "sub", ".git"), "gitdir: ../.git/modules/sub\n")
+	// A linked worktree elsewhere: absolute gitdir.
+	wt := filepath.Join(root, "wtgit")
+	mk(filepath.Join(wt, "HEAD"), "0123456789abcdef\n")
+	mk(filepath.Join(root, "elsewhere", ".git"), "gitdir: "+wt+"\n")
+
+	for _, c := range []struct{ dir, want string }{
+		{root, "main"},
+		{filepath.Join(root, "sub"), "feature"},
+		{filepath.Join(root, "elsewhere"), "01234567"},
+	} {
+		if err := os.MkdirAll(c.dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if got := gitBranch(c.dir); got != c.want {
+			t.Errorf("gitBranch(%s) = %q, want %q", c.dir, got, c.want)
+		}
+	}
+}
