@@ -707,8 +707,11 @@ typing, before you press Enter.
 | `$?` | `$?` in a shell word; `status()` / `ok()` from Go | one status, two spellings — each leg reads it its own way |
 | `set -e` | `errexit(true)` | explicit, greppable |
 | `set -o pipefail` | `pipefail(true)` | same |
-| `` `cmd` `` backticks | not supported | `$(...)` only |
-| `$((math))` | Go expressions | a real language is right there |
+| `` `cmd` `` backticks | rejected with hint (`` \` `` is a literal) | `$(...)` only |
+| `$((math))` | rejected with hint: `{1+2}` | a real language is right there |
+| `$'a\nb'` | rejected with hint: `{"a\nb"}` | Go string literals have the same escapes |
+| `if …; then`, `for … in …; do`, `case … in` | Go's `if`, `for`, `switch`; the parse error names them | one control-flow syntax |
+| `local`, `function`, `eval`, `trap`, `set`, `exec` | `command not found` plus the grsh spelling | variables and functions are Go; `defer` is the cleanup |
 | brace expansion `{a,b}` | not supported | `{...}` is Go interpolation |
 | `FOO=bar` shell variable | rejected with hint | one variable model: Go (`:=`) + environment (`export`) |
 | `${VAR:-default}` etc. | rejected with hint | silent empty expansion is the worst outcome; `iff(...)` covers it |

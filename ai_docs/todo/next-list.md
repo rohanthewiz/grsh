@@ -36,17 +36,6 @@ Earlier closures live in the session docs.
 
 ## Open
 
-- **N-002** · raised `2026-0824-1627-round1-bugfixes-and-interactive-ux` · value medium · **[ux]**
-  **Bash habits fail with errors that do not say why.** Round 5's
-  "bash-porting hint errors", re-raised with the cases the audit hit:
-  `$((1+2))` → `(1+2): command not found`; backticks print literally;
-  `$'a\nb'` prints `$a\nb`; `if [ -f x ]; then` → `expected type, found
-  ';'`; `for i in 1 2 3; do` → `expected '{', found in`; `function f()`,
-  `local x=1`, `set -e`, `eval`, `trap`, `exec` → `command not found`;
-  `echo {1,2,3}` → a Go parse error about the `{expr}` it was read as
-  (cleaner since N-018, still not a hint). Each should
-  name the grsh spelling (`{1+2}`, `$(...)`, `errexit(true)`, a Go `for`).
-
 - **N-003** · raised `2026-0824-1627-round1-bugfixes-and-interactive-ux` · value medium · **[ux]** **[perf]**
   **Everyday builtins are missing or forked.** Round 5's builtin list,
   re-raised: `pushd`/`popd`/`dirs`, `history`, `exec`, and a `type`/`which`
@@ -227,6 +216,21 @@ Wanted, but not next.
 ## Closed
 
 Newest first. Earlier closures live in the session docs.
+
+- **N-002** · raised `2026-0824-1627-round1-bugfixes-and-interactive-ux` · closed 2026-11-27
+  **Bash habits fail with the grsh spelling in the message.** shellparse
+  refuses `$((…))` (naming `{…}`), backticks (naming `$(...)`; `` \` ``
+  stays literal), `$'…'` (naming a Go string) and adds a hint to a failed
+  `function f()` line; `command not found` for `local`, `declare`,
+  `function`, `set`, `eval`, `trap`, `exec`, `let`, `then`/`fi`/`do`/
+  `done`/`while`/`until`/`esac`/`[[` appends the grsh way
+  (`shellexec/bashhint.go`); a Go parse error on a bash-shaped `if …;
+  then`, `for … in …; do` or `case … in` line names Go's form
+  (`runner.bashSyntaxHint`), and a genuine Go typo on such a line does
+  not. Checked by `TestBashHabitsNameTheGrshSpelling`,
+  `TestNotFoundNamesTheGrshSpelling`, `TestBashControlFormsGetAHint`,
+  `TestBashSyntaxHintShapes`. *Left to N-026:* `echo {1,2,3}` — the fix
+  there is to make brace lists work, not to hint at them.
 
 - **N-029** · raised `2026-0824-1627-round1-bugfixes-and-interactive-ux` · closed 2026-11-27
   **The four planned fuzz targets exist and found five bugs.**

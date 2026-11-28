@@ -542,7 +542,7 @@ func externalStatus(stdio Stdio, name string, err error) (int, error) {
 		return xe.ExitCode(), nil
 	}
 	if errors.Is(err, exec.ErrNotFound) {
-		fmt.Fprintf(stdio.Err, "grsh: %s: command not found\n", name)
+		fmt.Fprintf(stdio.Err, "grsh: %s\n", notFoundText(name))
 		return 127, nil
 	}
 	if errors.Is(err, os.ErrPermission) {

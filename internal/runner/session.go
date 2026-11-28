@@ -16,6 +16,7 @@ import (
 	"io"
 	"os"
 	"runtime/debug"
+	"strings"
 	"sync/atomic"
 	"syscall"
 
@@ -387,7 +388,7 @@ func (s *Session) RunSource(name, src string) (err error) {
 	fset := token.NewFileSet()
 	astf, err := parser.ParseFile(fset, name, res.GoSrc, parser.SkipObjectResolution)
 	if err != nil {
-		return ParseError{Err: goParseErr(err, res)}
+		return ParseError{Err: goParseErr(err, res, src)}
 	}
 
 	// The input is syntactically valid: commit the classifier state.
@@ -418,16 +419,73 @@ func (s *Session) RunSource(name, src string) (err error) {
 // the emitted program's and goes through res.OrigCol, which differs from
 // it only on lines the transform rewrote. A zero column (go/token's
 // "unknown") is left off rather than printed as `:0`.
-func goParseErr(err error, res *transform.Result) error {
+//
+// When the failing line is a bash control statement -- `if [ -f x ];
+// then`, `for i in 1 2 3; do` -- go/parser's complaint ("expected type,
+// found ';'") is accurate and no help, so the grsh spelling is appended
+// (see bashSyntaxHint). src is the unit's source, for reading that line.
+func goParseErr(err error, res *transform.Result, src string) error {
 	if list, ok := err.(scanner.ErrorList); ok && len(list) > 0 {
 		e := list[0]
 		loc := fmt.Sprintf("%s:%d", e.Pos.Filename, e.Pos.Line)
 		if col := res.OrigCol(e.Pos.Line, e.Pos.Column); col > 0 {
 			loc = fmt.Sprintf("%s:%d", loc, col)
 		}
-		return serr.New(e.Msg, "loc", loc)
+		msg := e.Msg
+		if h := bashSyntaxHint(srcLine(src, e.Pos.Line)); h != "" {
+			msg += " — " + h
+		}
+		return serr.New(msg, "loc", loc)
 	}
 	return err
+}
+
+// srcLine returns 1-based line n of src, or "" when out of range.
+func srcLine(src string, n int) string {
+	for i := 1; ; i++ {
+		ln, rest, more := strings.Cut(src, "\n")
+		if i == n {
+			return ln
+		}
+		if !more {
+			return ""
+		}
+		src = rest
+	}
+}
+
+// bashSyntaxHint recognises the bash control forms that classify as Go
+// -- they start with a Go keyword -- and then fail go/parser with a
+// message about Go's grammar. It returns the grsh spelling, or "" for a
+// line that is not one of them (N-002). The tests are on the shape bash
+// requires (`; then`, ` in ` with `do`), so a genuine Go typo on an if
+// or for line is left with go/parser's own message.
+func bashSyntaxHint(line string) string {
+	t := strings.TrimSpace(line)
+	word, rest, _ := strings.Cut(t, " ")
+	hasWord := func(w string) bool {
+		for _, f := range strings.FieldsFunc(rest, func(r rune) bool { return r == ' ' || r == '\t' || r == ';' }) {
+			if f == w {
+				return true
+			}
+		}
+		return false
+	}
+	switch word {
+	case "if":
+		if hasWord("then") || strings.HasPrefix(rest, "[ ") || strings.HasPrefix(rest, "[[ ") {
+			return `if is Go's: if exists("x") { ... }, or if status() == 0 { ... } after a command`
+		}
+	case "for":
+		if hasWord("do") || hasWord("in") {
+			return `for is Go's: for _, i := range []int{1, 2, 3} { ... }, or for i := 1; i <= 3; i++ { ... }`
+		}
+	case "switch", "case":
+		if hasWord("in") {
+			return `case is Go's switch: switch x { case "a": ... }`
+		}
+	}
+	return ""
 }
 
 func firstLine(s string) string {

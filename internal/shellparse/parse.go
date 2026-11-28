@@ -12,6 +12,13 @@ func Parse(src string) (*CmdList, error) {
 	p := &parser{s: src}
 	list, err := p.parseCmdList()
 	if err != nil {
+		// `function f() {` is bash's other function syntax. The parser's
+		// own complaint (an unmatched brace) is true and says nothing
+		// about why; the grsh spelling is the useful part (N-002).
+		if f := strings.Fields(src); len(f) > 0 && f[0] == "function" {
+			return nil, serr.New(serr.WrapAsSErr(err).GetError().Error()+
+				" — functions are Go: func name(args) { ... }", "input", src)
+		}
 		return nil, err
 	}
 	p.skipSpaces()
@@ -533,6 +540,8 @@ func (p *parser) parseWord() (*Word, error) {
 				return nil, err
 			}
 			w.Segs = append(w.Segs, seg)
+		case '`':
+			return nil, p.backtickErr()
 		default:
 			lit.WriteByte(c)
 			p.i++
@@ -540,6 +549,21 @@ func (p *parser) parseWord() (*Word, error) {
 	}
 	flush()
 	return w, nil
+}
+
+// Bash habits that grsh spells differently. Each used to fail in a way
+// that did not say why -- a backtick printed itself, `$((1+2))` became a
+// command named `(1+2)`, `$'a\nb'` printed `$a\nb` -- and each error now
+// names the grsh spelling (N-002). They are errors rather than
+// best-effort emulations on purpose: grsh's model is that computation is
+// Go, and a half-supported second syntax for it is the thing the language
+// is designed not to have.
+
+// backtickErr refuses `cmd`. bash runs it; grsh used to print the
+// backticks literally, which is the silent wrong answer. A backslash
+// makes a literal one (\`), in and out of double quotes.
+func (p *parser) backtickErr() error {
+	return p.errf("backtick command substitution is not supported; use $(...) (or \\` for a literal backtick)")
 }
 
 // parseDoubleQuoted parses the interior of "..." (opening quote consumed).
@@ -595,6 +619,8 @@ func (p *parser) parseDoubleQuoted() ([]Segment, error) {
 				return nil, err
 			}
 			segs = append(segs, seg)
+		case '`':
+			return nil, p.backtickErr()
 		default:
 			lit.WriteByte(c)
 			p.i++
@@ -611,6 +637,22 @@ func (p *parser) parseDollar(quoted bool) (Segment, error) {
 	}
 	c := p.peek()
 	switch {
+	case c == '(' && p.i+1 < len(p.s) && p.s[p.i+1] == '(':
+		// $((expr)): arithmetic expansion. It used to parse as a command
+		// substitution of `(1+2)` and fail with "(1+2): command not
+		// found". Arithmetic is Go's: the {expr} interpolation computes
+		// it with Go's operators and types.
+		inner, err := p.scanBalanced('(', ')')
+		if err != nil {
+			return nil, err
+		}
+		expr := strings.TrimSpace(strings.TrimSuffix(strings.TrimPrefix(inner, "("), ")"))
+		return nil, p.errf("arithmetic expansion $((%s)) is not supported; use a Go expression: {%s}", expr, expr)
+	case c == '\'':
+		// $'...': ANSI-C quoting. It used to print as `$` followed by the
+		// single-quoted text, escapes and all. A Go string literal in
+		// {...} has the same escapes.
+		return nil, p.errf(`ANSI-C quoting $'...' is not supported; use a Go string: {"a\nb"}`)
 	case c == '(':
 		inner, err := p.scanBalanced('(', ')')
 		if err != nil {
