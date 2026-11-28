@@ -6,9 +6,19 @@ package interp
 type Value = any
 
 // binding is one name in a scope, with its value held inline.
+//
+// typ is the variable's declared type, or nil for a dynamically typed
+// binding. Go gives every variable a static type and converts (or
+// rejects) whatever is stored in it; grsh has no static types, so a
+// binding that knows its type carries it here and Set applies it on
+// every write (see coerceField). nil is the common case and the old
+// behaviour: anything may be stored. It is a pointer so the binding stays
+// five words -- most bindings never have one, and the scope's backing
+// array is the allocation every function call pays.
 type binding struct {
 	name string
 	val  Value
+	typ  *TypeDesc
 }
 
 // envScanMax is the scope size up to which a lookup scans the bindings
@@ -83,16 +93,32 @@ func (e *Env) find(name string) int {
 // a name the scope already holds replaces its value in place -- the
 // redeclaration a REPL does all day (`x := 1`, later `x := 2`) -- so a
 // scope never carries two entries for one name.
-func (e *Env) Define(name string, v Value) {
+func (e *Env) Define(name string, v Value) { e.DefineTyped(name, v, nil) }
+
+// DefineTyped is Define with a declared type for the new binding; typ
+// nil is a dynamically typed binding. The caller has already coerced v
+// to typ. A redeclaration replaces the type along with the value, so
+// `x := 1` followed by `x := "s"` at a prompt rebinds x as a string, as
+// a fresh declaration should.
+func (e *Env) DefineTyped(name string, v Value, typ *TypeDesc) {
 	if i := e.find(name); i >= 0 {
 		e.vars[i].val = v
+		e.vars[i].typ = typ
 		return
 	}
 	if e.vars == nil {
 		// Room for a typical scope in the one allocation it will make.
-		e.vars = make([]binding, 0, 4)
+		//
+		// Three, not four, because of the allocator's size classes: a
+		// binding is 40 bytes since it gained its declared type, so four
+		// is 160 bytes -- the next class up from the 128 four 32-byte
+		// bindings used to fit in -- while three is 120 and stays in the
+		// 128-byte class. Measured, the bigger class cost ~10ns on every
+		// scope that declares anything. A function's parameter scope does
+		// not depend on this guess; reserve sizes it exactly.
+		e.vars = make([]binding, 0, 3)
 	}
-	e.vars = append(e.vars, binding{name: name, val: v})
+	e.vars = append(e.vars, binding{name: name, val: v, typ: typ})
 	switch {
 	case e.index != nil:
 		e.index[name] = len(e.vars) - 1
@@ -128,6 +154,8 @@ func (e *Env) Get(name string) (Value, bool) {
 }
 
 // Set assigns to an existing binding, walking outward. False if unbound.
+// It stores v as given; assignment from script code goes through Assign,
+// which applies the binding's declared type.
 func (e *Env) Set(name string, v Value) bool {
 	c, ok := e.cell(name)
 	if !ok {
@@ -135,6 +163,47 @@ func (e *Env) Set(name string, v Value) bool {
 	}
 	*c = v
 	return true
+}
+
+// Assign is Set for a script assignment: when the binding has a declared
+// type, v is converted to it or refused, exactly as a struct field write
+// is (coerceField). found is false for an unbound name.
+func (e *Env) Assign(name string, v Value) (found bool, err error) {
+	for sc := e; sc != nil; sc = sc.parent {
+		i := sc.find(name)
+		if i < 0 {
+			continue
+		}
+		b := &sc.vars[i]
+		if b.typ != nil {
+			if v, err = coerceField(*b.typ, v); err != nil {
+				return true, err
+			}
+		}
+		b.val = v
+		return true, nil
+	}
+	return false, nil
+}
+
+// reserve sizes an empty scope's bindings for n names, so a scope whose
+// size is known up front -- a call's parameters -- makes its one
+// allocation at the right size instead of growing from Define's guess.
+func (e *Env) reserve(n int) {
+	if e.vars == nil && n > 0 {
+		e.vars = make([]binding, 0, n)
+	}
+}
+
+// typeOfBinding returns the declared type of the nearest binding of name,
+// or nil when it is unbound or dynamically typed.
+func (e *Env) typeOfBinding(name string) *TypeDesc {
+	for sc := e; sc != nil; sc = sc.parent {
+		if i := sc.find(name); i >= 0 {
+			return sc.vars[i].typ
+		}
+	}
+	return nil
 }
 
 // hasLocal reports whether name is bound in this scope itself, ignoring

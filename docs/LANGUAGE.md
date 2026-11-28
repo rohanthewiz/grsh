@@ -360,7 +360,8 @@ captures buffer output.
   the taken branch evaluates, so `iff(len(xs) > 0, xs[0], "none")` is
   safe on an empty slice. Nest it for chains.
 - Conversions: `int(x)`, `float64(x)`, `string(r)` (from rune/byte/[]byte),
-  `rune(x)`, `byte(x)`, `int64(x)`, and `time.Duration(x)`.
+  `rune(x)`, `byte(x)`, `int64(x)`, the sized types (`int8(x)` …
+  `uint64(x)`, `float32(x)`), and `time.Duration(x)`.
   **`string(65)` of an int is refused** (a classic Go footgun) — use
   `strconv.Itoa`.
 - Arithmetic and comparison on **named numeric types** such as
@@ -391,6 +392,19 @@ All compound assignments work, including the bitwise set
 
 - Values are native Go values; ints are `int`, floats `float64`. Mixed
   int/float arithmetic promotes to `float64`.
+- **A variable holds its declared type.** `var x T = v` converts `v` to
+  `T` or refuses it (`var x int = "s"` is an error; `var d
+  time.Duration = 5` is `5ns`), and every later assignment is held to
+  `T` the same way a struct field is. `x := v` gives `x` the type of `v`
+  when the expression is self-typed — a literal, an operator, a
+  conversion, a struct literal, a registry function with a concrete
+  result — so `x := 1; x = "s"` is refused. A call to a script function,
+  an index or a field read leaves the variable dynamically typed, because
+  its static type may be an interface. Typed scalar and struct
+  parameters convert their arguments. The conversion is as loose as a
+  container slot's: a float stored into an int truncates, and arithmetic
+  on a sized integer wraps on store (`var i8 int8 = 127; i8++` is
+  `-128`), though a literal that overflows its declared type is refused.
 - **Ranging a map iterates in `fmt`'s order** — the same order
   `fmt.Println(m)` prints, so a range and a print of one map agree, and
   a script sees the same order on every run. That covers ints, floats,

@@ -10,7 +10,7 @@ import (
 
 // Go's panic/recover semantics, one rule per case. Each case names the rule
 // it pins, because the implementation reaches them by different routes
-// (frame.panicking, frame.deferOf, the zero-results path in callClosure)
+// (the panicCtx stack, its depth test, the zero-results path in callClosure)
 // and a regression in one route leaves the others passing.
 func TestPanicRecover(t *testing.T) {
 	cases := []struct{ name, body, want string }{

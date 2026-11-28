@@ -62,7 +62,8 @@ Earlier closures live in the session docs.
 
 - **N-005** · raised `2026-0828-0113-script-struct-types-in-type-position` · value medium · **[rel]**
   **Still unsupported in type position:** pointer types (`*P` beyond
-  method receivers), qualified types (`time.Duration`), fixed-size arrays.
+  method receivers), fixed-size arrays. (Qualified types such as
+  `time.Duration` work since N-009.)
   The audit adds the statement forms a Go programmer reaches for and gets
   `not supported yet`: **type switches** (the natural way to consume
   `json.Parse` output), `fallthrough`, anonymous `struct{...}` literals.
@@ -75,15 +76,6 @@ Earlier closures live in the session docs.
 
 - **N-008** · raised `2026-0828-1145-minted-struct-map-keys` · value low · **[rel]**
   A re-declared `P` does not find its own earlier keys.
-
-- **N-009** · raised `2026-0829-1837-nan-key-range-crash` · value medium · **[rel]**
-  **Declared types are not applied to the values stored under them.**
-  First seen as `P{X: 1}` storing an int in a `float64` field. The audit
-  found the same root everywhere a type is declared: `var x int = "s"` is
-  accepted and prints `s`; `var d time.Duration = 5` holds a plain int
-  (prints `5`, not `5ns`); `x = "str"` rebinds an int variable to a
-  string; `var i8 int8 = 127; i8++` yields 128. One conversion-or-reject
-  step at declaration, assignment and field store closes all of them.
 
 - **N-010** · raised `2026-0830-0920-phase-4-polish` · value low · **[ux]**
   Tutor: `:back` cannot cross a chapter boundary.
@@ -253,6 +245,23 @@ Wanted, but not next.
 ## Closed
 
 Newest first. Earlier closures live in the session docs.
+
+- **N-009** · raised `2026-0829-1837-nan-key-range-crash` · closed 2026-11-27
+  **A variable holds its declared type.** A binding carries an optional
+  `*TypeDesc` and `Env.Assign` applies it through `coerceField`, the
+  struct field's rule, so declaration, assignment and field store agree.
+  `var x T` always types x; `:=` infers only from a self-typed expression
+  (literal, operator, conversion, struct literal, registry call with a
+  concrete result), never from a call, index or field read whose static
+  type may be an interface. Scalar and struct parameters convert their
+  arguments; containers do not, so they still alias. Also added: the
+  sized numeric types and `pkg.Type` in type position, sized conversions,
+  and a refusal for an overflowing literal. Cost: ~5% on a script
+  function call, within noise on plain loops, after shrinking a scope's
+  default capacity to keep it in its old size class. Checked by
+  `TestAVariableHoldsItsDeclaredType` (22 cases, including the ones that
+  must stay dynamic). *Not done:* arithmetic on a sized type still
+  computes in `int` (`%T` of `i8+1` is `int`); only the store converts.
 
 - **N-017** · raised `2026-1118-1515-audit-reliability-performance-usability` · closed 2026-11-27
   **`panic`, `recover`, `print`, `println`, `clear`, `new` are

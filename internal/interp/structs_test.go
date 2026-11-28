@@ -2135,8 +2135,33 @@ func TestEveryScriptSliceTypeHasAFastPath(t *testing.T) {
 		"any":     []any{nested, "x", nil},          // recursion, not fmt's Stringer
 		"error":   []error{errors.New("boom"), nil}, // fmt does not allocate here
 	}
+	// The sized numeric types are typeIdents names WITHOUT a fast path,
+	// and this is the reason not to: they arrived for declared variable
+	// types (N-009), a slice of one is rare in a script, and each case is
+	// ~10 lines of switch on the render's hottest function. They render
+	// through fmt, correctly; that parity is still checked below, so the
+	// exemption is from the allocation claim only.
+	noFastPath := map[string]Value{
+		"int8":    []int8{-7, 100},
+		"int16":   []int16{-7, 30000},
+		"int32":   []int32{1 << 20, -(1 << 21)},
+		"uint":    []uint{1 << 40, 7},
+		"uint8":   []uint8{7, 200},
+		"uint16":  []uint16{7, 60000},
+		"uint32":  []uint32{7, 1 << 31},
+		"uint64":  []uint64{1 << 63, 7},
+		"uintptr": []uintptr{7, 1 << 40},
+		"float32": []float32{1.5, 1e21},
+	}
+	for name, v := range noFastPath {
+		if got, want := string(appendValue(nil, v)), fmt.Sprintf("%v", v); got != want {
+			t.Errorf("appendValue on a []%s gave %q, fmt says %q", name, got, want)
+		}
+	}
 	for name := range typeIdents {
-		if _, ok := samples[name]; !ok {
+		_, sampled := samples[name]
+		_, exempt := noFastPath[name]
+		if !sampled && !exempt {
 			t.Errorf("typeIdents has %q but this test has no sample for it: a script can "+
 				"write []%s, so appendValue needs a case for it or a reason not to", name, name)
 		}

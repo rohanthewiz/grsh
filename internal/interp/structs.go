@@ -47,6 +47,11 @@ type StructType struct {
 	// allocation.
 	keyArrZero any
 
+	// desc is this type as a declared type, shared by every variable that
+	// holds one (`p := P{}` gives p the type P; see inferredType). Built
+	// at declaration with the rest, so a := pays no allocation for it.
+	desc *TypeDesc
+
 	// sig is the struct's identity, and storeT and keyT are its types
 	// inside a container -- storeT at an ELEMENT slot, keyT at a map KEY
 	// -- see store.go, which owns all three and explains why a container
@@ -1614,6 +1619,7 @@ func (in *Interp) declareType(env *Env, ts *ast.TypeSpec) error {
 	}
 	t.keyArr = reflect.ArrayOf(len(t.Fields), anyType)
 	t.keyArrZero = mintKeyArrZero(t.keyArr)
+	t.desc = &TypeDesc{RT: structValType, ST: t}
 	// The signature reads FieldTypes, so it can only be taken once the
 	// loop above is done -- and it is exact by then for the reason the
 	// loop relies on: a field's type must already be declared, so every

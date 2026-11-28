@@ -356,7 +356,8 @@ func (in *Interp) callClosure(call ast.Node, cl *Closure, args []Value) ([]Value
 	defer func() { in.callChain = in.callChain[:len(in.callChain)-1] }()
 
 	scope := NewEnv(cl.Env)
-	params := cl.paramList()
+	params := in.paramTypes(cl)
+	scope.reserve(len(params))
 	variadic := len(params) > 0 && params[len(params)-1].variadic
 
 	fixed := len(params)
@@ -368,7 +369,18 @@ func (in *Interp) callClosure(call ast.Node, cl *Closure, args []Value) ([]Value
 			nameOrFunc(cl), len(params), len(args)))
 	}
 	for i := 0; i < fixed; i++ {
-		scope.Define(params[i].name, args[i])
+		v := args[i]
+		if t := params[i].typ; t != nil {
+			// The argument converts to the parameter's type, as a struct
+			// field write does: f(1) into a float64 parameter is 1.0, and
+			// f("s") into an int one is refused at the call.
+			cv, err := coerceField(*t, v)
+			if err != nil {
+				return nil, in.wrapAt(call, err, "arg", strconv.Itoa(i+1), "func", nameOrFunc(cl))
+			}
+			v = cv
+		}
+		scope.DefineTyped(params[i].name, v, params[i].typ)
 	}
 	if variadic {
 		rest := make([]Value, 0, len(args)-fixed)
@@ -398,9 +410,10 @@ func (in *Interp) callClosure(call ast.Node, cl *Closure, args []Value) ([]Value
 		}()
 	}
 
-	fr := in.pushFrame()
+	in.pushFrame()
 	ctl, err := in.evalStmt(scope, cl.Fn.Body)
-	if err = in.popFrame(err); err != nil {
+	recovered, err := in.popFrame(err)
+	if err != nil {
 		// Attach the script-level call chain ONCE, instead of having every
 		// frame wrap the error again on the way out.
 		//
@@ -444,7 +457,7 @@ func (in *Interp) callClosure(call ast.Node, cl *Closure, args []Value) ([]Value
 	// values, as Go's does (grsh has no named results to have been set
 	// before the panic). Without this `x := f()` after a recovered panic
 	// in f fails with "expression has no value".
-	if fr.recovered {
+	if recovered {
 		return in.zeroResults(cl), nil
 	}
 	// A label does not reach across a function boundary.
@@ -452,6 +465,47 @@ func (in *Interp) callClosure(call ast.Node, cl *Closure, args []Value) ([]Value
 		return nil, err
 	}
 	return nil, nil
+}
+
+// paramTypes returns cl's parameters with their declared types resolved,
+// doing the resolution on the first call and keeping it.
+//
+// It is lazy rather than done at declaration because a function may name
+// a struct type declared after it (declarations are hoisted, types are
+// not), and by the first call that type exists. A type that still does
+// not resolve leaves the parameter dynamically typed instead of failing a
+// call that has always worked.
+//
+// Only scalars and script structs get a type. Converting a CONTAINER
+// argument would go through convertTo, which builds a new slice when the
+// element types differ -- and a callee writing xs[0] must write the
+// caller's slice, as Go's would.
+func (in *Interp) paramTypes(cl *Closure) []param {
+	ps := cl.paramList()
+	if cl.typesReady {
+		return ps
+	}
+	cl.typesReady = true
+	for i := range ps {
+		if ps[i].variadic || ps[i].texpr == nil {
+			continue
+		}
+		d, err := in.typeOf(cl.Env, ps[i].texpr)
+		if err != nil || d.RT == nil {
+			continue
+		}
+		if d.IsStruct() {
+			ps[i].typ = d.ST.desc
+			continue
+		}
+		switch d.RT.Kind() {
+		case reflect.Interface, reflect.Slice, reflect.Map, reflect.Array,
+			reflect.Func, reflect.Chan, reflect.Pointer, reflect.Struct:
+			continue
+		}
+		ps[i].typ = &d
+	}
+	return ps
 }
 
 // zeroResults returns one zero value per declared result of cl, or nil
@@ -530,6 +584,15 @@ func renderCallChain(chain []string) string {
 type param struct {
 	name     string
 	variadic bool
+
+	// texpr is the parameter's type as written, and typ what it resolved
+	// to: the declared type the argument is converted to and the binding
+	// then keeps. typ stays nil for a variadic parameter, for any type
+	// that is not a scalar or a script struct, and for one typeOf cannot
+	// resolve (func types, *P) -- all dynamically typed, as before. See
+	// Interp.paramTypes for why containers are left out.
+	texpr ast.Expr
+	typ   *TypeDesc
 }
 
 func flattenParams(fl *ast.FieldList) []param {
@@ -540,11 +603,11 @@ func flattenParams(fl *ast.FieldList) []param {
 	for _, f := range fl.List {
 		_, variadic := f.Type.(*ast.Ellipsis)
 		if len(f.Names) == 0 {
-			out = append(out, param{name: "_", variadic: variadic})
+			out = append(out, param{name: "_", variadic: variadic, texpr: f.Type})
 			continue
 		}
 		for _, n := range f.Names {
-			out = append(out, param{name: n.Name, variadic: variadic})
+			out = append(out, param{name: n.Name, variadic: variadic, texpr: f.Type})
 		}
 	}
 	return out
@@ -922,7 +985,14 @@ func (in *Interp) conversion(env *Env, name string, call *ast.CallExpr) (Value, 
 	case "string":
 		target = reflect.TypeFor[string]()
 	default:
-		return nil, false, nil
+		// The sized numeric types: int8(x), uint32(x), float32(x). They
+		// are in typeIdents for type position, and a conversion is the
+		// same name in call position, so one table serves both.
+		rt, ok := typeIdents[name]
+		if !ok || classOf(rt.Kind()) == notNumeric {
+			return nil, false, nil
+		}
+		target = rt
 	}
 	if len(call.Args) != 1 {
 		return nil, true, in.errAt(call, name+" conversion expects one argument")
@@ -965,6 +1035,21 @@ var typeIdents = map[string]reflect.Type{
 	"rune":    reflect.TypeFor[rune](),
 	"any":     reflect.TypeFor[any](),
 	"error":   reflect.TypeFor[error](),
+
+	// The sized numeric types. Arithmetic on them still computes in int /
+	// float64 (binaryOp); a variable declared with one of these types gets
+	// the answer converted back on store, which wraps the way Go's runtime
+	// arithmetic does (`var i8 int8 = 127; i8++` is -128).
+	"int8":    reflect.TypeFor[int8](),
+	"int16":   reflect.TypeFor[int16](),
+	"int32":   reflect.TypeFor[int32](),
+	"uint":    reflect.TypeFor[uint](),
+	"uint8":   reflect.TypeFor[uint8](),
+	"uint16":  reflect.TypeFor[uint16](),
+	"uint32":  reflect.TypeFor[uint32](),
+	"uint64":  reflect.TypeFor[uint64](),
+	"uintptr": reflect.TypeFor[uintptr](),
+	"float32": reflect.TypeFor[float32](),
 }
 
 // typeOf resolves a type expression to the descriptor the rest of the
@@ -1054,6 +1139,21 @@ func (in *Interp) typeOf(env *Env, e ast.Expr) (TypeDesc, error) {
 		}
 	case *ast.ParenExpr:
 		return in.typeOf(env, t.X)
+	case *ast.SelectorExpr:
+		// A qualified type: time.Duration, os.FileMode. The registry holds
+		// a type as its reflect.Type (convertToNamed reads the same
+		// entries for the conversion form), so a symbol that is anything
+		// else -- time.Now -- is not a type and falls to the error below.
+		if pkg, ok := t.X.(*ast.Ident); ok {
+			if _, bound := env.Get(pkg.Name); !bound {
+				if sym, ok := in.lookupPkg(pkg.Name, t.Sel.Name); ok {
+					if rt, isType := sym.(reflect.Type); isType {
+						return TypeDesc{RT: rt}, nil
+					}
+				}
+				return TypeDesc{}, in.errAt(e, "unknown type "+pkg.Name+"."+t.Sel.Name)
+			}
+		}
 	}
 	return TypeDesc{}, in.errAt(e, fmt.Sprintf("unsupported type %T yet", e))
 }

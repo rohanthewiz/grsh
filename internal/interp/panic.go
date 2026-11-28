@@ -25,8 +25,8 @@ import (
 // panic needs: an error that unwinds every frame, running each frame's
 // deferred calls on the way out (popFrame). A panic is therefore just an
 // error of a recognisable type. recover() works by finding the error
-// parked on the frame whose defers are running (see frame.panicking) and
-// marking it taken. Interpreter runtime errors -- division by zero, an
+// popFrame records while a frame's defers run (see panicCtx) and marking
+// it taken. Interpreter runtime errors -- division by zero, an
 // index out of range, a nil map write -- unwind the same way, so recover
 // sees them too, which is what Go does with its runtime.Error panics.
 
@@ -99,20 +99,22 @@ func (in *Interp) panicBuiltin(env *Env, call *ast.CallExpr) ([]Value, error) {
 // recoverBuiltin evaluates recover(). It returns nil -- doing nothing --
 // unless it is called directly by a deferred function while the frame that
 // deferred it is unwinding a recoverable error. That is Go's rule, and
-// frame.deferOf is how it is told apart from a recover() one call deeper.
+// panicCtx.depth is how it is told apart from a recover() one call deeper.
+// Only the innermost unwinding error is eligible: a deferred function
+// that itself panics and recovers deals with its own panic first.
 func (in *Interp) recoverBuiltin(call *ast.CallExpr) ([]Value, error) {
 	if len(call.Args) != 0 {
 		return nil, in.errAt(call, "recover expects no arguments")
 	}
-	if len(in.frames) == 0 {
+	if len(in.panics) == 0 {
 		return []Value{nil}, nil
 	}
-	owner := in.frames[len(in.frames)-1].deferOf
-	if owner == nil || owner.panicking == nil || owner.recovered {
+	pc := in.panics[len(in.panics)-1]
+	if pc.recovered || len(in.frames) != pc.depth {
 		return []Value{nil}, nil
 	}
-	owner.recovered = true
-	return []Value{recoveredValue(owner.panicking)}, nil
+	pc.recovered = true
+	return []Value{recoveredValue(pc.err)}, nil
 }
 
 // printBuiltin evaluates print / println. Go's versions write to standard

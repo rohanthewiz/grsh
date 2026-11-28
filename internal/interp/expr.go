@@ -773,7 +773,8 @@ func (in *Interp) assign(env *Env, as *ast.AssignStmt) error {
 			return in.errAt(as.Lhs[0], ":= target must be an identifier")
 		}
 		if id.Name != "_" {
-			env.Define(id.Name, copyOnStore(v)) // see the general case below
+			// see the general case below
+			env.DefineTyped(id.Name, copyOnStore(v), in.inferredTypeIn(env, as.Rhs[0], v))
 		}
 		return nil
 	}
@@ -796,7 +797,15 @@ func (in *Interp) assign(env *Env, as *ast.AssignStmt) error {
 			}
 			// A struct RHS is copied into the new binding: `b := a` must
 			// give b a struct of its own (copyOnStore).
-			env.Define(id.Name, copyOnStore(vals[i]))
+			//
+			// Only a pairwise `a, b := x, y` can see the expression a value
+			// came from; `v, err := f()` has one call for two names, and a
+			// call's result is not self-typed anyway (see inferredType).
+			var t *TypeDesc
+			if len(as.Rhs) == len(as.Lhs) {
+				t = in.inferredTypeIn(env, as.Rhs[i], vals[i])
+			}
+			env.DefineTyped(id.Name, copyOnStore(vals[i]), t)
 			continue
 		}
 		if err := in.setLValue(env, lhs, vals[i]); err != nil {
@@ -930,8 +939,12 @@ func (in *Interp) setLValue(env *Env, lhs ast.Expr, v Value) error {
 		if t.Name == "_" {
 			return nil
 		}
-		if !env.Set(t.Name, v) {
+		found, err := env.Assign(t.Name, v)
+		if !found {
 			return in.errAt(t, "undefined: "+t.Name+" (use := to declare)")
+		}
+		if err != nil {
+			return in.wrapAt(t, err, "var", t.Name)
 		}
 		return nil
 	case *ast.IndexExpr:
@@ -2177,6 +2190,19 @@ func (in *Interp) evalDecl(env *Env, ds *ast.DeclStmt) error {
 			if !ok {
 				return in.errAt(spec, "unsupported declaration")
 			}
+			// The declared type, resolved once for every name the spec
+			// declares. With a value it is applied to the value -- before
+			// this, `var x int = "s"` never resolved the type at all and
+			// stored the string -- and either way it stays on the binding
+			// so later assignments are held to it too.
+			var typ *TypeDesc
+			if vs.Type != nil {
+				d, err := in.typeOf(env, vs.Type)
+				if err != nil {
+					return err
+				}
+				typ = &d
+			}
 			for i, name := range vs.Names {
 				var v Value
 				switch {
@@ -2186,15 +2212,19 @@ func (in *Interp) evalDecl(env *Env, ds *ast.DeclStmt) error {
 					if err != nil {
 						return err
 					}
-				case vs.Type != nil:
+					if typ != nil {
+						if err := constantFits(vs.Values[i], v, typ.RT); err != nil {
+							return in.wrapAt(vs.Values[i], err)
+						}
+						if v, err = coerceField(*typ, v); err != nil {
+							return in.wrapAt(vs.Values[i], err, "var", name.Name)
+						}
+					}
+				case typ != nil:
 					// TypeDesc.Zero covers `var p P` and `var xs []P`
 					// alike: a script struct zeroes to a fresh instance,
 					// a container holding one to reflect's own zero.
-					d, err := in.typeOf(env, vs.Type)
-					if err != nil {
-						return err
-					}
-					v = d.Zero()
+					v = typ.Zero()
 				default:
 					return in.errAt(name, "declaration needs a type or a value")
 				}
@@ -2202,7 +2232,13 @@ func (in *Interp) evalDecl(env *Env, ds *ast.DeclStmt) error {
 					// `var b = a` stores, exactly as `b := a` does. The
 					// zero-value branches above build a fresh value, so
 					// the copy only ever bites on the value branch.
-					env.Define(name.Name, copyOnStore(v))
+					//
+					// `var b = a` with no type infers one the way := does.
+					t := typ
+					if t == nil && i < len(vs.Values) {
+						t = in.inferredTypeIn(env, vs.Values[i], v)
+					}
+					env.DefineTyped(name.Name, copyOnStore(v), t)
 				}
 			}
 		}
