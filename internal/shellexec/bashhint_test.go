@@ -12,7 +12,6 @@ func TestNotFoundNamesTheGrshSpelling(t *testing.T) {
 		{"set -o pipefail", "pipefail(true)"}, // the embedded runner passes the joined argv
 		{"eval", `sh("cmd args")`},
 		{"trap", "defer"},
-		{"exec", "not supported yet"},
 		{"done", `for _, x := range xs`},
 		{"while", "for cond"},
 	} {

@@ -133,6 +133,11 @@ func runSimple(st *State, cmd *shellparse.Command, ev WordEvaluator, stdio Stdio
 	if !force && argv[0] == "kill" && hasJobSpec(argv[1:]) {
 		return builtinKillJob(st, argv[1:], sio)
 	}
+	// echo, true, false, pwd and `:` without the fork (see inProcess for
+	// why only here, and not in a pipeline).
+	if fn := inProcess[argv[0]]; !force && fn != nil {
+		return fn(argv[1:], sio)
+	}
 
 	c := exec.Command(argv[0], argv[1:]...)
 	c.Stdin, c.Stdout, c.Stderr = sio.In, sio.Out, sio.Err

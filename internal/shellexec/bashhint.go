@@ -19,7 +19,6 @@ var bashHints = map[string]string{
 	"shopt":    `grsh has no shell options beyond errexit(true) and pipefail(true)`,
 	"eval":     `there is no eval; sh("cmd args") runs a command line built at runtime`,
 	"trap":     `there is no trap; in Go code, defer runs on the way out of a function or the script`,
-	"exec":     `exec is not supported yet`,
 	"let":      `arithmetic is Go: x := 1 + 2, or {1 + 2} in a command`,
 	"then":     `if is Go's: if cond { ... } (no "then" or "fi")`,
 	"fi":       `if is Go's: if cond { ... } (no "then" or "fi")`,

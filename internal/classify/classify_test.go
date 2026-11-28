@@ -448,3 +448,24 @@ func TestHeredocUnterminated(t *testing.T) {
 		t.Errorf("error should wrap ErrIncomplete, got: %v", err)
 	}
 }
+
+// `type NAME` is the shell builtin; anything longer after `type` stays a
+// Go declaration (N-003).
+func TestTypeBuiltinVersusDeclaration(t *testing.T) {
+	c := New(nil)
+	for _, tc := range []struct {
+		line string
+		want Kind
+	}{
+		{"type ls", Shell},
+		{"type git-lfs", Shell},
+		{"type Celsius float64", Go},
+		{"type P struct {", Go},
+		{"type (", Go},
+		{"type", Go},
+	} {
+		if got, _ := c.classifyLine(tc.line); got != tc.want {
+			t.Errorf("%q: %v, want %v", tc.line, got, tc.want)
+		}
+	}
+}

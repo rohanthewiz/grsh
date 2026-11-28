@@ -15,6 +15,8 @@ var builtinNames = map[string]bool{
 	"cd": true, "export": true, "unset": true, "exit": true,
 	"alias": true, "unalias": true, "source": true, ".": true,
 	"jobs": true, "wait": true, "fg": true, "bg": true,
+	"pushd": true, "popd": true, "dirs": true, "type": true,
+	"history": true, "exec": true,
 }
 
 func isBuiltin(name string) bool { return builtinNames[name] }
@@ -25,8 +27,11 @@ func isBuiltin(name string) bool { return builtinNames[name] }
 // they are dispatched specially in runSimple rather than via the map,
 // but complete like builtins at a prompt.
 func BuiltinNames() []string {
-	out := make([]string, 0, len(builtinNames)+2)
+	out := make([]string, 0, len(builtinNames)+len(inProcess)+2)
 	for n := range builtinNames {
+		out = append(out, n)
+	}
+	for n := range inProcess {
 		out = append(out, n)
 	}
 	out = append(out, "command", "kill")
@@ -75,6 +80,18 @@ func runBuiltin(st *State, name string, args []string, stdio Stdio) (int, error)
 		return builtinFg(st, args, stdio)
 	case "bg":
 		return builtinBg(st, args, stdio)
+	case "pushd":
+		return builtinPushd(st, args, stdio)
+	case "popd":
+		return builtinPopd(st, args, stdio)
+	case "dirs":
+		return builtinDirs(st, args, stdio)
+	case "type":
+		return builtinType(st, args, stdio)
+	case "history":
+		return builtinHistory(st, args, stdio)
+	case "exec":
+		return builtinExec(st, args, stdio)
 	}
 	return userErr(stdio, serr.New("unknown builtin", "name", name))
 }

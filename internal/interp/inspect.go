@@ -33,6 +33,20 @@ const inspectMaxString = 2048
 // Inspect pretty-prints a top-level variable's type and value for the
 // REPL's `?name` command. Only the interpreter has typed Go values at a
 // prompt, so this is grsh's counterpart to a debugger's variable view.
+// IsFunc reports whether name is bound at top level to something callable:
+// a script function or closure, or a Go builtin such as readFile. The
+// shell's `type` builtin uses it to say "a Go function".
+func (in *Interp) IsFunc(name string) bool {
+	v, ok := in.globals.Get(name)
+	if !ok || v == nil {
+		return false
+	}
+	if _, isClosure := v.(*Closure); isClosure {
+		return true
+	}
+	return reflect.TypeOf(v).Kind() == reflect.Func
+}
+
 func (in *Interp) Inspect(name string) (string, bool) {
 	v, ok := in.globals.Get(name)
 	if !ok {

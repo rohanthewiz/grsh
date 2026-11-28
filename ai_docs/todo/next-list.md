@@ -32,18 +32,9 @@ Earlier closures live in the session docs.
   performance, **[ux]** usability — so the list reads by concern as well
   as by ID.
 
-**Next ID: N-047**
+**Next ID: N-048**
 
 ## Open
-
-- **N-003** · raised `2026-0824-1627-round1-bugfixes-and-interactive-ux` · value medium · **[ux]** **[perf]**
-  **Everyday builtins are missing or forked.** Round 5's builtin list,
-  re-raised: `pushd`/`popd`/`dirs`, `history`, `exec`, and a `type`/`which`
-  that knows aliases and builtins do not exist; `echo`, `true`, `false`,
-  `pwd`, `test`/`[`, `printf` are external, so each costs a fork (~1.2ms —
-  300 `true`s take 360ms); and a builtin cannot appear in a pipeline at
-  all (`builtin 'cd' cannot be used in a pipeline`). `read` needs
-  builtins-in-pipelines first.
 
 - **N-004** · raised `2026-0825-2126-round2-smoke-pass-status-fix` · value low · **[ux]**
   **`^E` / End do not accept ghost text.** fish accepts on both; only
@@ -126,6 +117,16 @@ Earlier closures live in the session docs.
   sessions with no keyboard, or drop it; a candidate for an option on
   the session rather than a constant.
 
+- **N-047** · raised `{STEM}` · value medium · **[ux]** **[perf]**
+  **Builtins as pipeline stages.** Split from N-003. Every pipeline stage
+  is an `exec.Cmd`, in all three runners (plain, job control, embedded),
+  so a builtin in a pipeline is refused (`echo hi | cd`) and the
+  in-process `echo`/`true`/`false`/`pwd` fall back to the external
+  program there. In-process stages (a goroutine on a pipe) would let
+  `read` exist, and let `test`/`[` and `printf` move in-process too —
+  those are left external for now because their semantics are large
+  enough that a half-copy would be worse than the fork.
+
 ## Validate
 
 Items whose remaining work is purely testing — run, measure, or write or
@@ -201,6 +202,21 @@ Wanted, but not next.
 ## Closed
 
 Newest first. Earlier closures live in the session docs.
+
+- **N-003** · raised `2026-0824-1627-round1-bugfixes-and-interactive-ux` · closed 2026-11-27
+  **The everyday builtins exist.** `pushd`/`popd`/`dirs`, `type` (alias,
+  builtin, Go function via `Interp.IsFunc`, `$PATH`), `history` (the
+  REPL's units through `Session.SetHistory`) and `exec` (refused when
+  embedded or with no command) are builtins; `echo` (bash's `-n -e -E`),
+  `true`, `false`, `pwd` and `:` run in-process as a simple command —
+  300 `true`s 0.38 s → ~0 — and as the external program in a pipeline,
+  so nothing that worked stopped working. `type NAME` with one word
+  classifies as the builtin (Go's `type` always has a type after the
+  name). Checked by `TestInProcessEcho`, `TestInProcessTrueFalsePwd`,
+  `TestDirStack`, `TestTypeBuiltin`, `TestHistoryBuiltin`,
+  `TestExecRefusals`, `TestTypeBuiltinVersusDeclaration`. **Split off as
+  N-047:** builtins as pipeline stages, and with them `read`, `test`/`[`
+  and `printf` in-process.
 
 - **N-023** · raised `2026-1118-1515-audit-reliability-performance-usability` · closed 2026-11-27
   **Completion inserts shell words, and Tab no longer doubles the typed

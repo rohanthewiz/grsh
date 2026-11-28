@@ -144,8 +144,16 @@ func NewSession(o Options) *Session {
 		explain: o.Explain,
 	}
 	st.SourceFn = s.RunFile
+	// `type name` reports Go functions too; the interpreter is the one
+	// that knows them.
+	st.GoName = s.in.IsFunc
 	return s
 }
+
+// SetHistory gives the shell's `history` builtin the units to list. The
+// REPL owns the history store; a session without one (a script) lists
+// nothing.
+func (s *Session) SetHistory(units func() []string) { s.st.History = units }
 
 // LastStatus exposes the status of the last executed pipeline.
 func (s *Session) LastStatus() int { return s.st.LastStatus }

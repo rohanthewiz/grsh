@@ -18,6 +18,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"unicode"
 
 	"github.com/rohanthewiz/serr"
 )
@@ -262,6 +263,15 @@ func (c *Classifier) classifyLine(t string) (Kind, string) {
 		return Go, "go-punct"
 	}
 	tok := firstToken(t)
+	// Rule 4a: `type NAME` alone is the shell's type builtin. Go's type
+	// keyword always has a type after the name (`type Celsius float64`),
+	// so a single bare word after it is never complete Go -- while it is
+	// exactly how the builtin is used: `type ls`. Anything longer stays
+	// Go, so a declaration is never taken from a script; `command type a
+	// b` asks the shell about several names.
+	if tok == "type" && isTypeQuery(t[len(tok):]) {
+		return Shell, "type-builtin"
+	}
 	// Rule 4: leading Go keyword.
 	if goKeywords[tok] {
 		return Go, "keyword"
@@ -284,6 +294,24 @@ func (c *Classifier) classifyLine(t string) (Kind, string) {
 	}
 	// Rule 7: default.
 	return Shell, "default"
+}
+
+// isTypeQuery reports whether rest (what follows `type`) is one bare
+// word: blanks, then a name made of characters a command name can hold,
+// then nothing. A name followed by anything at all -- another word, a
+// brace, `=` -- is left to Go.
+func isTypeQuery(rest string) bool {
+	w := strings.TrimSpace(rest)
+	if w == "" || len(rest) == len(strings.TrimLeft(rest, " \t")) {
+		return false // `type` alone, or `typex` (not the keyword)
+	}
+	for _, r := range w {
+		if !(r == '-' || r == '_' || r == '.' || r == '/' || r == '[' ||
+			unicode.IsLetter(r) || unicode.IsDigit(r)) {
+			return false
+		}
+	}
+	return true
 }
 
 // firstToken returns the leading identifier-shaped token, or "".

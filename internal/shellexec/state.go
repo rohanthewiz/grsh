@@ -59,6 +59,17 @@ type State struct {
 	// Jobs tracks background (&) jobs for this session.
 	Jobs *JobTable
 
+	// DirStack is pushd's stack, oldest first (the current directory is
+	// not on it; dirs prints it first).
+	DirStack []string
+
+	// History returns the session's input units, oldest first, for the
+	// history builtin; nil outside the REPL. GoName reports whether a
+	// name is a Go function the session can call, for the type builtin.
+	// Both are set by the layers above, to avoid an import cycle.
+	History func() []string
+	GoName  func(name string) bool
+
 	// intr is the pending Ctrl+C request; see interrupt.go.
 	intr interruptState
 }

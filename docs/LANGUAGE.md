@@ -204,6 +204,11 @@ type the delimiter line.
 | `fg [%N]` | Brings a job to the foreground (newest by default): a stopped job gets the terminal back, SIGCONT, and a suspendable wait; a running `&` job is simply waited for (its stdin is `/dev/null`). Echoes the command line, takes the job's status. |
 | `bg [%N]` | Resumes a stopped job in the background; it is announced at the prompt when it finishes. |
 | `kill [-SIG] %N ...` | Signals the job's whole process group (default TERM; names like `-KILL`/`-9` accepted). `kill` with plain pids stays the external command. |
+| `pushd [dir \| +N]`, `popd`, `dirs [-v\|-c]` | The directory stack. Bare `pushd` swaps the top two; `+N` rotates entry N to the top. Each prints the stack, current directory first. |
+| `type name` | Says what `name` runs as: an alias, a builtin, a Go function, or its path on `$PATH`. Status 1 if none. `type` followed by exactly one word is the builtin; `type A B` is a Go type declaration (use `command type a b` to ask about several names). |
+| `history [n]` | The session's input units, numbered (the last `n`). Empty in a script. |
+| `exec cmd ...` | Replaces grsh with `cmd` (same pid). Refused in an embedded session, and without a command (`exec >log` is not supported). |
+| `echo`, `true`, `false`, `pwd`, `:` | Run inside the shell when they are a simple command — no fork. `echo` takes `-n`, `-e`, `-E` as bash's does. **In a pipeline the external program runs** (builtins cannot be pipeline stages yet), so `echo -e` there behaves as the platform's `/bin/echo`. `command echo` always forks. |
 
 ### Background jobs (`&`)
 

@@ -105,6 +105,7 @@ func RunOptions(sess *runner.Session, opt Options) int {
 		histPath = ""
 	}
 	hist := openHistory(histPath)
+	sess.SetHistory(hist.Units)
 	comp := newCompleter(sess.Idents)
 
 	// Editor selection: reeflective is the default; GRSH_EDITOR=legacy
