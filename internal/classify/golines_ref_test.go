@@ -64,7 +64,8 @@ func opensBlock(frag string, info goLineInfo) bool {
 	if strings.HasPrefix(t, "}") || t == "{" {
 		return true
 	}
-	switch firstToken(t) {
+	// A same-line label is looked through, as consumeGo does (N-042).
+	switch firstToken(stripLabel(t)) {
 	case "if", "for", "switch", "select", "else", "func":
 		return true
 	}

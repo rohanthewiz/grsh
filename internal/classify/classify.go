@@ -244,6 +244,36 @@ func isLabelLine(t string) bool {
 	return len(trimmed) < len(rest) && strings.HasPrefix(trimmed, "//")
 }
 
+// stripLabel returns t without a leading `label:` when what follows the
+// label is a for, switch or select -- the statements grsh accepts a label
+// on -- and t unchanged otherwise (N-042).
+//
+// The own-line form (`outer:` alone, gofmt's) is its own chunk; see
+// isLabelLine. This is the same-line form, `outer: for i := 0; ; {`,
+// which used to work only when the loop body was pure Go: everything that
+// looks at a Go line's FIRST token -- the classifier's keyword rule, the
+// block-vs-composite-literal decision in consumeGo, the breadcrumb label --
+// saw `outer` instead of `for`, so the line's brace was taken for a
+// composite literal and the whole loop was joined into one Go fragment,
+// with any shell line inside it parsed as Go. Requiring the keyword after
+// the colon keeps this from reaching anything else that starts `name:`.
+func stripLabel(t string) string {
+	tok := firstToken(t)
+	if tok == "" || tok == "_" || goKeywords[tok] {
+		return t
+	}
+	rest := t[len(tok):]
+	if !strings.HasPrefix(rest, ":") || strings.HasPrefix(rest, ":=") {
+		return t
+	}
+	after := strings.TrimLeft(rest[1:], " \t")
+	switch firstToken(after) {
+	case "for", "switch", "select":
+		return after
+	}
+	return t
+}
+
 // tailChunk wraps the unconsumable remainder of the input (an unfinished
 // heredoc or Go statement) as one chunk of the kind that was being read,
 // so display code knows what the trailing lines are even mid-unit.
@@ -263,6 +293,11 @@ func (c *Classifier) classifyLine(t string) (Kind, string) {
 		return Go, "go-punct"
 	}
 	tok := firstToken(t)
+	// Rule 4b: `label: for ...` on one line is Go, whatever follows the
+	// keyword (N-042; see stripLabel).
+	if stripLabel(t) != t {
+		return Go, "labeled-stmt"
+	}
 	// Rule 4a: `type NAME` alone is the shell's type builtin. Go's type
 	// keyword always has a type after the name (`type Celsius float64`),
 	// so a single bare word after it is never complete Go -- while it is

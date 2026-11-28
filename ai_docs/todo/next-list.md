@@ -70,16 +70,6 @@ Earlier closures live in the session docs.
   it; or let a `$()` whose error was bound to a variable not count.
   **The user's call.**
 
-- **N-042** · raised `2026-1118-1515-audit-reliability-performance-usability` · value low · **[rel]**
-  **A label on the same line as its loop** (`outer: for i := 0; ; {`)
-  only works when the loop body is pure Go. The line classifies as Go, but
-  `consumeGo` sees a brace whose head token is the label, takes it for a
-  composite literal and joins the whole loop into one Go fragment, so a
-  shell line inside is not recognised. Teaching `consumeGo`/`trackGoLine`
-  to skip a leading label means changing the reference oracle with it
-  (`golines_ref_test.go`). The own-line form — gofmt's — is fully
-  supported and is the documented one.
-
 - **N-043** · raised `2026-1118-1515-audit-reliability-performance-usability` · value low · **[rel]**
   `{expr}` fragment errors carry a column relative to the *fragment*
   (`echo {nope}` reports `:1:1`), because shell words do not record where
@@ -181,6 +171,15 @@ Wanted, but not next.
 ## Closed
 
 Newest first. Earlier closures live in the session docs.
+
+- **N-042** · raised `2026-1118-1515-audit-reliability-performance-usability` · closed 2026-11-27
+  **A same-line label works with shell lines in the loop.**
+  `classify.stripLabel` looks through `label:` when a `for`/`switch`/
+  `select` follows; it is applied to the classifier's keyword rule, to
+  `consumeGo`'s head token, to the reference oracle's `opensBlock` (so
+  the two stay equivalent — `FuzzConsumeGoMatchesRef` ran 45 s clean) and
+  to the breadcrumb. `TestSameLineLabelOpensABlock`; LANGUAGE.md shows
+  both forms.
 
 - **N-025** · raised `2026-1118-1515-audit-reliability-performance-usability` · closed 2026-11-27, `2026-1127-2023-n014-n024-n025-tour-shutdown-units-cap-gitdir`
   **`%g` follows a `.git` file.** In a worktree or submodule `.git` is a

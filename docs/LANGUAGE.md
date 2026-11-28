@@ -336,7 +336,8 @@ captures buffer output.
   maps, integers), expression `switch` (with init and `default`),
   `break`/`continue` — plain and **labeled** — `defer` (LIFO, args
   evaluated at defer time), `return`. A label goes on a line of its own
-  above a `for`, `range` or `switch`, as gofmt writes it:
+  above a `for`, `range` or `switch`, as gofmt writes it, or on the same
+  line (`outer: for _, f := range files {`):
 
   ```
   outer:

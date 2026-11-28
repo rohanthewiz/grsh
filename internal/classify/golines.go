@@ -185,7 +185,10 @@ func (gs *goSrc) consumeGo(lines []string, i int) (string, int, error) {
 	//     see lines[i].
 	head := strings.TrimSpace(lines[i])
 	headCloses := strings.HasPrefix(head, "}")
-	headTok := firstToken(head)
+	// A same-line label is looked through: `outer: for ... {` opens a block
+	// exactly as `for ... {` does (N-042). The reference oracle's
+	// opensBlock strips it the same way, so the two stay equivalent.
+	headTok := firstToken(stripLabel(head))
 	// bareBrace tracks the original's `t == "{"` test: true while the whole
 	// fragment still trims to a single open brace. It is cleared the moment
 	// a later line contributes anything — including a comment, which is why
@@ -292,7 +295,7 @@ func (gs *goSrc) consumeGo(lines []string, i int) (string, int, error) {
 // `for i := range xs {` → "for", `f := func() {` → "func f",
 // `} else {` → "else", anything else → "{".
 func constructLabel(text string) string {
-	t := strings.TrimSpace(text)
+	t := stripLabel(strings.TrimSpace(text)) // `outer: for` breadcrumbs as "for"
 	tok := firstToken(t)
 	switch tok {
 	case "func":

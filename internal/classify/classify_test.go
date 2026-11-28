@@ -469,3 +469,33 @@ func TestTypeBuiltinVersusDeclaration(t *testing.T) {
 		}
 	}
 }
+
+// N-042: a label on the same line as its loop is looked through, so the
+// loop's brace opens a block and the shell line inside stays shell.
+func TestSameLineLabelOpensABlock(t *testing.T) {
+	c := New([]string{"fmt"})
+	chunks, err := c.File("outer: for i := 0; i < 2; i++ {\n\techo hi\n}\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var kinds []Kind
+	for _, ch := range chunks {
+		if ch.Kind != Blank {
+			kinds = append(kinds, ch.Kind)
+		}
+	}
+	if len(kinds) != 3 || kinds[0] != Go || kinds[1] != Shell || kinds[2] != Go {
+		t.Errorf("chunks %+v: want Go (loop head), Shell (echo), Go (})", chunks)
+	}
+	for _, tc := range []struct{ in, want string }{
+		{"outer: for {", "for {"},
+		{"sw:   switch x {", "switch x {"},
+		{"x := 1", "x := 1"},     // := is not a label
+		{"foo: bar", "foo: bar"}, // no loop keyword: left alone
+		{"for: x", "for: x"},     // a keyword is never a label
+	} {
+		if got := stripLabel(tc.in); got != tc.want {
+			t.Errorf("stripLabel(%q) = %q, want %q", tc.in, got, tc.want)
+		}
+	}
+}
