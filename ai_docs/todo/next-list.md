@@ -157,13 +157,6 @@ Earlier closures live in the session docs.
 Items whose remaining work is purely testing — run, measure, or write or
 repair a test. No product change is planned unless the check finds one.
 
-- **N-029** · raised `2026-0824-1627-round1-bugfixes-and-interactive-ux` · value medium
-  **Fuzz targets planned in Round 4 were never written:**
-  `FuzzShellparseParse`, `FuzzClassifyFile`, the differential heredoc
-  scanner check, `FuzzSessionEvalGoOnly`. Only `FuzzConsumeGoMatchesRef`
-  exists. A shell parses whatever is typed at it; a panic there is the
-  REPL's problem.
-
 - **N-030** · raised `2026-0829-0926-ordering-a-map-costs-more-than-decoding-it` · value low
   `growForRest`'s estimate is untested, and now has two callers.
 
@@ -234,6 +227,24 @@ Wanted, but not next.
 ## Closed
 
 Newest first. Earlier closures live in the session docs.
+
+- **N-029** · raised `2026-0824-1627-round1-bugfixes-and-interactive-ux` · closed 2026-11-27
+  **The four planned fuzz targets exist and found five bugs.**
+  `FuzzShellparseParse` (no panic, deterministic), `FuzzClassifyFile`
+  (chunks tile the source), `FuzzHeredocAgreement` (classify's
+  `scanHeredocs` against shellparse, the documented sync hazard) and
+  `FuzzSessionEvalGoOnly` (pure Go through a whole session, never
+  "grsh internal error"; refuses any input naming a process- or
+  file-touching identifier, runs in a temp dir under an interrupt).
+  Fixed: the shell crashed outright on `x := "a\` (transform's string
+  scan ran past the line; the session's panic backstop now covers the
+  front end too); and four heredoc-scanner divergences, each of which
+  made the classifier swallow the next lines as a body the parser never
+  reads — `#` after `;`/`&`/`|` is a comment, `#` after a `>&N` dup is a
+  comment, a `<<` inside `$(...)` owns no body, and `"…{expr}…"` /
+  `"…$(…)…"` hold their own quotes. Each target ran clean afterwards
+  (heredoc 3 min / 24M execs, session 2 min, classify and shellparse
+  40 s+).
 
 - **N-028** · raised `2026-0824-1627-round1-bugfixes-and-interactive-ux` · closed 2026-11-27
   **`internal/transform` has tests.** The main one is a property over all

@@ -345,6 +345,21 @@ func (s *Session) RunSource(name, src string) (err error) {
 		s.st.SetStatus(0)
 	}()
 
+	// No stage of running a unit may take down the session: a REPL or an
+	// embedding host has to survive any bug in grsh. Root-cause fixes
+	// exist for the known panic vectors; this is the backstop. It covers
+	// the front end as well as the evaluator -- it used to be installed
+	// only after parsing, so `x := "a\` at a prompt (a slice-bounds panic
+	// in the transform's string scan, found by FuzzSessionEvalGoOnly)
+	// killed the shell outright. A front-end panic leaves the classifier
+	// uncommitted, as any front-end failure does.
+	defer func() {
+		if r := recover(); r != nil {
+			err = serr.New(fmt.Sprintf("grsh internal error: %v", r),
+				"script", name, "stack", string(debug.Stack()))
+		}
+	}()
+
 	// Classify on a clone and commit only once the input has fully parsed:
 	// a chunk that opens a brace but then fails transform or go/parser
 	// would otherwise leave the live classifier's depth incremented,
@@ -383,15 +398,6 @@ func (s *Session) RunSource(name, src string) (err error) {
 	s.tabLen += len(res.Tab)
 	s.in.AddTab(res.Tab)
 
-	// The interpreter must never take down the session: a REPL or an
-	// embedding host has to survive any evaluator bug. Root-cause fixes
-	// exist for the known panic vectors; this is the backstop.
-	defer func() {
-		if r := recover(); r != nil {
-			err = serr.New(fmt.Sprintf("grsh internal error: %v", r),
-				"script", name, "stack", string(debug.Stack()))
-		}
-	}()
 	if err := s.in.RunUnit(fset, astf, res.OrigCol); err != nil {
 		if _, isExit := errors.AsType[shellexec.ExitErr](err); isExit {
 			return err

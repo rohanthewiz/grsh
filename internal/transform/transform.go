@@ -308,7 +308,13 @@ func rewriteCaptures(name string, lineNum int, ln string, addTab func(*shellpars
 				}
 				j++
 			}
-			if j < len(ln) {
+			// A backslash as the line's last byte steps j one past the
+			// end: `x := "a\` crashed the shell with a slice-bounds panic
+			// (FuzzSessionEvalGoOnly). The literal is unterminated; keep
+			// the rest of the line and let go/parser report it.
+			if j > len(ln) {
+				j = len(ln)
+			} else if j < len(ln) {
 				j++
 			}
 			b.WriteString(ln[i:j])

@@ -420,7 +420,17 @@ type heredocRef struct {
 // mirrors the shellparse rules closely enough to know how many body blocks
 // follow; the parser remains the authority on validity.
 func scanHeredocs(s string) []heredocRef {
-	var out []heredocRef
+	refs, _ := scanHeredocLine(s)
+	return refs
+}
+
+// scanHeredocLine is scanHeredocs that also reports whether the line is
+// malformed in a way that makes the count meaningless: it ends inside an
+// open quote, or a heredoc delimiter is unreadable. Such a line is a
+// parse error whatever is counted -- an open quote swallows the lines
+// below as its own text -- and the differential fuzz test needs to know
+// not to compare on it.
+func scanHeredocLine(s string) (out []heredocRef, malformed bool) {
 	for j := 0; j < len(s); j++ {
 		switch s[j] {
 		case '\\':
@@ -428,25 +438,51 @@ func scanHeredocs(s string) []heredocRef {
 		case '\'':
 			end := strings.IndexByte(s[j+1:], '\'')
 			if end < 0 {
-				return out
+				return out, true
 			}
 			j += end + 1
 		case '"':
-			j++
-			for j < len(s) && s[j] != '"' {
-				if s[j] == '\\' {
-					j++
-				}
-				j++
-			}
+			j = skipDoubleQuoted(s, j)
 			if j >= len(s) {
-				return out
+				return out, true
 			}
 		case '{':
 			j = skipGoBrace(s, j)
+		case '$':
+			// A $(...) capture is parsed on its own, from its own text, so
+			// a << inside it can never own body lines below this one: the
+			// parser rejects `$(cat <<EOF)` outright. Counting it here
+			// would make the classifier swallow the following lines as a
+			// body the parser never reads -- `$(#<<)` (a comment inside
+			// the capture, to the parser) took the next line hostage.
+			if j+1 < len(s) && s[j+1] == '(' {
+				j = skipShellParen(s, j+1)
+			}
+		case '>':
+			// `>&N`, a descriptor dup, is a whole token to the parser: it
+			// reads the digits and stops, so a `#` straight after them is
+			// at a token boundary and starts a comment (`>&2#<<x` has no
+			// heredoc). Anywhere else after `>` a `#` is part of the
+			// target word, which the default case already leaves alone.
+			if j+2 < len(s) && s[j+1] == '&' && s[j+2] >= '0' && s[j+2] <= '9' {
+				j += 2
+				for j+1 < len(s) && s[j+1] >= '0' && s[j+1] <= '9' {
+					j++
+				}
+				if j+1 < len(s) && s[j+1] == '#' {
+					return out, false
+				}
+			}
 		case '#':
-			if j == 0 || s[j-1] == ' ' || s[j-1] == '\t' {
-				return out // comment at word start: rest of line ignored
+			// A comment at WORD start: the rest of the line is ignored.
+			// Word start is the parser's notion -- after blanks, and also
+			// straight after a control operator, since ;, & and | end the
+			// command and the next one starts at the #. Checking only for
+			// a blank (as this did) made `cmd&#<<EOF` read as a heredoc
+			// the parser never opens, and the next lines were swallowed as
+			// its body (found by FuzzHeredocAgreement).
+			if j == 0 || strings.IndexByte(" \t;&|", s[j-1]) >= 0 {
+				return out, false
 			}
 		case '<':
 			if j+1 >= len(s) || s[j+1] != '<' {
@@ -467,13 +503,13 @@ func scanHeredocs(s string) []heredocRef {
 			}
 			delim, end := scanHeredocDelim(s, j)
 			if delim == "" {
-				return out // malformed; the parser reports it
+				return out, true // malformed; the parser reports it
 			}
 			out = append(out, heredocRef{delim: delim, stripTabs: strip})
 			j = end - 1
 		}
 	}
-	return out
+	return out, false
 }
 
 // scanHeredocDelim reads a heredoc delimiter (quotes stripped) starting at
@@ -503,6 +539,62 @@ func scanHeredocDelim(s string, j int) (string, int) {
 		}
 	}
 	return b.String(), j
+}
+
+// skipDoubleQuoted advances from the opening '"' to its closing one,
+// returning that index (len(s) if it never closes).
+//
+// A {expr} interpolation and a $(...) capture are skipped whole, because grsh interpolates
+// inside double quotes and the Go expression may hold quotes of its own:
+// in `"{"<<"}"` the string is `"` {"<<"} `"`, with no heredoc in it. Ending
+// the string at the first inner quote, as this used to, found one
+// (FuzzHeredocAgreement).
+func skipDoubleQuoted(s string, j int) int {
+	for j++; j < len(s) && s[j] != '"'; j++ {
+		switch s[j] {
+		case '\\':
+			j++
+		case '{':
+			j = skipGoBrace(s, j)
+		case '$':
+			// "$(cmd)" is a capture inside the string, with its own
+			// quoting: `"$("<<'")'"` holds no heredoc and no quote end.
+			if j+1 < len(s) && s[j+1] == '(' {
+				j = skipShellParen(s, j+1)
+			}
+		}
+	}
+	return j
+}
+
+// skipShellParen advances past a balanced (...) region starting at the
+// '(' -- quotes and backslashes respected, as the shell scans them --
+// returning the index of the closing paren, or len(s) if it never closes
+// (the parser reports that).
+func skipShellParen(s string, j int) int {
+	depth := 0
+	for ; j < len(s); j++ {
+		switch s[j] {
+		case '\\':
+			j++
+		case '\'':
+			end := strings.IndexByte(s[j+1:], '\'')
+			if end < 0 {
+				return len(s)
+			}
+			j += end + 1
+		case '"':
+			j = skipDoubleQuoted(s, j)
+		case '(':
+			depth++
+		case ')':
+			depth--
+			if depth == 0 {
+				return j
+			}
+		}
+	}
+	return len(s)
 }
 
 // skipGoBrace advances past a balanced {expr} region (Go string literals

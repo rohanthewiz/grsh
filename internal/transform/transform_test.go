@@ -286,3 +286,15 @@ func TestTransformErrorsArePositioned(t *testing.T) {
 	}
 	_ = classify.Go // keep the import honest: chunks are classify.Chunk
 }
+
+// A backslash as the last byte of an unterminated string stepped the
+// capture scanner past the end of the line: `x := "a\` panicked the shell
+// (found by FuzzSessionEvalGoOnly). It is go/parser's to reject now.
+func TestUnterminatedStringEndingInBackslash(t *testing.T) {
+	for _, src := range []string{`x := "a\`, `:="\`, `y := 'b\`} {
+		res := emit(t, "u.grsh", src)
+		if !strings.Contains(res.GoSrc, src) {
+			t.Errorf("%q: the line was not carried through verbatim:\n%s", src, res.GoSrc)
+		}
+	}
+}
