@@ -117,7 +117,7 @@ Earlier closures live in the session docs.
   sessions with no keyboard, or drop it; a candidate for an option on
   the session rather than a constant.
 
-- **N-047** · raised `{STEM}` · value medium · **[ux]** **[perf]**
+- **N-047** · raised `2026-1127-2004-n026-n023-n003-globstar-braces-completion-builtins` · value medium · **[ux]** **[perf]**
   **Builtins as pipeline stages.** Split from N-003. Every pipeline stage
   is an `exec.Cmd`, in all three runners (plain, job control, embedded),
   so a builtin in a pipeline is refused (`echo hi | cd`) and the
@@ -203,7 +203,7 @@ Wanted, but not next.
 
 Newest first. Earlier closures live in the session docs.
 
-- **N-003** · raised `2026-0824-1627-round1-bugfixes-and-interactive-ux` · closed 2026-11-27
+- **N-003** · raised `2026-0824-1627-round1-bugfixes-and-interactive-ux` · closed 2026-11-27, `2026-1127-2004-n026-n023-n003-globstar-braces-completion-builtins`
   **The everyday builtins exist.** `pushd`/`popd`/`dirs`, `type` (alias,
   builtin, Go function via `Interp.IsFunc`, `$PATH`), `history` (the
   REPL's units through `Session.SetHistory`) and `exec` (refused when
@@ -218,7 +218,7 @@ Newest first. Earlier closures live in the session docs.
   N-047:** builtins as pipeline stages, and with them `read`, `test`/`[`
   and `printf` in-process.
 
-- **N-023** · raised `2026-1118-1515-audit-reliability-performance-usability` · closed 2026-11-27
+- **N-023** · raised `2026-1118-1515-audit-reliability-performance-usability` · closed 2026-11-27, `2026-1127-2004-n026-n023-n003-globstar-braces-completion-builtins`
   **Completion inserts shell words, and Tab no longer doubles the typed
   word.** (a) File candidates are backslash-escaped (`my\ file.txt`,
   `a\{b\}.go`) and `currentWord` understands `\ `; (b) the `$PATH`
@@ -233,7 +233,7 @@ Newest first. Earlier closures live in the session docs.
   subtests) and, through the real editor on a pty,
   `TestReefCompletesAFilenameWithASpace`, which fails on the old code.
 
-- **N-026** · raised `2026-1118-1515-audit-reliability-performance-usability` · closed 2026-11-27
+- **N-026** · raised `2026-1118-1515-audit-reliability-performance-usability` · closed 2026-11-27, `2026-1127-2004-n026-n023-n003-globstar-braces-completion-builtins`
   **`**` globs and brace lists work.** `shellexec.glob` walks a `**`
   segment with bash-globstar rules (hidden names skipped, symlinked
   directories not descended), and the `glob()` builtin shares it.
