@@ -8,6 +8,7 @@ import (
 	"reflect"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/rohanthewiz/grsh/internal/shellexec"
 	"github.com/rohanthewiz/grsh/internal/shellparse"
@@ -142,7 +143,11 @@ func (in *Interp) parseFragment(src string, node ast.Node) (ast.Expr, error) {
 		return nil, serr.Wrap(err, "in", "{"+src+"}", "loc", fmt.Sprintf("%s:%d", p.Filename, p.Line))
 	}
 	if tf := in.fset.File(e.Pos()); tf != nil {
-		tf.AddLineInfo(0, p.Filename, p.Line)
+		if line, col, ok := in.fragmentAt(src, p.Line); ok {
+			tf.AddLineColumnInfo(0, p.Filename, line, col)
+		} else {
+			tf.AddLineInfo(0, p.Filename, p.Line)
+		}
 	}
 	if in.exprCache == nil {
 		in.exprCache = make(map[string]ast.Expr, 8)
@@ -151,6 +156,38 @@ func (in *Interp) parseFragment(src string, node ast.Node) (ast.Expr, error) {
 	}
 	in.exprCache[key] = e
 	return e, nil
+}
+
+// fragmentAt finds where the fragment src sits in the script: the line
+// and the 1-based column of its first character, just inside the `{`.
+//
+// A shell word does not record where it started -- the shell side table
+// holds parsed commands, not positions -- so a fragment used to be placed
+// at its statement's line and at its OWN column 1, and `echo {nope}`
+// reported `:1:1` with the REPL's caret under the `e` of echo (N-043).
+// The unit's text is the authority on where `{nope}` is written, so it is
+// looked up there: on the statement's line first, then the lines after
+// it, which is where a fragment on a backslash-continued shell line lives
+// (that also corrects its LINE, which used to be the statement's first).
+//
+// The first occurrence wins. A line that spells one fragment twice
+// (`echo {x} {x}`) gets the first, which is the same expression and so
+// the same error. Not found -- no text, or the shell line was joined in a
+// way that split the braces -- falls back to the old line-only placement.
+func (in *Interp) fragmentAt(src string, line int) (int, int, bool) {
+	const lookahead = 50 // a continued shell line longer than this is not one anybody wrote
+	needle := "{" + src + "}"
+	for l := line; l < line+lookahead; l++ {
+		text := in.src.line(l)
+		if text == "" && l > line {
+			// Past the end, or a blank line: a continuation never spans one.
+			return 0, 0, false
+		}
+		if i := strings.Index(text, needle); i >= 0 {
+			return l, utf8.RuneCountInString(text[:i]) + 2, true
+		}
+	}
+	return 0, 0, false
 }
 
 // ---- calls ----

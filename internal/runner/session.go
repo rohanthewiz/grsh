@@ -407,7 +407,7 @@ func (s *Session) RunSource(name, src string) (err error) {
 	s.tabLen += len(res.Tab)
 	s.in.AddTab(res.Tab)
 
-	if err := s.in.RunUnit(fset, astf, res.OrigCol); err != nil {
+	if err := s.in.RunUnitSource(fset, astf, res.OrigCol, src); err != nil {
 		if _, isExit := errors.AsType[shellexec.ExitErr](err); isExit {
 			return err
 		}

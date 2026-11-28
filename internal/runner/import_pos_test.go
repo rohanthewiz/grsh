@@ -31,3 +31,26 @@ func TestImportErrorIsAtTheFailingPath(t *testing.T) {
 		t.Errorf("grouped import: got %q", got)
 	}
 }
+
+// N-043: an error inside a shell line's {expr} is reported at the
+// fragment's place in the script, not at column 1 of the fragment.
+func TestFragmentErrorsAreAtTheirScriptColumn(t *testing.T) {
+	var out bytes.Buffer
+	sess := NewSession(Options{Stdin: strings.NewReader(""), Stdout: &out, Stderr: &out})
+	for _, c := range []struct{ src, want string }{
+		{"echo hi {nope}\n", "f.grsh:1:10: undefined: nope"},
+		{"x := 1\necho a \\\n  b {x + \"s\"}\n", "f.grsh:3:6: "}, // continued line: line AND column
+		{"for i := 0; i < 1; i++ {\n\techo {i} {zz}\n}\n", "f.grsh:2:12: undefined: zz"},
+		{"echo \"{nope2}\"\n", "f.grsh:1:8: undefined: nope2"}, // inside double quotes
+	} {
+		out.Reset()
+		err := sess.RunSource("f.grsh", c.src)
+		got := out.String()
+		if err != nil {
+			got += UserMessage(err)
+		}
+		if !strings.Contains(got, c.want) {
+			t.Errorf("%q:\n got %q\nwant it to contain %q", c.src, got, c.want)
+		}
+	}
+}

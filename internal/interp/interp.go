@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"go/ast"
 	"go/token"
+	"strings"
 
 	"github.com/rohanthewiz/grsh/internal/shellexec"
 	"github.com/rohanthewiz/grsh/internal/shellparse"
@@ -48,6 +49,26 @@ type source struct {
 	// text is parsed once rather than on every evaluation. See
 	// Interp.literal for why it lives here.
 	lits map[*ast.BasicLit]Value
+	// text is the unit's SCRIPT source, when the caller supplied it, for
+	// placing {expr} fragments (see fragmentAt); lines is it split, on
+	// first use.
+	text  string
+	lines []string
+}
+
+// line returns 1-based script line n of the unit, or "" when the text is
+// unknown or n is out of range.
+func (s *source) line(n int) string {
+	if s == nil || s.text == "" {
+		return ""
+	}
+	if s.lines == nil {
+		s.lines = strings.Split(s.text, "\n")
+	}
+	if n < 1 || n > len(s.lines) {
+		return ""
+	}
+	return s.lines[n-1]
 }
 
 type Interp struct {
@@ -350,6 +371,13 @@ func (in *Interp) Run(fset *token.FileSet, f *ast.File) error {
 // so an error on a line the transform rewrote still points at the right
 // character. nil means the emitted columns are already the script's.
 func (in *Interp) RunUnit(fset *token.FileSet, f *ast.File, colFix func(line, col int) int) error {
+	return in.RunUnitSource(fset, f, colFix, "")
+}
+
+// RunUnitSource is RunUnit given the unit's script text as well, which
+// lets an error inside a {expr} fragment of a shell line report the
+// column it is at in the script rather than in the fragment (N-043).
+func (in *Interp) RunUnitSource(fset *token.FileSet, f *ast.File, colFix func(line, col int) int, text string) error {
 	outer, outerSrc, outerRun := in.fset, in.src, in.run
 	outerCache, outerChain := in.exprCache, in.errChain
 	defer func() {
@@ -357,7 +385,7 @@ func (in *Interp) RunUnit(fset *token.FileSet, f *ast.File, colFix func(line, co
 		in.exprCache, in.errChain = outerCache, outerChain
 	}()
 
-	unit := &source{fset: fset, colFix: colFix}
+	unit := &source{fset: fset, colFix: colFix, text: text}
 	if tf := fset.File(f.Pos()); tf != nil {
 		unit.name = tf.Name()
 	}

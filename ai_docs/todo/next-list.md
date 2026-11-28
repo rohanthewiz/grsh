@@ -70,11 +70,6 @@ Earlier closures live in the session docs.
   it; or let a `$()` whose error was bound to a variable not count.
   **The user's call.**
 
-- **N-043** · raised `2026-1118-1515-audit-reliability-performance-usability` · value low · **[rel]**
-  `{expr}` fragment errors carry a column relative to the *fragment*
-  (`echo {nope}` reports `:1:1`), because shell words do not record where
-  in the line they started. The line is right; the caret is not.
-
 - **N-044** · raised `2026-1118-1515-audit-reliability-performance-usability` · value low · **[ux]**
   `incomplete Go statement at end of script` (and the new "a label with
   no statement after it") carry no file or line.
@@ -171,6 +166,15 @@ Wanted, but not next.
 ## Closed
 
 Newest first. Earlier closures live in the session docs.
+
+- **N-043** · raised `2026-1118-1515-audit-reliability-performance-usability` · closed 2026-11-27
+  **`{expr}` errors carry the script's column.** The interpreter now
+  receives the unit's text (`RunUnitSource`), and `parseFragment`
+  anchors a fragment where `{src}` is written — on the statement's line
+  or, for a backslash-continued shell line, the line it is actually on,
+  which fixes the LINE there too — via `AddLineColumnInfo`. `echo hi
+  {nope}` reports `1:10` (was `1:1`). Falls back to line-only placement
+  when the text is not found. `TestFragmentErrorsAreAtTheirScriptColumn`.
 
 - **N-042** · raised `2026-1118-1515-audit-reliability-performance-usability` · closed 2026-11-27
   **A same-line label works with shell lines in the loop.**
