@@ -196,7 +196,7 @@ Wanted, but not next.
 
 Newest first. Earlier closures live in the session docs.
 
-- **N-012** · raised `2026-0830-0920-phase-4-polish` · closed 2026-11-27
+- **N-012** · raised `2026-0830-0920-phase-4-polish` · closed 2026-11-27, `2026-1127-2019-n008-n010-n011-n012-key-identity-question-tutor-polish`
   **The panel fits the terminal.** `wrapProse` prints a paragraph as
   authored when every line fits (width−2) and otherwise reflows it at
   word boundaries, keeping `code`/**bold** spans whole and never
@@ -205,14 +205,14 @@ Newest first. Earlier closures live in the session docs.
   golden was re-baselined (9 lines, each now under the 64-column rule).
   `TestWrapProse`.
 
-- **N-011** · raised `2026-0830-0920-phase-4-polish` · closed 2026-11-27
+- **N-011** · raised `2026-0830-0920-phase-4-polish` · closed 2026-11-27, `2026-1127-2019-n008-n010-n011-n012-key-identity-question-tutor-polish`
   **Skips survive a resume.** `Record.Skipped` is saved with the place
   and restored with the hint state; a finished chapter saves 0. The
   progress table gains a `skipped` column, added by `AddColumn` when an
   older database lacks it (old rows read 0). `TestSkipsSurviveAResume`,
   `TestProgressStoreMigratesTheSkippedColumn`.
 
-- **N-010** · raised `2026-0830-0920-phase-4-polish` · closed 2026-11-27
+- **N-010** · raised `2026-0830-0920-phase-4-polish` · closed 2026-11-27, `2026-1127-2019-n008-n010-n011-n012-key-identity-question-tutor-polish`
   **`:back` crosses a chapter boundary.** On a chapter's first step it
   switches to the previous chapter opened at its last step
   (`engine.jumpBack` → `chapterOpts.AtLastStep`, in both hosts), in a
