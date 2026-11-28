@@ -86,8 +86,17 @@ Items whose remaining work is purely testing — run, measure, or write or
 repair a test. No product change is planned unless the check finds one.
 
 - **N-031** · raised `2026-0830-2003-a-process-per-visitor` · value low
-  The tour's browser test knows one browser and skips where Chrome is
-  absent, which is most CI images.
+  The tour's browser test skips where no Chromium is found, which was
+  most CI images. *Done 2026-11-27:* discovery now also tries
+  `$CHROME_BIN`/`$CHROME_PATH`, Chrome for Testing, snap, and the
+  Playwright and Puppeteer browser caches (newest first), and
+  `GRSH_TOUR_REQUIRE_BROWSER=1` turns the skip into a failure
+  (`TestChromeDiscovery`). **Still to check by hand:** run
+  `GRSH_TOUR_REQUIRE_BROWSER=1 go test ./internal/tour -run TourInABrowser`
+  on a CI image (or any Linux box) that has a Playwright- or
+  Puppeteer-installed Chromium and no system Chrome, and confirm it runs
+  rather than skips. Non-Chromium browsers stay out of reach: the client
+  speaks the DevTools Protocol.
 
 ## Roadmap
 

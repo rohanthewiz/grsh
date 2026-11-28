@@ -42,7 +42,9 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"runtime"
+	"sort"
 	"strings"
 	"testing"
 	"time"
@@ -163,26 +165,60 @@ type browser struct {
 
 // chromeCandidates is where a browser might be. GRSH_TOUR_CHROME comes
 // first so a machine with an unusual install — or a CI image — can say so
-// without this list having to know about it.
+// without this list having to know about it; CHROME_BIN and CHROME_PATH
+// are the names other tools' CI setups already export, so a job that
+// configured one of those needs nothing grsh-specific.
+//
+// After the installed browsers come the places CI images and test tools
+// actually keep one (N-031): Chrome for Testing's `chrome` and
+// `chrome-headless-shell`, snap's chromium, and the browser caches
+// Playwright and Puppeteer download into. Those caches hold one directory
+// per version, so they are globbed, newest name last and tried first.
+// Every candidate is Chromium-based: the client below speaks the DevTools
+// Protocol, which a non-Chromium browser does not.
 func chromeCandidates() []string {
-	if p := os.Getenv("GRSH_TOUR_CHROME"); p != "" {
-		return []string{p}
+	var out []string
+	for _, env := range []string{"GRSH_TOUR_CHROME", "CHROME_BIN", "CHROME_PATH"} {
+		if p := os.Getenv(env); p != "" {
+			out = append(out, p)
+		}
+	}
+	if len(out) > 0 && os.Getenv("GRSH_TOUR_CHROME") != "" {
+		return out[:1] // an explicit choice is the only choice
 	}
 	if runtime.GOOS == "darwin" {
-		return []string{
+		out = append(out,
 			"/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
 			"/Applications/Chromium.app/Contents/MacOS/Chromium",
 			"/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
 			"/Applications/Brave Browser.app/Contents/MacOS/Brave Browser",
+			"/Applications/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing",
+		)
+	} else {
+		out = append(out, "google-chrome", "google-chrome-stable", "chromium", "chromium-browser",
+			"microsoft-edge", "chrome", "chrome-headless-shell", "/snap/bin/chromium")
+	}
+	if home, err := os.UserHomeDir(); err == nil {
+		for _, pat := range []string{
+			// Playwright: ~/.cache/ms-playwright/chromium-NNNN/chrome-linux/chrome
+			// (and chrome-mac/Chromium.app on macOS).
+			".cache/ms-playwright/chromium*/chrome-linux*/chrome",
+			"Library/Caches/ms-playwright/chromium*/chrome-mac*/Chromium.app/Contents/MacOS/Chromium",
+			// Puppeteer: ~/.cache/puppeteer/chrome/<platform>-<version>/chrome-*/chrome
+			".cache/puppeteer/chrome/*/chrome-*/chrome",
+		} {
+			m, _ := filepath.Glob(filepath.Join(home, pat))
+			sort.Sort(sort.Reverse(sort.StringSlice(m))) // newest version first
+			out = append(out, m...)
 		}
 	}
-	return []string{"google-chrome", "google-chrome-stable", "chromium", "chromium-browser", "microsoft-edge"}
+	return out
 }
 
 func findChrome() string {
 	for _, c := range chromeCandidates() {
 		if strings.ContainsRune(c, os.PathSeparator) {
-			if _, err := os.Stat(c); err == nil {
+			if fi, err := os.Stat(c); err == nil && !fi.IsDir() {
 				return c
 			}
 			continue
@@ -194,13 +230,25 @@ func findChrome() string {
 	return ""
 }
 
+// skipOrFail skips the browser test -- unless GRSH_TOUR_REQUIRE_BROWSER is
+// set, when it fails instead. A CI job that installed a browser so this
+// test would run should hear about it when the test cannot find or start
+// one, rather than reading a green run that tested nothing (N-031).
+func skipOrFail(t *testing.T, format string, args ...any) {
+	t.Helper()
+	if os.Getenv("GRSH_TOUR_REQUIRE_BROWSER") != "" {
+		t.Fatalf(format+" (GRSH_TOUR_REQUIRE_BROWSER is set)", args...)
+	}
+	t.Skipf(format, args...)
+}
+
 // newChrome launches a headless browser with a throwaway profile and
 // attaches to one blank tab.
 func newChrome(t *testing.T) *browser {
 	t.Helper()
 	exe := findChrome()
 	if exe == "" {
-		t.Skip("no browser found; set GRSH_TOUR_CHROME to run the browser tests")
+		skipOrFail(t, "no browser found; set GRSH_TOUR_CHROME (or CHROME_BIN) to run the browser tests")
 	}
 
 	// Chrome reads commands from fd 3 and writes them to fd 4. The pair of
@@ -231,7 +279,7 @@ func newChrome(t *testing.T) *browser {
 		cmd.Stderr = os.Stderr
 	}
 	if err := cmd.Start(); err != nil {
-		t.Skipf("could not start %s: %v", exe, err)
+		skipOrFail(t, "could not start %s: %v", exe, err)
 	}
 	inR.Close()
 	outW.Close()
@@ -382,4 +430,42 @@ func (b *browser) typeLine(t *testing.T, line string) {
 		i.dispatchEvent(new KeyboardEvent("keydown", {key: "Enter", bubbles: true}));
 		return true;
 	})()`, quoted))
+}
+
+// The discovery itself, which is what decides whether the browser test
+// runs anywhere but a developer's machine: a browser in a test tool's
+// cache is found, and an explicit GRSH_TOUR_CHROME overrides everything.
+func TestChromeDiscovery(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("GRSH_TOUR_CHROME", "")
+	t.Setenv("CHROME_BIN", "")
+	t.Setenv("CHROME_PATH", "")
+	t.Setenv("PATH", t.TempDir()) // nothing installed on PATH
+
+	sub := filepath.Join(".cache", "ms-playwright", "chromium-1140", "chrome-linux", "chrome")
+	if runtime.GOOS == "darwin" {
+		sub = filepath.Join("Library", "Caches", "ms-playwright", "chromium-1140", "chrome-mac", "Chromium.app", "Contents", "MacOS", "Chromium")
+	}
+	fake := filepath.Join(home, sub)
+	if err := os.MkdirAll(filepath.Dir(fake), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(fake, []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// On macOS an installed /Applications browser legitimately wins; the
+	// cache is what a CI image has, so only assert where none is.
+	if got := findChrome(); got != fake && !strings.HasPrefix(got, "/Applications/") {
+		t.Errorf("findChrome = %q, want the Playwright cache's %q", got, fake)
+	}
+
+	t.Setenv("CHROME_BIN", "/opt/ci/chrome")
+	if c := chromeCandidates(); len(c) == 0 || c[0] != "/opt/ci/chrome" {
+		t.Errorf("CHROME_BIN should be tried first: %v", c)
+	}
+	t.Setenv("GRSH_TOUR_CHROME", "/explicit/chrome")
+	if c := chromeCandidates(); len(c) != 1 || c[0] != "/explicit/chrome" {
+		t.Errorf("GRSH_TOUR_CHROME is the only candidate when set: %v", c)
+	}
 }
