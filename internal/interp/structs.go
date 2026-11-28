@@ -7,6 +7,7 @@ import (
 	"reflect"
 	"slices"
 	"strconv"
+	"strings"
 	"unsafe"
 
 	"github.com/rohanthewiz/serr"
@@ -1578,10 +1579,22 @@ func (in *Interp) declareType(env *Env, ts *ast.TypeSpec) error {
 	if !ok {
 		return in.errAt(ts, "only struct type declarations are supported yet")
 	}
-	t := &StructType{Name: ts.Name.Name, Index: map[string]int{}}
+	t, err := in.buildStructType(env, ts.Name.Name, st)
+	if err != nil {
+		return err
+	}
+	env.Define(ts.Name.Name, t)
+	return nil
+}
+
+// buildStructType resolves a struct type's fields and mints its storage,
+// for a declaration (declareType) and an anonymous struct type alike
+// (anonStruct). Everything but binding the name is here.
+func (in *Interp) buildStructType(env *Env, name string, st *ast.StructType) (*StructType, error) {
+	t := &StructType{Name: name, Index: map[string]int{}}
 	for _, f := range st.Fields.List {
 		if len(f.Names) == 0 {
-			return in.errAt(f, "embedded fields are not supported yet")
+			return nil, in.errAt(f, "embedded fields are not supported yet")
 		}
 		// A field type grsh cannot model is not an error: assignment is
 		// dynamically typed, so the field simply starts nil and works.
@@ -1632,8 +1645,63 @@ func (in *Interp) declareType(env *Env, ts *ast.TypeSpec) error {
 	if t.noCmp == nil {
 		t.keyT = mintKeyType(t)
 	}
-	env.Define(ts.Name.Name, t)
-	return nil
+	return t, nil
+}
+
+// anonStruct resolves an anonymous struct type -- `struct{A int}` in type
+// position or as a literal's type, `p := struct{A int}{1}` (N-005).
+//
+// Its name is its own Go spelling, so a value renders as the literal that
+// would build it -- struct{A int}{A: 1} -- and an error names the type the
+// way the script wrote it. Two questions decide when two anonymous types
+// are one:
+//
+//   - Go says identical anonymous struct types ARE one type, so values of
+//     `struct{X int}` written in two places compare equal and fit each
+//     other's slots. They are interned by name, and the name spells every
+//     field and its type, which is exactly identity.
+//   - The same AST node is the same type every time it is evaluated, so a
+//     literal inside a loop does not rebuild its type per iteration; the
+//     node cache answers before the field types are even resolved.
+func (in *Interp) anonStruct(env *Env, st *ast.StructType) (*StructType, error) {
+	if t, ok := in.anonByNode[st]; ok {
+		return t, nil
+	}
+	// Resolve once under a placeholder name to learn the field types, then
+	// name it from them. A struct's name feeds its signature, so the real
+	// one has to be in place before the storage types are minted -- hence
+	// the second build, which costs nothing but a declaration's work.
+	probe, err := in.buildStructType(env, "struct", st)
+	if err != nil {
+		return nil, err
+	}
+	var b strings.Builder
+	b.WriteString("struct{")
+	for i, f := range probe.Fields {
+		if i > 0 {
+			b.WriteString("; ")
+		}
+		b.WriteString(f)
+		b.WriteByte(' ')
+		b.WriteString(probe.FieldTypes[i].String())
+	}
+	b.WriteByte('}')
+	name := b.String()
+	t, ok := in.anonByName[name]
+	if !ok {
+		if t, err = in.buildStructType(env, name, st); err != nil {
+			return nil, err
+		}
+		if in.anonByName == nil {
+			in.anonByName = map[string]*StructType{}
+		}
+		in.anonByName[name] = t
+	}
+	if in.anonByNode == nil {
+		in.anonByNode = map[*ast.StructType]*StructType{}
+	}
+	in.anonByNode[st] = t
+	return t, nil
 }
 
 // newZero builds a fresh instance with every field at its zero, and its

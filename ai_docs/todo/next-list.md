@@ -38,9 +38,13 @@ Earlier closures live in the session docs.
 
 - **N-005** · raised `2026-0828-0113-script-struct-types-in-type-position` · value medium · **[rel]**
   **Still unsupported in type position:** pointer types (`*P` beyond
-  method receivers), fixed-size arrays, anonymous `struct{...}`
-  literals. (Qualified types such as `time.Duration` work since N-009;
-  type switches, `fallthrough` and `any(x)` since 4601b82.)
+  method receivers) and fixed-size arrays. Both are value-semantics work
+  rather than parsing: an array held in an interface is not addressable,
+  so `a[0] = 1` has to copy, modify and rebind, and every store site has
+  to copy it the way `copyOnStore` copies a struct; a pointer needs a
+  cell that `&x` can hand out and `*p` can read and write. (Done since:
+  qualified types via N-009; type switches, `fallthrough`, `any(x)` in
+  4601b82; anonymous `struct{...}` types 2026-11-27.)
 
 - **N-008** · raised `2026-0828-1145-minted-struct-map-keys` · value low · **[rel]**
   A re-declared `P` does not find its own earlier keys: after an
@@ -76,9 +80,15 @@ Earlier closures live in the session docs.
   so a builtin in a pipeline is refused (`echo hi | cd`) and the
   in-process `echo`/`true`/`false`/`pwd` fall back to the external
   program there. In-process stages (a goroutine on a pipe) would let
-  `read` exist, and let `test`/`[` and `printf` move in-process too —
-  those are left external for now because their semantics are large
-  enough that a half-copy would be worse than the fork.
+  `read` exist, and let `test`/`[` and `printf` move in-process too.
+  **Needs a design first** (checked 2026-11-27, not started): an
+  in-process stage has no pid and no process group, so job control has
+  to answer what leads the pipeline's group when the builtin is first,
+  what ^Z does to a goroutine stage (it cannot be SIGSTOPped), what
+  `kill %1` and the embedded `SignalForeground` reach, and what `$!` is
+  for `echo x | cat &`. Forking grsh itself for builtin stages is the
+  other option (exact semantics, a fork per stage). The choice decides
+  the shape of all three runners.
 
 ## Validate
 

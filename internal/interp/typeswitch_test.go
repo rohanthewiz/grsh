@@ -107,3 +107,32 @@ case 1:
 	wantErr(t, "for i := 0; i < 1; i++ {\n\tfallthrough\n}", "fallthrough statement out of place")
 	wantErr(t, "switch 1 {\ncase 1:\n\tfallthrough\n\tfmt.Println(1)\ncase 2:\n}", "fallthrough statement out of place")
 }
+
+// Anonymous struct types (N-005).
+func TestAnonymousStructs(t *testing.T) {
+	wantOut(t, `p := struct {
+	A int
+	B string
+}{1, "x"}
+fmt.Println(p, p.A)
+fmt.Printf("%T\n", p)`, "struct{A int; B string}{A: 1, B: x} 1\nstruct{A int; B string}\n")
+	// Identical anonymous types are one type, as in Go.
+	wantOut(t, `a := struct{ X int }{1}
+b := struct{ X int }{1}
+var c struct{ X int }
+c = a
+c.X = 5
+fmt.Println(a == b, a.X, c.X)`, "true 1 5\n")
+	// In containers, with elision; and evaluated in a loop.
+	wantOut(t, `xs := []struct{ N int }{{1}, {2}}
+m := map[string]struct{ Ok bool }{"a": {true}}
+n := 0
+for i := 0; i < 3; i++ {
+	v := struct{ I int }{i}
+	n += v.I
+}
+fmt.Println(xs[1].N, m["a"].Ok, n)`, "2 true 3\n")
+	// A different shape is a different type.
+	wantErr(t, `var a struct{ X int }
+a = struct{ Y int }{1}`, "cannot use")
+}

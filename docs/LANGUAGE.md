@@ -386,6 +386,9 @@ captures buffer output.
   binds `x` as that type; `any(x)` makes an interface value to switch on.
 - `fallthrough` as the last statement of an expression switch's clause,
   into the next clause in source order (as in Go)
+- Anonymous struct types, `p := struct{ A int }{1}`, in any type
+  position. Identical ones are one type, as in Go; a value prints as the
+  literal that builds it, `struct{A int}{A: 1}`.
 - Indexing, slicing `s[i:j]`, string concatenation and comparison
 - Methods on **registry values** via reflection (e.g.
   `regexp.MustCompile(p).FindString(s)`, `time.Now().Year()`)
@@ -394,8 +397,7 @@ captures buffer output.
 
 Goroutines/channels/`select`, struct embedding, method values, interfaces
 beyond `any`/`error`, generics, `goto`, spread calls (`xs...`),
-fixed-size arrays, pointers (beyond method receivers), anonymous
-`struct{...}` types. Unsupported constructs fail with a positioned error naming
+fixed-size arrays, pointers (beyond method receivers). Unsupported constructs fail with a positioned error naming
 the construct.
 
 All compound assignments work, including the bitwise set

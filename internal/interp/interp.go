@@ -83,6 +83,11 @@ type Interp struct {
 	// `source` builtin nests them). It differs from src exactly while a
 	// closure from another unit is executing.
 	run *source
+	// anonByName interns anonymous struct types by their spelling, and
+	// anonByNode caches each `struct{...}` AST node's type; see anonStruct.
+	anonByName map[string]*StructType
+	anonByNode map[*ast.StructType]*StructType
+
 	// loopLimit caps the iterations of one `for` loop; 0 is no cap.
 	//
 	// It used to be a constant 100M, from before Ctrl+C could stop a

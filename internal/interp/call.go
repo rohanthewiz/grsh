@@ -1186,6 +1186,12 @@ func (in *Interp) typeOf(env *Env, e ast.Expr) (TypeDesc, error) {
 		}
 	case *ast.ParenExpr:
 		return in.typeOf(env, t.X)
+	case *ast.StructType:
+		st, err := in.anonStruct(env, t)
+		if err != nil {
+			return TypeDesc{}, err
+		}
+		return TypeDesc{RT: structValType, ST: st}, nil
 	case *ast.SelectorExpr:
 		// A qualified type: time.Duration, os.FileMode. The registry holds
 		// a type as its reflect.Type (convertToNamed reads the same
