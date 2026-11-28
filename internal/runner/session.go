@@ -268,6 +268,17 @@ func (s *Session) Kill() bool {
 	return running || signaled
 }
 
+// KillJobs ends the session's background jobs with SIGKILL, returning
+// how many it signalled. A host that is discarding a session calls it
+// first: each job has its own process group, so nothing that ends the
+// host's process reaches them (see shellexec.JobTable.KillAll).
+//
+// SIGKILL rather than the SIGHUP a login shell sends on exit, because
+// the hosts that discard sessions are sandboxes -- the tutor's playground,
+// the tour's per-visitor worker -- where a `nohup`'d or HUP-ignoring job
+// outliving its playground is exactly the leak being closed.
+func (s *Session) KillJobs() int { return s.st.Jobs.KillAll(syscall.SIGKILL) }
+
 func (s *Session) RunFile(path string) error {
 	b, err := os.ReadFile(path)
 	if err != nil {

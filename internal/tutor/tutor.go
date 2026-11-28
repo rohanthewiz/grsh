@@ -433,7 +433,7 @@ func (t *tutor) chapter(idx int, first, resumed bool) (code, next int) {
 	// Teardown is explicit rather than deferred, so a panic leaves the
 	// playground on disk: the fixtures plus whatever the student's last
 	// command wrote are the whole reproduction for a crash report.
-	ch.box.cleanup()
+	ch.teardown()
 	return code, ch.e.jump
 }
 
@@ -459,6 +459,22 @@ type chapterRun struct {
 	sess *runner.Session
 	cap  *capture
 	e    *engine
+}
+
+// teardown ends the chapter: its background jobs first, then its
+// playground. The order matters -- a `sleep 300 &` started in the
+// playground holds it as its working directory, and a job writing into
+// it could recreate files under a directory being removed. Every host's
+// exit from a chapter comes through here, so none of them can leave a
+// student's job running after the chapter it belonged to (N-013).
+func (c *chapterRun) teardown() {
+	if c == nil {
+		return
+	}
+	if c.sess != nil {
+		c.sess.KillJobs()
+	}
+	c.box.cleanup()
 }
 
 // newChapter builds a chapter's playground, session and engine and wires

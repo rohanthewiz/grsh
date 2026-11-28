@@ -235,6 +235,33 @@ func (t *JobTable) Signal(j *Job, sig syscall.Signal) error {
 	return syscall.Kill(-pgid, sig)
 }
 
+// KillAll sends sig to every job not yet finished, and SIGCONT after it to
+// any that is stopped -- a stopped process does not act on a catchable
+// signal until it runs again, which is why bash's exit-time SIGHUP is
+// followed by the same SIGCONT. It returns how many jobs were signalled.
+//
+// It exists for a session that is going away while it still has
+// background jobs. Every pipeline gets its own process group (job control
+// at a terminal, cancellation when embedded), so a job is NOT in its
+// shell's group: whatever ends the shell's process -- or the shell's
+// group -- leaves the job running, reparented to init. The tour was the
+// case that showed it: `sleep 300 &` in a browser outlived the worker
+// process that started it (N-013). Only the shell knows the job pgids,
+// so the shell has to be the one to end them.
+func (t *JobTable) KillAll(sig syscall.Signal) int {
+	n := 0
+	for _, j := range t.Running() {
+		if t.Signal(j, sig) != nil {
+			continue // finished in the meantime, or never got a group
+		}
+		n++
+		if st, ok := t.stateOf(j); ok && st == JobStopped {
+			_ = t.Signal(j, syscall.SIGCONT)
+		}
+	}
+	return n
+}
+
 // AdoptStopped registers a suspended foreground pipeline as a Stopped
 // job. The suspension message is printed by the suspender, so it is born
 // already stop-notified.

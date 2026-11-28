@@ -87,11 +87,6 @@ Earlier closures live in the session docs.
   Tutor: the panel does not wrap; a narrow terminal wraps it raggedly
   (and FORMAT.md does not tell chapter authors they own line length).
 
-- **N-013** · raised `2026-0830-2003-a-process-per-visitor` · value medium · **[rel]**
-  Tour: a worker's background jobs outlive it. `sleep 300 &` gets its own
-  process group, so neither the close nor the kill reaches it. The parent
-  knows the child's pgid, so it is fixable now.
-
 - **N-014** · raised `2026-0830-2003-a-process-per-visitor` · value low · **[rel]**
   Tour: the `-in-process` path's shutdown still waits for the command in
   progress, and nothing warns about the difference at runtime.
@@ -245,6 +240,19 @@ Wanted, but not next.
 ## Closed
 
 Newest first. Earlier closures live in the session docs.
+
+- **N-013** · raised `2026-0830-2003-a-process-per-visitor` · closed 2026-11-27
+  **A background job ends with its chapter.** Every pipeline has its own
+  process group, so only the shell knows the job pgids, and it now ends
+  them: `JobTable.KillAll` (SIGKILL, plus SIGCONT for a stopped job),
+  exposed as `runner.Session.KillJobs`, called from
+  `tutor.chapterRun.teardown` — the one teardown every host's exit takes
+  (Driver.Close, chapter switch, the terminal tutor). Checked by
+  `TestChapterTeardownEndsBackgroundJobs` (both exits; confirmed to fail
+  with the kill removed) and, through the real worker process,
+  `TestABackgroundJobEndsWithItsWorker`. *Still open:* a worker the
+  parent has to SIGKILL (`forceStop`, after an unanswered close) gets no
+  chance to run the teardown, so its jobs survive that path.
 
 - **N-009** · raised `2026-0829-1837-nan-key-range-crash` · closed 2026-11-27
   **A variable holds its declared type.** A binding carries an optional

@@ -288,7 +288,7 @@ func (d *Driver) Close() {
 	if d.ch == nil {
 		return
 	}
-	d.locked(func() { d.ch.box.cleanup() })
+	d.locked(func() { d.ch.teardown() })
 	d.ch, d.ended = nil, true
 }
 
@@ -373,7 +373,7 @@ func (d *Driver) openChapter(idx int) error {
 			if d.ch.e.finished {
 				d.done[d.ch.e.chIdx] = true
 			}
-			d.ch.box.cleanup()
+			d.ch.teardown()
 		}
 		ch, err = newChapter(d.all, idx, chapterOpts{
 			// Both streams land in the transcript, in the order they were
