@@ -534,5 +534,15 @@ func (c *completer) completeReef(line []rune, cursor int) reef.Completions {
 	if len(matches) == 0 {
 		return reef.Completions{}
 	}
-	return reef.CompleteValues(matches...).Prefix(word).NoSpace('/')
+	// matches are WHOLE candidates, so the editor must replace exactly the
+	// word they complete. That is what PREFIX says. This used to call
+	// .Prefix(word), which does something else entirely -- it prepends
+	// word to every inserted value -- so `cat plai<TAB>` inserted
+	// `plaiplainname.txt` (found while fixing N-023, by the first test to
+	// drive Tab through the real editor). PREFIX also matters for an
+	// escaped word: the editor's own word finder splits on blanks, and
+	// would replace only `f` of `my\ f`.
+	comps := reef.CompleteValues(matches...).NoSpace('/')
+	comps.PREFIX = word
+	return comps
 }

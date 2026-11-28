@@ -752,3 +752,45 @@ func TestTutorMetaCommandsEndToEnd(t *testing.T) {
 		t.Fatal("tutor did not exit after :quit")
 	}
 }
+
+// TestReefCompletesAFilenameWithASpace (N-023): Tab through the real
+// editor inserts a completion once, and a completed filename is
+// inserted as ONE shell word. The editor finds the word being completed by
+// splitting on blanks, which knows nothing of `\ `, so this is checked
+// through the real editor rather than through completer.matches alone --
+// both the first completion and one continued from inside an escaped word.
+func TestReefCompletesAFilenameWithASpace(t *testing.T) {
+	if testing.Short() {
+		t.Skip("builds a binary and drives a pty")
+	}
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "my file.txt"), []byte("spa"+"ced-ok\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "plainname.txt"), []byte("pla"+"in-ok\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	p := startShell(t)
+	p.waitFor("grsh ")
+	p.send("cd " + dir + "\r")
+	p.waitFor("grsh ")
+
+	// The plain case first: every Tab completion in this editor used to
+	// insert the typed word twice (`cat plai` -> `plaiplainname.txt`).
+	p.send("cat plai\t")
+	time.Sleep(300 * time.Millisecond)
+	p.send("\r")
+	p.waitFor("plain-ok")
+	p.waitFor("grsh ")
+
+	p.send("cat my\t")
+	time.Sleep(300 * time.Millisecond) // let the completion land before Enter
+	p.send("\r")
+	p.waitFor("spaced-ok")
+	p.waitFor("grsh ")
+
+	p.send("cat my\\ f\t")
+	time.Sleep(300 * time.Millisecond)
+	p.send("\r")
+	p.waitFor("spaced-ok")
+}

@@ -80,14 +80,6 @@ Earlier closures live in the session docs.
   Tour: the `-in-process` path's shutdown still waits for the command in
   progress, and nothing warns about the difference at runtime.
 
-- **N-023** · raised `2026-1118-1515-audit-reliability-performance-usability` · value medium · **[ux]**
-  **Completion and the command cache.** (a) A completed filename
-  containing a space is inserted unescaped, producing two arguments.
-  (b) `$PATH` is scanned once per session: a command installed afterwards
-  is highlighted red and never completes, and `export PATH=...` is
-  ignored. (c) `$HO<TAB>` does not complete environment variables.
-  (d) `cd <TAB>` offers files.
-
 - **N-024** · raised `2026-1118-1515-audit-reliability-performance-usability` · value low · **[perf]** **[ux]**
   **`~/.grsh_units` grows without bound** and is read whole at every
   startup; consecutive duplicates are stored. Cap it (compact on open)
@@ -209,6 +201,21 @@ Wanted, but not next.
 ## Closed
 
 Newest first. Earlier closures live in the session docs.
+
+- **N-023** · raised `2026-1118-1515-audit-reliability-performance-usability` · closed 2026-11-27
+  **Completion inserts shell words, and Tab no longer doubles the typed
+  word.** (a) File candidates are backslash-escaped (`my\ file.txt`,
+  `a\{b\}.go`) and `currentWord` understands `\ `; (b) the `$PATH`
+  cache is rebuilt when `$PATH` changes or a PATH directory's mtime
+  moves, checked at most once a second; (c) `$HO`/`${HO` complete from
+  the environment; (d) `cd`/`pushd` offer directories only, including
+  for an empty word. **Found on the way, worse than any of the four:**
+  in the default (reeflective) editor every Tab completion inserted the
+  typed word twice (`cat plai` → `plaiplainname.txt`) — `completeReef`
+  called `.Prefix(word)`, which prepends to values, where it meant to set
+  `PREFIX`, the text to replace. Checked by `TestCompletionShellWords` (4
+  subtests) and, through the real editor on a pty,
+  `TestReefCompletesAFilenameWithASpace`, which fails on the old code.
 
 - **N-026** · raised `2026-1118-1515-audit-reliability-performance-usability` · closed 2026-11-27
   **`**` globs and brace lists work.** `shellexec.glob` walks a `**`
