@@ -398,7 +398,7 @@ func (in *Interp) callClosure(call ast.Node, cl *Closure, args []Value) ([]Value
 		}()
 	}
 
-	in.pushFrame()
+	fr := in.pushFrame()
 	ctl, err := in.evalStmt(scope, cl.Fn.Body)
 	if err = in.popFrame(err); err != nil {
 		// Attach the script-level call chain ONCE, instead of having every
@@ -440,11 +440,43 @@ func (in *Interp) callClosure(call ast.Node, cl *Closure, args []Value) ([]Value
 	if ctl.kind == ctlReturn {
 		return ctl.vals, nil
 	}
+	// A function whose panic was recovered returns its results' zero
+	// values, as Go's does (grsh has no named results to have been set
+	// before the panic). Without this `x := f()` after a recovered panic
+	// in f fails with "expression has no value".
+	if fr.recovered {
+		return in.zeroResults(cl), nil
+	}
 	// A label does not reach across a function boundary.
 	if err := in.strayBranch(cl.Fn, ctl); err != nil {
 		return nil, err
 	}
 	return nil, nil
+}
+
+// zeroResults returns one zero value per declared result of cl, or nil
+// for a function with none. A result type that does not resolve (it
+// cannot, if the function was ever called) yields nil for that slot
+// rather than an error: this runs on the recovery path, where reporting
+// a second failure would hide the fact that the first was handled.
+func (in *Interp) zeroResults(cl *Closure) []Value {
+	res := cl.Fn.Type.Results
+	if res == nil {
+		return nil
+	}
+	var out []Value
+	for _, f := range res.List {
+		n := max(len(f.Names), 1) // (int, error) has no names, one slot each
+		d, err := in.typeOf(cl.Env, f.Type)
+		for range n {
+			if err != nil {
+				out = append(out, nil)
+				continue
+			}
+			out = append(out, d.Zero())
+		}
+	}
+	return out
 }
 
 func nameOrFunc(cl *Closure) string {
@@ -656,6 +688,24 @@ func convertTo(v Value, pt reflect.Type) (reflect.Value, error) {
 
 func (in *Interp) goBuiltin(env *Env, name string, call *ast.CallExpr) ([]Value, bool, error) {
 	switch name {
+	// The non-container builtins live in panic.go; see the comment there
+	// for how panic and recover map onto the frame/defer machinery.
+	case "panic":
+		vals, err := in.panicBuiltin(env, call)
+		return vals, true, err
+	case "recover":
+		vals, err := in.recoverBuiltin(call)
+		return vals, true, err
+	case "print", "println":
+		vals, err := in.printBuiltin(env, call, name == "println")
+		return vals, true, err
+	case "clear":
+		vals, err := in.clearBuiltin(env, call)
+		return vals, true, err
+	case "new":
+		vals, err := in.newBuiltin(call)
+		return vals, true, err
+
 	case "iff":
 		// Lazy ternary — grsh's stand-in for Go's missing `cond ? a : b`:
 		// the condition evaluates first, then ONLY the chosen branch (so

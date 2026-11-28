@@ -129,8 +129,12 @@ func NewSession(o Options) *Session {
 	}
 	// Go builtin functions classify as Go in call position (`delete(m, k)`)
 	// — but only with Go punctuation after, so `make build` stays shell.
-	// iff is grsh's lazy ternary intrinsic.
-	cls.Predeclare("len", "cap", "append", "delete", "copy", "make", "min", "max", "iff")
+	// iff is grsh's lazy ternary intrinsic. panic, recover, print,
+	// println, clear and new are here for the same reason as the rest:
+	// left out, `panic("boom")` was run as a shell command named
+	// `panic(boom)` and the script carried on (N-017).
+	cls.Predeclare("len", "cap", "append", "delete", "copy", "make", "min", "max", "iff",
+		"panic", "recover", "print", "println", "clear", "new")
 	s := &Session{
 		st:      st,
 		stdio:   stdio,

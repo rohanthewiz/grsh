@@ -347,7 +347,15 @@ captures buffer output.
 - Functions: `func name(...)` at top level (hoisted — forward references
   and recursion work), closures via `f := func(...)`, variadic parameters,
   multiple returns
-- Builtin functions: `len`, `cap`, `append`, `make`, `delete`, `copy`
+- Builtin functions: `len`, `cap`, `append`, `make`, `delete`, `copy`,
+  `min`, `max`, `clear`, `print`/`println` (to stderr, as in Go)
+- `panic(v)` and `recover()`, with Go's rules: `recover` returns non-nil
+  only when called directly by a deferred function while a panic
+  unwinds, and the recovered function returns its results' zero values.
+  Interpreter runtime errors (division by zero, an index out of range)
+  are recoverable too, and `recover` returns them as an `error` reading
+  `runtime error: …`. Ctrl+C and `exit` are not recoverable. `new(T)` is
+  recognised but refused until grsh has pointer values.
 - `iff(cond, a, b)` — the missing ternary. Lazy like a real `?:`: only
   the taken branch evaluates, so `iff(len(xs) > 0, xs[0], "none")` is
   safe on an empty slice. Nest it for chains.

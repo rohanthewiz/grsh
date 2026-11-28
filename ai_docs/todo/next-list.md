@@ -104,14 +104,6 @@ Earlier closures live in the session docs.
   Tour: the `-in-process` path's shutdown still waits for the command in
   progress, and nothing warns about the difference at runtime.
 
-- **N-017** · raised `2026-1118-1515-audit-reliability-performance-usability` · value medium · **[rel]**
-  **`panic(...)`, `recover()`, `print`, `println`, `clear`, `new` classify
-  as shell commands** — `panic("boom")` reports `panic(boom): command not
-  found` and the script continues with status 127. A `recover()` in a
-  deferred func does not catch a runtime error either (division by zero
-  propagates past it). Predeclare them; make `panic` a positioned abort
-  and let `recover` see interpreter runtime errors.
-
 - **N-023** · raised `2026-1118-1515-audit-reliability-performance-usability` · value medium · **[ux]**
   **Completion and the command cache.** (a) A completed filename
   containing a space is inserted unescaped, producing two arguments.
@@ -261,6 +253,19 @@ Wanted, but not next.
 ## Closed
 
 Newest first. Earlier closures live in the session docs.
+
+- **N-017** · raised `2026-1118-1515-audit-reliability-performance-usability` · closed 2026-11-27
+  **`panic`, `recover`, `print`, `println`, `clear`, `new` are
+  predeclared** and implemented (`interp/panic.go`). A panic is an error
+  that unwinds like any other; `popFrame` parks a recoverable one on the
+  frame while its defers run, and `recover()` takes it only from a frame
+  pushed as a deferred call (`frame.deferOf`), which is Go's "called
+  directly" rule. Runtime errors recover as `runtime error: …`; Ctrl+C
+  and `exit` do not. A recovered function returns its results' zero
+  values. `new(T)` is refused with a reason until there are pointers.
+  Checked by `TestPanicRecover` (10 rules), `TestPanicUnrecovered`,
+  `TestRecoverDoesNotStopInterruptOrExit`, `TestPrintClearNew` and, for
+  the classification itself, `TestGoBuiltinsClassifyAsGo`.
 
 - **N-041** · raised `2026-1118-1515-audit-reliability-performance-usability` · closed 2026-11-18, `2026-1118-1515-audit-reliability-performance-usability`
   **Errors inside a function defined in an earlier input printed

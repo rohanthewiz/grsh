@@ -85,11 +85,38 @@ type Interp struct {
 	// only for the current Run and is reset whenever fset is replaced.
 	// It is bounded at exprCacheMax entries (see call.go).
 	exprCache map[string]ast.Expr
+
+	// nextDeferOf hands the frame whose deferred calls are running to the
+	// frame the next deferred closure pushes. popFrame sets it just before
+	// calling a deferred closure and callClosure's pushFrame consumes it,
+	// so it is only ever non-nil across the few lines between the two.
+	// See frame.deferOf and panic.go.
+	nextDeferOf *frame
 }
 
-// frame holds per-function-call state (deferred calls).
+// frame holds per-function-call state: deferred calls, and the panic
+// state recover() reads while those deferred calls run.
 type frame struct {
 	defers []deferredCall
+
+	// panicking is the error the body failed with, set while this frame's
+	// deferred calls run, and only when that error is one recover() may
+	// stop (see recoverable). recovered is set by a recover() that took
+	// it; popFrame then returns normally.
+	panicking error
+	recovered bool
+
+	// deferOf is set on the frame of a deferred CLOSURE: the frame whose
+	// defers are being run. Go's recover only works when called directly
+	// by a deferred function, and this is that test -- the frame current
+	// when recover() runs must itself be a deferred call's. A function
+	// the deferred one calls has a frame of its own with deferOf nil, so
+	// a recover() inside it returns nil, as in Go.
+	//
+	// It cannot be found by position in in.frames: popFrame removes the
+	// panicking frame before it runs the defers, so the frame below the
+	// deferred closure's is the CALLER's.
+	deferOf *frame
 }
 
 type deferredCall struct {
@@ -115,13 +142,27 @@ func (in *Interp) strayBranch(at ast.Node, ctl control) error {
 }
 
 func (in *Interp) pushFrame() *frame {
-	f := &frame{}
+	f := &frame{deferOf: in.nextDeferOf}
+	in.nextDeferOf = nil
 	in.frames = append(in.frames, f)
 	return f
 }
 
 // popFrame runs the frame's deferred calls in LIFO order. The first defer
 // error surfaces unless the function body already failed.
+//
+// It is also where panic and recover meet. When the body failed with an
+// error recover may stop (a panic(), or an interpreter runtime error such
+// as division by zero), the error is parked on the frame while the defers
+// run; a recover() in one of them takes it, and the frame then returns as
+// if the body had finished normally:
+//
+//	body: 1/0 ──err──▶ popFrame ── f.panicking = err
+//	                      │
+//	                      ├─ defer #2 runs ── recover() ─▶ f.recovered
+//	                      ├─ defer #1 runs (sees no panic: already taken)
+//	                      ▼
+//	                 return nil   (callClosure then hands back zero results)
 func (in *Interp) popFrame(bodyErr error) error {
 	f := in.frames[len(in.frames)-1]
 	in.frames = in.frames[:len(in.frames)-1]
@@ -129,17 +170,42 @@ func (in *Interp) popFrame(bodyErr error) error {
 	// A deferred call that fails while the body has ALSO failed has its
 	// own error dropped below -- so it must not leave behind a call chain
 	// captured for an error nobody will ever see. Restoring what was in
-	// flight keeps the surviving error's chain its own.
+	// flight keeps the surviving error's chain its own. A recovered error
+	// has no chain to keep: nothing will ever render it.
 	if bodyErr != nil {
-		defer func(saved string) { in.errChain = saved }(in.errChain)
+		defer func(saved string) {
+			if f.recovered {
+				in.errChain = ""
+			} else {
+				in.errChain = saved
+			}
+		}(in.errChain)
+		if recoverable(bodyErr) {
+			f.panicking = bodyErr
+		}
 	}
+	// bodyPending tracks whether err still IS the body's error. A flag
+	// rather than `err == bodyErr`: errors are interfaces over arbitrary
+	// types, and comparing two holding an uncomparable one panics.
+	bodyPending := bodyErr != nil
 	for i := len(f.defers) - 1; i >= 0; i-- {
 		d := f.defers[i]
 		var callErr error
 		if cl, ok := d.fn.(*Closure); ok {
+			in.nextDeferOf = f
 			_, callErr = in.callClosure(d.node, cl, d.args)
+			// callClosure can fail before it pushes a frame (wrong
+			// argument count), which would leave the hand-off armed for
+			// whatever closure is called next.
+			in.nextDeferOf = nil
 		} else {
 			_, callErr = in.callReflect(d.node, d.fn, d.args, "deferred call")
+		}
+		// The recover happened in THIS deferred call: from here the body's
+		// error is gone, and a later deferred call's failure is the
+		// function's error, as a panic in a deferred call is in Go.
+		if f.recovered && bodyPending {
+			err, bodyPending = nil, false
 		}
 		if err == nil {
 			err = callErr
