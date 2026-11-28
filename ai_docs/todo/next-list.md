@@ -60,11 +60,6 @@ Earlier closures live in the session docs.
   tests re-baselined), or is the current identity-per-declaration the
   intended rule (then this is a Non-goal)?
 
-- **N-024** · raised `2026-1118-1515-audit-reliability-performance-usability` · value low · **[perf]** **[ux]**
-  **`~/.grsh_units` grows without bound** and is read whole at every
-  startup; consecutive duplicates are stored. Cap it (compact on open)
-  and skip a unit identical to the previous one.
-
 - **N-025** · raised `2026-1118-1515-audit-reliability-performance-usability` · value low · **[ux]**
   `%g` in `$GRSH_PROMPT` reads `.git/HEAD` only when `.git` is a
   directory; in a worktree or submodule (`.git` is a file holding
@@ -191,6 +186,14 @@ Wanted, but not next.
 ## Closed
 
 Newest first. Earlier closures live in the session docs.
+
+- **N-024** · raised `2026-1118-1515-audit-reliability-performance-usability` · closed 2026-11-27
+  **`~/.grsh_units` is bounded.** The file skips a unit identical to the
+  one before it (the in-memory session keeps every unit, since `session
+  save` is a script); on open, consecutive repeats collapse and the file
+  is capped at the newest 10000 units once it is 25% over, rewritten
+  atomically (temp + rename, 0600) and only when that changed something.
+  `TestUnitHistoryIsBounded`.
 
 - **N-014** · raised `2026-0830-2003-a-process-per-visitor` · closed 2026-11-27
   **Mostly already fixed by N-001, finished here.** The in-process

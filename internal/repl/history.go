@@ -16,10 +16,27 @@ type historyStore struct {
 	path         string
 	units        []string // newest last
 	sessionStart int      // index of the first unit from this session
+	// lastSaved is the unit most recently written to the file, for the
+	// consecutive-duplicate check in Append.
+	lastSaved string
 }
+
+// The file is bounded (N-024). It used to grow forever -- every unit of
+// every session, read whole at every startup -- and to store a command
+// run five times in a row five times. maxUnits is what a compaction keeps;
+// compaction runs on open, and only once the file is a quarter over the
+// cap, so a store near the limit is not rewritten on every start.
+const (
+	maxUnits     = 10000
+	compactSlack = maxUnits / 4
+)
 
 // openHistory loads path (missing file → empty store). An empty path
 // disables persistence but keeps the in-memory store working.
+//
+// Loading collapses consecutive duplicates, which a file written by an
+// older build may hold, and keeps the newest maxUnits. When that changed
+// anything the file is rewritten to match (see compactHistory).
 func openHistory(path string) *historyStore {
 	h := &historyStore{path: path}
 	if path == "" {
@@ -29,25 +46,70 @@ func openHistory(path string) *historyStore {
 	if err != nil {
 		return h
 	}
+	lines := 0
 	for _, ln := range strings.Split(string(b), "\n") {
 		if ln == "" {
 			continue
 		}
-		h.units = append(h.units, unescapeUnit(ln))
+		lines++
+		u := unescapeUnit(ln)
+		if n := len(h.units); n > 0 && h.units[n-1] == u {
+			continue
+		}
+		h.units = append(h.units, u)
+	}
+	dups := lines - len(h.units)
+	if over := len(h.units) - maxUnits; over > compactSlack || (dups > 0 && len(h.units) > 0) {
+		if over > 0 {
+			h.units = h.units[over:]
+		}
+		compactHistory(path, h.units)
+	}
+	if n := len(h.units); n > 0 {
+		h.lastSaved = h.units[n-1]
 	}
 	h.sessionStart = len(h.units)
 	return h
 }
 
+// compactHistory rewrites the file to hold exactly units. It writes a
+// temporary file beside it and renames it into place, so a crash or a
+// full disk mid-write leaves the old history rather than half of it --
+// and a second grsh appending meanwhile loses at most its last unit, not
+// the file. Failures are ignored: history is a convenience.
+func compactHistory(path string, units []string) {
+	tmp, err := os.CreateTemp(filepath.Dir(path), ".grsh_units-*")
+	if err != nil {
+		return
+	}
+	var b strings.Builder
+	for _, u := range units {
+		b.WriteString(escapeUnit(u))
+		b.WriteByte('\n')
+	}
+	_, werr := tmp.WriteString(b.String())
+	cerr := tmp.Close()
+	if werr != nil || cerr != nil || os.Chmod(tmp.Name(), 0600) != nil || os.Rename(tmp.Name(), path) != nil {
+		_ = os.Remove(tmp.Name())
+	}
+}
+
 // Append records one complete input unit and persists it.
+//
+// The in-memory store keeps every unit, repeats included: `session save`
+// turns this session into a script, and a command run twice is two lines
+// of it. The FILE skips a unit identical to the one before it -- recall
+// and suggestions gain nothing from five copies of `make` in a row, and
+// that is most of what made the file grow.
 func (h *historyStore) Append(unit string) {
 	if strings.TrimSpace(unit) == "" {
 		return
 	}
 	h.units = append(h.units, unit)
-	if h.path == "" {
+	if h.path == "" || unit == h.lastSaved {
 		return
 	}
+	h.lastSaved = unit
 	f, err := os.OpenFile(h.path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600)
 	if err != nil {
 		return // history is a convenience; never break the prompt over it

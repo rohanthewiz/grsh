@@ -2,8 +2,10 @@ package repl
 
 import (
 	"bytes"
+	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -520,5 +522,56 @@ func TestInterceptorCommandClaimsUnit(t *testing.T) {
 		if strings.TrimSpace(u) == ":hint" {
 			t.Errorf("meta-command entered unit history: %q", hist.SessionUnits())
 		}
+	}
+}
+
+// N-024: the unit file skips consecutive repeats and is capped on open.
+func TestUnitHistoryIsBounded(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "units")
+	h := openHistory(path)
+	for _, u := range []string{"make", "make", "make", "ls", "make"} {
+		h.Append(u)
+	}
+	if got := len(h.SessionUnits()); got != 5 {
+		t.Errorf("the session keeps every unit (session save is a script): %d, want 5", got)
+	}
+	b, _ := os.ReadFile(path)
+	if got := string(b); got != "make\nls\nmake\n" {
+		t.Errorf("file = %q, want consecutive repeats skipped", got)
+	}
+
+	// An over-full file (and one with repeats, as older builds wrote) is
+	// compacted on open to the newest maxUnits.
+	var sb strings.Builder
+	for i := range maxUnits + compactSlack + 10 {
+		fmt.Fprintf(&sb, "cmd %d\n", i)
+		if i == 5 {
+			sb.WriteString("cmd 5\n")
+		}
+	}
+	if err := os.WriteFile(path, []byte(sb.String()), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	h = openHistory(path)
+	if got := h.LenUnits(); got != maxUnits {
+		t.Errorf("loaded %d units, want %d", got, maxUnits)
+	}
+	if last := h.Units()[h.LenUnits()-1]; last != fmt.Sprintf("cmd %d", maxUnits+compactSlack+9) {
+		t.Errorf("newest unit lost: %q", last)
+	}
+	b, _ = os.ReadFile(path)
+	if n := strings.Count(string(b), "\n"); n != maxUnits {
+		t.Errorf("file holds %d units after compaction, want %d", n, maxUnits)
+	}
+	if fi, _ := os.Stat(path); fi.Mode().Perm() != 0o600 {
+		t.Errorf("compacted file mode %v, want 0600", fi.Mode().Perm())
+	}
+	// A file under the cap and without repeats is not rewritten.
+	before, _ := os.Stat(path)
+	time.Sleep(10 * time.Millisecond)
+	openHistory(path)
+	after, _ := os.Stat(path)
+	if !after.ModTime().Equal(before.ModTime()) {
+		t.Error("a clean file was rewritten on open")
 	}
 }
