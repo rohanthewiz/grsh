@@ -156,13 +156,13 @@ Wanted, but not next.
 
 Newest first. Earlier closures live in the session docs.
 
-- **N-046** · raised `2026-1118-1515-audit-reliability-performance-usability` · closed 2026-11-27
+- **N-046** · raised `2026-1118-1515-audit-reliability-performance-usability` · closed 2026-11-27, `2026-1127-2033-n045-n030-n046-n031-loop-cap-option-test-hardening`
   **`TestConsumeGoLinear` counts tokens, not time.** `goSrc.scanned`
   counts what consumeGo lexes (one increment per token); the test now
   asserts 8x the lines lex at most 9x the tokens — deterministic, so the
   bound is tight where the timing version needed 16x and still flaked.
 
-- **N-030** · raised `2026-0829-0926-ordering-a-map-costs-more-than-decoding-it` · closed 2026-11-27
+- **N-030** · raised `2026-0829-0926-ordering-a-map-costs-more-than-decoding-it` · closed 2026-11-27, `2026-1127-2033-n045-n030-n046-n031-loop-cap-option-test-hardening`
   **`growForRest`'s estimate is pinned.** `TestGrowForRestHoldsTheRest`:
   after the first entry, n−1 more of the same width fit without a
   reallocation and the written content survives, including an empty or
@@ -170,7 +170,7 @@ Newest first. Earlier closures live in the session docs.
   and dropped — a render allocates per entry for other reasons, so it
   cannot isolate the slab — which the test file records.
 
-- **N-045** · raised `2026-1118-1515-audit-reliability-performance-usability` · closed 2026-11-27
+- **N-045** · raised `2026-1118-1515-audit-reliability-performance-usability` · closed 2026-11-27, `2026-1127-2033-n045-n030-n046-n031-loop-cap-option-test-hardening`
   **The loop cap is a session option, off by default.** The constant
   100M in `evalFor` predated Ctrl+C reaching loop heads and mostly
   failed legitimate long loops (~11 s). It is now
