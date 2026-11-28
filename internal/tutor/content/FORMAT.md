@@ -31,6 +31,17 @@ solution: fmt.Println(6 * 7)
 ```
 
 Prose runs from the `## step:` heading to the `---`; directives follow.
+
+**Line length is yours, up to a point.** The panel is 40 to 76 columns
+wide, with a two-column indent. A paragraph whose lines all fit is shown
+exactly as you broke it; one with a line that does not fit is reflowed
+as a whole at word boundaries, so on a narrow terminal your breaks are
+replaced, not kept. Write prose lines at 72 columns or fewer and a
+normal terminal shows them as written. Inline `code` and **bold** spans
+are never split, a line starting `- `, `* ` or `1. ` starts a new block,
+and an **indented** line is never reflowed — use indentation for
+anything whose layout matters (an aligned example). `try:` and
+`solution:` are code and are never wrapped.
 A step needs at least one `verify:` line and — because the content
 self-check runs it — a `solution:`.
 

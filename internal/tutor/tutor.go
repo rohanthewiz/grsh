@@ -72,6 +72,11 @@ type engine struct {
 	quit     bool // :quit — Done ends the loop early, at the same code
 	st       style
 
+	// jumpBack marks a jump made by :back from the first step: the
+	// chapter jumped to opens at its LAST step rather than its saved
+	// place or its top.
+	jumpBack bool
+
 	// jump is the chapter index `:next` / `:menu N` asked for, or -1.
 	// A chapter switch cannot happen in place — it needs a fresh
 	// playground and a fresh session — so the engine only records the
@@ -232,11 +237,20 @@ func (e *engine) save() {
 	if cur := e.current(); cur != nil {
 		step = cur.ID
 	}
+	// Skips are a count for the whole chapter, so they ride along with
+	// the place (N-011): a student who skipped two steps, quit and came
+	// back used to be told at the outro that they had skipped none. A
+	// finished chapter starts over from nothing, skips included.
+	skipped := e.skipped
+	if step == "" {
+		skipped = 0
+	}
 	_ = e.store.Save(Record{
 		Lesson:   e.lesson.ID,
 		Step:     step,
 		Attempts: e.attempts,
 		Revealed: e.revealed,
+		Skipped:  skipped,
 	})
 }
 
@@ -272,7 +286,8 @@ func (e *engine) printPanel(w io.Writer, step *Step) {
 	}
 	counter := fmt.Sprintf("%d/%d", e.idx+1, len(e.lesson.Steps))
 	fmt.Fprintf(w, "\n%s\n\n", e.st.rule(width, e.lesson.Title, counter))
-	for _, line := range step.Prose {
+	// Two columns of indent, so the prose gets width-2 (see wrapProse).
+	for _, line := range wrapProse(step.Prose, width-2) {
 		if line == "" {
 			fmt.Fprintln(w)
 			continue
@@ -381,14 +396,16 @@ func Run(version string, args []string, out, errOut io.Writer) int {
 	}
 
 	code := 0
+	atEnd := false
 	for first := true; ; first = false {
 		next := -1
-		code, next = t.chapter(idx, first, resumed)
+		code, next, atEnd = t.chapter(idx, first, resumed, atEnd)
 		if next < 0 {
 			break
 		}
 		// Only the first chapter of a run can be a resume; a chapter
-		// reached with :next starts at its top by construction.
+		// reached with :next starts at its top by construction (or at
+		// its end, reached with :back).
 		idx, resumed = next, false
 	}
 	t.store.Close()
@@ -406,8 +423,9 @@ func Run(version string, args []string, out, errOut io.Writer) int {
 //   - ~/.grshrc is skipped and unit history stays in memory. A lesson
 //     must be reproducible, and someone else's alias for `ls` breaking
 //     step 1 would be a bad first impression of the language.
-func (t *tutor) chapter(idx int, first, resumed bool) (code, next int) {
+func (t *tutor) chapter(idx int, first, resumed, atEnd bool) (code, next int, nextAtEnd bool) {
 	ch, err := newChapter(t.all, idx, chapterOpts{
+		AtLastStep: atEnd,
 		// The session's two streams stay separate before the tee, so a
 		// student's stderr still goes to stderr — the tutor grades a copy,
 		// it does not reroute the shell.
@@ -419,7 +437,7 @@ func (t *tutor) chapter(idx int, first, resumed bool) (code, next int) {
 	})
 	if err != nil {
 		fmt.Fprintf(t.errOut, "grsh tutor: could not build the playground: %v\n", err)
-		return 2, -1
+		return 2, -1, false
 	}
 	t.printIntro(ch.e, ch.box.dir, first, resumed)
 
@@ -434,7 +452,7 @@ func (t *tutor) chapter(idx int, first, resumed bool) (code, next int) {
 	// playground on disk: the fixtures plus whatever the student's last
 	// command wrote are the whole reproduction for a crash report.
 	ch.teardown()
-	return code, ch.e.jump
+	return code, ch.e.jump, ch.e.jumpBack
 }
 
 // chapterOpts is how a host asks for a chapter. Everything in it is a
@@ -447,6 +465,7 @@ type chapterOpts struct {
 	Panels         io.Writer // panels only, when the host renders them itself
 	Color          bool
 	Width          int  // 0 asks the terminal
+	AtLastStep     bool // open at the chapter's last step (:back from the next chapter)
 	Embedded       bool // no tty handoff; foreground pipelines get their own pgroup
 	Store          Store
 }
@@ -545,8 +564,16 @@ func newChapter(all []Lesson, idx int, o chapterOpts) (*chapterRun, error) {
 		if e.idx > 0 {
 			// Hint state resumes too: a student who quit stuck on step 4
 			// comes back to the hint they had already earned, not to silence.
-			e.attempts, e.revealed = rec.Attempts, rec.Revealed
+			// So does the chapter's skip count, for the outro's tally.
+			e.attempts, e.revealed, e.skipped = rec.Attempts, rec.Revealed, rec.Skipped
 		}
+	}
+	// :back from a chapter's first step arrives here at the end of the
+	// chapter before it (N-010). It overrides the saved place: the
+	// student asked for the last step, wherever they had left off.
+	if o.AtLastStep && len(l.Steps) > 0 {
+		e.idx = len(l.Steps) - 1
+		e.attempts, e.revealed = 0, 0
 	}
 	return &chapterRun{box: box, sess: sess, cap: cap, e: e}, nil
 }

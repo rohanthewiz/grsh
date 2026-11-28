@@ -20,6 +20,7 @@ type Record struct {
 	Step     string // step ID, not index: content edits must not teleport a student
 	Attempts int
 	Revealed int
+	Skipped  int // steps skipped in this chapter so far (N-011)
 	Updated  time.Time
 }
 
@@ -76,8 +77,18 @@ func openStore(path string) Store {
 			// only ever shown back to the student ("last seen 3 days ago"),
 			// and an int keeps the record readable from any tool.
 			{Name: "updated", Type: bytdb.TInt},
+			{Name: "skipped", Type: bytdb.TInt},
 		}, "lesson")
 		if err != nil {
+			e.Close()
+			return nopStore{}
+		}
+	}
+	// A database an older build created has no skipped column. Adding it
+	// is the whole migration: existing rows read it back as nil, which
+	// asInt turns into 0 -- the count those builds never kept.
+	if td := e.Table(progressTable); td != nil && !hasColumn(td, "skipped") {
+		if err := e.AddColumn(progressTable, bytdb.Column{Name: "skipped", Type: bytdb.TInt}); err != nil {
 			e.Close()
 			return nopStore{}
 		}
@@ -95,6 +106,7 @@ func (d *dbStore) Load(lesson string) (Record, bool) {
 		Step:     asString(row.Col("step")),
 		Attempts: int(asInt(row.Col("attempts"))),
 		Revealed: int(asInt(row.Col("revealed"))),
+		Skipped:  int(asInt(row.Col("skipped"))),
 		Updated:  time.Unix(asInt(row.Col("updated")), 0),
 	}, true
 }
@@ -110,6 +122,7 @@ func (d *dbStore) Save(r Record) error {
 		"step":     r.Step,
 		"attempts": int64(r.Attempts),
 		"revealed": int64(r.Revealed),
+		"skipped":  int64(r.Skipped),
 		"updated":  r.Updated.Unix(),
 	}
 	updated, err := d.e.Update(progressTable, []any{r.Lesson}, set)
@@ -119,7 +132,18 @@ func (d *dbStore) Save(r Record) error {
 	if updated {
 		return nil
 	}
-	return d.e.Insert(progressTable, r.Lesson, r.Step, int64(r.Attempts), int64(r.Revealed), r.Updated.Unix())
+	// Insert takes the columns in table order, and skipped is last in a
+	// fresh table and in a migrated one alike (AddColumn appends).
+	return d.e.Insert(progressTable, r.Lesson, r.Step, int64(r.Attempts), int64(r.Revealed), r.Updated.Unix(), int64(r.Skipped))
+}
+
+func hasColumn(td *bytdb.TableDesc, name string) bool {
+	for _, c := range td.Columns {
+		if c.Name == name {
+			return true
+		}
+	}
+	return false
 }
 
 func (d *dbStore) Close() error { return d.e.Close() }

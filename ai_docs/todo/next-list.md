@@ -60,16 +60,6 @@ Earlier closures live in the session docs.
   tests re-baselined), or is the current identity-per-declaration the
   intended rule (then this is a Non-goal)?
 
-- **N-010** · raised `2026-0830-0920-phase-4-polish` · value low · **[ux]**
-  Tutor: `:back` cannot cross a chapter boundary.
-
-- **N-011** · raised `2026-0830-0920-phase-4-polish` · value low · **[ux]**
-  Tutor: skips are not remembered across a resume.
-
-- **N-012** · raised `2026-0830-0920-phase-4-polish` · value low · **[ux]**
-  Tutor: the panel does not wrap; a narrow terminal wraps it raggedly
-  (and FORMAT.md does not tell chapter authors they own line length).
-
 - **N-014** · raised `2026-0830-2003-a-process-per-visitor` · value low · **[rel]**
   Tour: the `-in-process` path's shutdown still waits for the command in
   progress, and nothing warns about the difference at runtime.
@@ -205,6 +195,29 @@ Wanted, but not next.
 ## Closed
 
 Newest first. Earlier closures live in the session docs.
+
+- **N-012** · raised `2026-0830-0920-phase-4-polish` · closed 2026-11-27
+  **The panel fits the terminal.** `wrapProse` prints a paragraph as
+  authored when every line fits (width−2) and otherwise reflows it at
+  word boundaries, keeping `code`/**bold** spans whole and never
+  touching indented lines; FORMAT.md now tells authors that line length
+  is theirs up to 72 columns and what happens past it. The chapter-1
+  golden was re-baselined (9 lines, each now under the 64-column rule).
+  `TestWrapProse`.
+
+- **N-011** · raised `2026-0830-0920-phase-4-polish` · closed 2026-11-27
+  **Skips survive a resume.** `Record.Skipped` is saved with the place
+  and restored with the hint state; a finished chapter saves 0. The
+  progress table gains a `skipped` column, added by `AddColumn` when an
+  older database lacks it (old rows read 0). `TestSkipsSurviveAResume`,
+  `TestProgressStoreMigratesTheSkippedColumn`.
+
+- **N-010** · raised `2026-0830-0920-phase-4-polish` · closed 2026-11-27
+  **`:back` crosses a chapter boundary.** On a chapter's first step it
+  switches to the previous chapter opened at its last step
+  (`engine.jumpBack` → `chapterOpts.AtLastStep`, in both hosts), in a
+  fresh playground; on the curriculum's first step it still says so.
+  `TestBackCrossesAChapterBoundary`.
 
 - **N-007** · raised `2026-0828-1110-struct-container-storage-types` · closed 2026-11-27, `2026-1127-2014-n005-n006-n007-type-switches-nested-keys-percent-t`
   **`%T` names the script's types.** fmt answers `%T` from

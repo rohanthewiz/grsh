@@ -143,7 +143,17 @@ func (e *engine) cmdSkip(w io.Writer, _ string) {
 // returns to a step deserves the same silence they had the first time.
 func (e *engine) cmdBack(w io.Writer, _ string) {
 	if e.idx == 0 {
-		fmt.Fprintf(w, "\n%s\n", e.st.dim("   already at the first step."))
+		// The first step of a chapter steps back into the previous
+		// chapter's last one (N-010), the way :next steps forward over
+		// the same boundary. It is a chapter switch, so it rebuilds the
+		// playground -- the student is told, since that chapter's earlier
+		// steps may have left files the fresh one does not have.
+		if e.chIdx == 0 {
+			fmt.Fprintf(w, "\n%s\n", e.st.dim("   already at the first step."))
+			return
+		}
+		e.jumpBack = true
+		e.startChapter(w, e.chIdx-1)
 		return
 	}
 	e.idx--

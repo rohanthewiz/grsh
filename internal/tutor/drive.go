@@ -154,7 +154,7 @@ func NewDriver(out io.Writer, chapter int, o DriverOptions) (*Driver, error) {
 			}
 		}
 	}
-	if err := d.openChapter(chapter); err != nil {
+	if err := d.openChapter(chapter, false); err != nil {
 		return nil, err
 	}
 	// The first panel is posted before any input arrives, exactly as the
@@ -348,7 +348,7 @@ func (d *Driver) advance() {
 			return
 		}
 		if next := d.ch.e.jump; next >= 0 {
-			if err := d.openChapter(next); err != nil {
+			if err := d.openChapter(next, d.ch.e.jumpBack); err != nil {
 				fmt.Fprintf(d.out, "grsh tutor: could not build the playground: %v\n", err)
 				d.finish(2)
 				return
@@ -365,7 +365,7 @@ func (d *Driver) advance() {
 // fixtures, and a student arriving there holding chapter 2's variables,
 // files and working directory would be debugging the tutor rather than
 // learning the language.
-func (d *Driver) openChapter(idx int) error {
+func (d *Driver) openChapter(idx int, atEnd bool) error {
 	var ch *chapterRun
 	var err error
 	d.locked(func() {
@@ -379,14 +379,15 @@ func (d *Driver) openChapter(idx int) error {
 			// Both streams land in the transcript, in the order they were
 			// written. A host with one surface has nowhere else to put
 			// stderr, and interleaving is what a terminal does anyway.
-			Stdout:   d.out,
-			Stderr:   d.out,
-			Chrome:   d.out,
-			Panels:   d.opts.Panels,
-			Color:    d.opts.Color,
-			Width:    d.opts.Width,
-			Embedded: d.opts.Embedded,
-			Store:    d.store,
+			Stdout:     d.out,
+			Stderr:     d.out,
+			Chrome:     d.out,
+			Panels:     d.opts.Panels,
+			Color:      d.opts.Color,
+			Width:      d.opts.Width,
+			Embedded:   d.opts.Embedded,
+			Store:      d.store,
+			AtLastStep: atEnd,
 		})
 	})
 	if err != nil {

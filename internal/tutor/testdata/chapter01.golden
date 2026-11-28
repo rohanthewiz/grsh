@@ -6,8 +6,8 @@ Type :help for tutor commands; Ctrl+D or :quit leaves at any time.
 
 ── It's just a shell ─────────────────────────────────── 1/6 ──
 
-  Welcome. You are at a real grsh prompt, in a throwaway playground
-  seeded with files to practise on.
+  Welcome. You are at a real grsh prompt, in a throwaway
+  playground seeded with files to practise on.
 
   Start by looking around.
 
@@ -26,8 +26,8 @@ grsh> ls
 
 ── It's just a shell ─────────────────────────────────── 2/6 ──
 
-  `access.log` is a web server log. Some of its requests failed with a
-  500.
+  `access.log` is a web server log. Some of its requests failed
+  with a 500.
 
   Count them.
 
@@ -39,8 +39,8 @@ grsh> grep -c 500 access.log
 
   Pipes work exactly as they do in bash.
 
-  There are some Go files here. Count them with a pipe — list them,
-  and let another command do the counting.
+  There are some Go files here. Count them with a pipe —
+  list them, and let another command do the counting.
 
 grsh> ls *.go | wc -l
 
@@ -68,9 +68,9 @@ grsh> test -f access.log && echo found
 
 ── It's just a shell ─────────────────────────────────── 6/6 ──
 
-  Single quotes are still literal — nothing inside them is expanded, by
-  anything. That means the awk and sed one-liners you have memorised
-  paste in and work.
+  Single quotes are still literal — nothing inside them is
+  expanded, by anything. That means the awk and sed one-liners
+  you have memorised paste in and work.
 
   Print the client address from the log's first line.
 
