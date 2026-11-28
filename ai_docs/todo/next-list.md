@@ -241,7 +241,7 @@ Wanted, but not next.
 
 Newest first. Earlier closures live in the session docs.
 
-- **N-013** · raised `2026-0830-2003-a-process-per-visitor` · closed 2026-11-27
+- **N-013** · raised `2026-0830-2003-a-process-per-visitor` · closed 2026-11-27, `2026-1127-1925-n017-n009-n013-panic-typed-vars-tour-jobs`
   **A background job ends with its chapter.** Every pipeline has its own
   process group, so only the shell knows the job pgids, and it now ends
   them: `JobTable.KillAll` (SIGKILL, plus SIGCONT for a stopped job),
@@ -254,7 +254,7 @@ Newest first. Earlier closures live in the session docs.
   parent has to SIGKILL (`forceStop`, after an unanswered close) gets no
   chance to run the teardown, so its jobs survive that path.
 
-- **N-009** · raised `2026-0829-1837-nan-key-range-crash` · closed 2026-11-27
+- **N-009** · raised `2026-0829-1837-nan-key-range-crash` · closed 2026-11-27, `2026-1127-1925-n017-n009-n013-panic-typed-vars-tour-jobs`
   **A variable holds its declared type.** A binding carries an optional
   `*TypeDesc` and `Env.Assign` applies it through `coerceField`, the
   struct field's rule, so declaration, assignment and field store agree.
@@ -271,7 +271,7 @@ Newest first. Earlier closures live in the session docs.
   must stay dynamic). *Not done:* arithmetic on a sized type still
   computes in `int` (`%T` of `i8+1` is `int`); only the store converts.
 
-- **N-017** · raised `2026-1118-1515-audit-reliability-performance-usability` · closed 2026-11-27
+- **N-017** · raised `2026-1118-1515-audit-reliability-performance-usability` · closed 2026-11-27, `2026-1127-1925-n017-n009-n013-panic-typed-vars-tour-jobs`
   **`panic`, `recover`, `print`, `println`, `clear`, `new` are
   predeclared** and implemented (`interp/panic.go`). A panic is an error
   that unwinds like any other; `popFrame` parks a recoverable one on the
