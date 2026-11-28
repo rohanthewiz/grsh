@@ -217,7 +217,7 @@ Wanted, but not next.
 
 Newest first. Earlier closures live in the session docs.
 
-- **N-002** · raised `2026-0824-1627-round1-bugfixes-and-interactive-ux` · closed 2026-11-27
+- **N-002** · raised `2026-0824-1627-round1-bugfixes-and-interactive-ux` · closed 2026-11-27, `2026-1127-1951-n028-n029-n002-transform-tests-fuzzing-bash-hints`
   **Bash habits fail with the grsh spelling in the message.** shellparse
   refuses `$((…))` (naming `{…}`), backticks (naming `$(...)`; `` \` ``
   stays literal), `$'…'` (naming a Go string) and adds a hint to a failed
@@ -232,7 +232,7 @@ Newest first. Earlier closures live in the session docs.
   `TestBashSyntaxHintShapes`. *Left to N-026:* `echo {1,2,3}` — the fix
   there is to make brace lists work, not to hint at them.
 
-- **N-029** · raised `2026-0824-1627-round1-bugfixes-and-interactive-ux` · closed 2026-11-27
+- **N-029** · raised `2026-0824-1627-round1-bugfixes-and-interactive-ux` · closed 2026-11-27, `2026-1127-1951-n028-n029-n002-transform-tests-fuzzing-bash-hints`
   **The four planned fuzz targets exist and found five bugs.**
   `FuzzShellparseParse` (no panic, deterministic), `FuzzClassifyFile`
   (chunks tile the source), `FuzzHeredocAgreement` (classify's
@@ -250,7 +250,7 @@ Newest first. Earlier closures live in the session docs.
   (heredoc 3 min / 24M execs, session 2 min, classify and shellparse
   40 s+).
 
-- **N-028** · raised `2026-0824-1627-round1-bugfixes-and-interactive-ux` · closed 2026-11-27
+- **N-028** · raised `2026-0824-1627-round1-bugfixes-and-interactive-ux` · closed 2026-11-27, `2026-1127-1951-n028-n029-n002-transform-tests-fuzzing-bash-hints`
   **`internal/transform` has tests.** The main one is a property over all
   51 golden scripts: parse the emitted Go and require every identifier
   and literal the script spelled to map back (via `//line` and
