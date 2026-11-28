@@ -163,7 +163,7 @@ Wanted, but not next.
 
 Newest first. Earlier closures live in the session docs.
 
-- **N-044** · raised `2026-1118-1515-audit-reliability-performance-usability` · closed 2026-11-27
+- **N-044** · raised `2026-1118-1515-audit-reliability-performance-usability` · closed 2026-11-27, `2026-1127-2028-n042-n043-n044-same-line-labels-fragment-columns-positions`
   **End-of-input errors are positioned.** The classifier attaches the
   1-based line an unfinished statement starts on (`lineno`) and the
   runner turns it into `name:line`: `s.grsh:2: incomplete Go statement
@@ -171,7 +171,7 @@ Newest first. Earlier closures live in the session docs.
   has no statement after it`, and still matches `ErrIncomplete` so the
   REPL keeps reading. `TestIncompleteInputIsPositioned`.
 
-- **N-043** · raised `2026-1118-1515-audit-reliability-performance-usability` · closed 2026-11-27
+- **N-043** · raised `2026-1118-1515-audit-reliability-performance-usability` · closed 2026-11-27, `2026-1127-2028-n042-n043-n044-same-line-labels-fragment-columns-positions`
   **`{expr}` errors carry the script's column.** The interpreter now
   receives the unit's text (`RunUnitSource`), and `parseFragment`
   anchors a fragment where `{src}` is written — on the statement's line
@@ -180,7 +180,7 @@ Newest first. Earlier closures live in the session docs.
   {nope}` reports `1:10` (was `1:1`). Falls back to line-only placement
   when the text is not found. `TestFragmentErrorsAreAtTheirScriptColumn`.
 
-- **N-042** · raised `2026-1118-1515-audit-reliability-performance-usability` · closed 2026-11-27
+- **N-042** · raised `2026-1118-1515-audit-reliability-performance-usability` · closed 2026-11-27, `2026-1127-2028-n042-n043-n044-same-line-labels-fragment-columns-positions`
   **A same-line label works with shell lines in the loop.**
   `classify.stripLabel` looks through `label:` when a `for`/`switch`/
   `select` follows; it is applied to the classifier's keyword rule, to
