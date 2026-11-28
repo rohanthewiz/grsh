@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"strings"
 	"testing"
-	"time"
 )
 
 // runBoth drives the live consumeGo and the frozen reference over the same
@@ -151,36 +150,29 @@ func TestConsumeGoMatchesRefAtOffset(t *testing.T) {
 // TestConsumeGoLinear is the complexity guard, asserted rather than left to
 // a benchmark someone has to remember to read.
 //
-// It counts scanner work indirectly: a quadratic implementation re-lexes
-// the accumulated fragment per line, so its total scanned bytes grow as
-// n^2, and the wall-clock ratio between 64 and 512 lines lands near 64x
-// rather than near 8x. Timing in a test is normally a bad idea, so the
-// threshold is deliberately loose — 16x, twice the linear ideal and four
-// times below the quadratic reality (measured at ~63x before the rewrite).
-// It is there to catch a reintroduced O(n^2), not to police constant
-// factors.
+// It counts the scanner's work directly: goSrc.scanned is the number of
+// tokens consumeGo lexed. A quadratic implementation re-lexes the
+// accumulated fragment for every line it adds, so 8x the lines costs
+// ~64x the tokens; a linear one lexes each token once, ~8x.
+//
+// This used to time the two runs and allow a 16x ratio. Timing is noise
+// under a loaded machine, and it failed once in a full `go test ./...`
+// (22x) without consumeGo having changed (N-046). A token count is the
+// same on every machine and every run, so the bound can be tight: 9x
+// allows for the fixed tokens around the literal and nothing else.
 func TestConsumeGoLinear(t *testing.T) {
-	if testing.Short() {
-		t.Skip("timing-based")
-	}
-	elapsed := func(n int) float64 {
+	work := func(n int) int {
 		src := compositeSrc(n)
-		lines := strings.Split(src, "\n")
 		gs := newGoSrc(src)
-		// Repeat enough that the small case is not measuring clock noise.
-		const reps = 200
-		start := time.Now()
-		for range reps {
-			if _, _, err := gs.consumeGo(lines, 0); err != nil {
-				t.Fatal(err)
-			}
+		if _, _, err := gs.consumeGo(strings.Split(src, "\n"), 0); err != nil {
+			t.Fatal(err)
 		}
-		return float64(time.Since(start).Nanoseconds()) / 1e6 // ms
+		return gs.scanned
 	}
-	small, large := elapsed(64), elapsed(512)
-	if ratio := large / small; ratio > 16 {
-		t.Errorf("8x the lines cost %.1fx the time — consumeGo looks super-linear again "+
-			"(64 lines: %.3fms, 512 lines: %.3fms)", ratio, small, large)
+	small, large := work(64), work(512)
+	if ratio := float64(large) / float64(small); ratio > 9 {
+		t.Errorf("8x the lines lexed %.1fx the tokens — consumeGo looks super-linear again "+
+			"(64 lines: %d tokens, 512 lines: %d)", ratio, small, large)
 	}
 }
 

@@ -88,6 +88,13 @@ type goSrc struct {
 	src  string
 	b    []byte // src as bytes, for scanner.Init
 	offs []int  // byte offset at which each line of b starts
+
+	// scanned counts the tokens consumeGo has lexed. It is the work
+	// measure TestConsumeGoLinear asserts on: a quadratic consumeGo
+	// re-lexes the accumulated fragment per line, which multiplies this
+	// count, and counting is deterministic where the wall clock is not
+	// (N-046). One increment per token is the whole cost.
+	scanned int
 }
 
 // newGoSrc prepares to index src by line. lines must be
@@ -262,6 +269,7 @@ func (gs *goSrc) consumeGo(lines []string, i int) (string, int, error) {
 
 	for {
 		pos, tok, lit := s.Scan()
+		gs.scanned++
 		if tok == token.EOF {
 			break
 		}

@@ -85,18 +85,9 @@ Earlier closures live in the session docs.
 Items whose remaining work is purely testing — run, measure, or write or
 repair a test. No product change is planned unless the check finds one.
 
-- **N-030** · raised `2026-0829-0926-ordering-a-map-costs-more-than-decoding-it` · value low
-  `growForRest`'s estimate is untested, and now has two callers.
-
 - **N-031** · raised `2026-0830-2003-a-process-per-visitor` · value low
   The tour's browser test knows one browser and skips where Chrome is
   absent, which is most CI images.
-
-- **N-046** · raised `2026-1118-1515-audit-reliability-performance-usability` · value low
-  `TestConsumeGoLinear` is timing-based and failed once under a full
-  `go test ./...` (22x against its 16x threshold; `consumeGo` was not
-  touched). It passes alone, 5 of 5. Either count scanner work instead of
-  wall-clock, or run it serially.
 
 ## Roadmap
 
@@ -155,6 +146,20 @@ Wanted, but not next.
 ## Closed
 
 Newest first. Earlier closures live in the session docs.
+
+- **N-046** · raised `2026-1118-1515-audit-reliability-performance-usability` · closed 2026-11-27
+  **`TestConsumeGoLinear` counts tokens, not time.** `goSrc.scanned`
+  counts what consumeGo lexes (one increment per token); the test now
+  asserts 8x the lines lex at most 9x the tokens — deterministic, so the
+  bound is tight where the timing version needed 16x and still flaked.
+
+- **N-030** · raised `2026-0829-0926-ordering-a-map-costs-more-than-decoding-it` · closed 2026-11-27
+  **`growForRest`'s estimate is pinned.** `TestGrowForRestHoldsTheRest`:
+  after the first entry, n−1 more of the same width fit without a
+  reallocation and the written content survives, including an empty or
+  a 4 KiB first entry. A caller-level allocation comparison was tried
+  and dropped — a render allocates per entry for other reasons, so it
+  cannot isolate the slab — which the test file records.
 
 - **N-045** · raised `2026-1118-1515-audit-reliability-performance-usability` · closed 2026-11-27
   **The loop cap is a session option, off by default.** The constant
