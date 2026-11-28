@@ -191,7 +191,7 @@ Wanted, but not next.
 
 Newest first. Earlier closures live in the session docs.
 
-- **N-007** · raised `2026-0828-1110-struct-container-storage-types` · closed 2026-11-27
+- **N-007** · raised `2026-0828-1110-struct-container-storage-types` · closed 2026-11-27, `2026-1127-2014-n005-n006-n007-type-switches-nested-keys-percent-t`
   **`%T` names the script's types.** fmt answers `%T` from
   `reflect.TypeOf` before any Formatter, so a struct printed
   `*interp.StructVal` and a `[]P` the minted carrier with its tag. The fmt
@@ -202,7 +202,7 @@ Newest first. Earlier closures live in the session docs.
   still prints the value. Checked by `TestWithTypeNames` (13 formats)
   and `TestPercentTNamesScriptTypes`.
 
-- **N-006** · raised `2026-0828-0937-struct-map-keys` · closed 2026-11-27
+- **N-006** · raised `2026-0828-0937-struct-map-keys` · closed 2026-11-27, `2026-1127-2014-n005-n006-n007-type-switches-nested-keys-percent-t`
   **A struct map key nested in a container may elide its type.**
   `TypeDesc` now carries the element's full descriptor (`el`, set by
   `typeOf` for slices and maps, read by `Elem`), so `[]map[P]int{{{1}:
@@ -211,7 +211,7 @@ Newest first. Earlier closures live in the session docs.
   registry; a same-shaped Q is refused. The pinned-divergence test
   became `TestStructMapKeyElisionWhenNested`.
 
-- **N-004** · raised `2026-0825-2126-round2-smoke-pass-status-fix` · closed 2026-11-27
+- **N-004** · raised `2026-0825-2126-round2-smoke-pass-status-fix` · closed 2026-11-27, `2026-1127-2014-n005-n006-n007-type-switches-nested-keys-percent-t`
   **Already done** — stale when this run reached it: commit 650f70d
   ("Round 2: ^E / End accept ghost text", 2026-08-25) overrides the
   `end-of-line` command to accept the suggestion, covered by
