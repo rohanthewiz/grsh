@@ -176,7 +176,7 @@ const MethodPrefix = "__m_"
 func rewriteGoChunk(name string, ch classify.Chunk, lines []string, addTab func(*shellparse.CmdList) int, addCols func(line int, edits []ColEdit)) ([]string, error) {
 	// import "x" (single-line or grouped) → __import calls, blank filler.
 	if strings.HasPrefix(strings.TrimSpace(lines[0]), "import") {
-		return rewriteImports(name, ch, lines)
+		return rewriteImports(name, ch, lines, addCols)
 	}
 
 	// Top-level `func name(` → `name := func(` (same line, positions keep).
@@ -240,32 +240,49 @@ func rewriteGoChunk(name string, ch classify.Chunk, lines []string, addTab func(
 	return lines, nil
 }
 
-func rewriteImports(name string, ch classify.Chunk, lines []string) ([]string, error) {
-	var paths []string
-	for _, ln := range lines {
+// rewriteImports turns an import declaration, single-line or grouped,
+// into one __import("path") call per path, ON THE LINE THAT PATH IS ON.
+//
+// It used to join every call onto the declaration's first line, which
+// kept the line count but not the lines: `import (` / `"strings"` /
+// `"nope"` reported the unknown package at 1:22 -- the `(` line, at a
+// column that existed only in the emitted program. Each call now sits on
+// its own path's line, and two ColEdits per line put the path literal
+// back at the script's column:
+//
+//	script    \t"nope"            import "nope"
+//	emitted   __import("nope")    __import("nope")
+//	          ^^^^^^^^^ [0,q) of the script → `__import(`
+//	                         ^ the rest of the line → `)`
+//
+// so OrigCol sends a position on the literal to the literal, and anything
+// in the synthesized parts to the start of what they replaced.
+func rewriteImports(name string, ch classify.Chunk, lines []string, addCols func(line int, edits []ColEdit)) ([]string, error) {
+	out := make([]string, len(lines))
+	for i, ln := range lines {
 		t := strings.TrimSpace(ln)
 		if t == "import" || t == "import (" || t == "(" || t == ")" || t == "" {
-			continue
+			continue // a blank filler line keeps the line count
 		}
-		if m := importRe.FindStringSubmatch(ln); m != nil {
-			paths = append(paths, m[1])
-			continue
-		}
-		// inside an import block: bare "path" or alias "path"
-		if m := quotedPathRe.FindStringSubmatch(ln); m != nil {
-			paths = append(paths, m[1])
-			continue
+		// `import "x"`, `import alias "x"`, or inside a block `"x"` /
+		// `alias "x"`: in every form the path is the first quoted string.
+		// The alias is dropped, as it always has been -- __import binds
+		// the package under its own name.
+		if importRe.MatchString(ln) || !strings.HasPrefix(t, "import") {
+			if loc := quotedPathRe.FindStringIndex(ln); loc != nil {
+				const head = "__import("
+				lit := ln[loc[0]:loc[1]]
+				out[i] = head + lit + ")"
+				litEnd := len(head) + len(lit)
+				addCols(ch.StartLine+i, []ColEdit{
+					{OrigStart: 0, OrigEnd: loc[0], NewStart: 0, NewEnd: len(head)},
+					{OrigStart: loc[1], OrigEnd: len(ln), NewStart: litEnd, NewEnd: litEnd + 1},
+				})
+				continue
+			}
 		}
 		return nil, serr.New("unsupported import form", "loc",
-			fmt.Sprintf("%s:%d", name, ch.StartLine), "line", strings.TrimSpace(ln))
-	}
-	var calls []string
-	for _, p := range paths {
-		calls = append(calls, fmt.Sprintf("__import(%q)", p))
-	}
-	out := []string{strings.Join(calls, "; ")}
-	for i := 1; i < len(lines); i++ {
-		out = append(out, "")
+			fmt.Sprintf("%s:%d", name, ch.StartLine+i), "line", t)
 	}
 	return out, nil
 }

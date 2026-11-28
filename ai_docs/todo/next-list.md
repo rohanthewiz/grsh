@@ -157,12 +157,6 @@ Earlier closures live in the session docs.
 Items whose remaining work is purely testing — run, measure, or write or
 repair a test. No product change is planned unless the check finds one.
 
-- **N-028** · raised `2026-0824-1627-round1-bugfixes-and-interactive-ux` · value medium
-  **`internal/transform` has no test file.** Round 4's safety net covered
-  interp and stopped. Line-count preservation and `//line` correctness
-  are the backbone of every error position grsh prints, and nothing pins
-  them directly.
-
 - **N-029** · raised `2026-0824-1627-round1-bugfixes-and-interactive-ux` · value medium
   **Fuzz targets planned in Round 4 were never written:**
   `FuzzShellparseParse`, `FuzzClassifyFile`, the differential heredoc
@@ -240,6 +234,19 @@ Wanted, but not next.
 ## Closed
 
 Newest first. Earlier closures live in the session docs.
+
+- **N-028** · raised `2026-0824-1627-round1-bugfixes-and-interactive-ux` · closed 2026-11-27
+  **`internal/transform` has tests.** The main one is a property over all
+  51 golden scripts: parse the emitted Go and require every identifier
+  and literal the script spelled to map back (via `//line` and
+  `OrigCol`) to that same text in the script; plus the line-count
+  promise, each rewrite in isolation, capture skipping inside
+  strings/comments, `baseTab`, `OrigCol`'s three regions, and error
+  positions. Breaking `OrigCol` makes 47 tokens fail. It found one real
+  defect, fixed here: a grouped `import (...)` was collapsed onto its
+  first line, so `"nope"` on line 3 reported `1:22`; each `__import` now
+  sits on its own path's line with column edits, and the error is at the
+  path (`3:2`), checked by `TestImportErrorIsAtTheFailingPath`.
 
 - **N-013** · raised `2026-0830-2003-a-process-per-visitor` · closed 2026-11-27, `2026-1127-1925-n017-n009-n013-panic-typed-vars-tour-jobs`
   **A background job ends with its chapter.** Every pipeline has its own

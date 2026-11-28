@@ -267,7 +267,9 @@ func (in *Interp) evalImport(call *ast.CallExpr) error {
 		short = path[i+1:]
 	}
 	if !stdlibreg.Has(short) {
-		return in.errAt(call, "package "+path+" is not available in grsh",
+		// At the path, not the call: the call's opening `__import(` is
+		// the transform's spelling, and maps back to column 1.
+		return in.errAt(lit, "package "+path+" is not available in grsh",
 			"hint", "available: "+fmt.Sprint(stdlibreg.Names()))
 	}
 	return nil
