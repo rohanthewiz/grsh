@@ -3,7 +3,6 @@ package shellexec
 import (
 	"fmt"
 	"os"
-	"path/filepath"
 	"strconv"
 	"strings"
 
@@ -139,7 +138,7 @@ func expandWord(st *State, w *shellparse.Word, ev WordEvaluator) ([]string, erro
 			continue
 		}
 		if f.hasGlob {
-			if matches, err := filepath.Glob(f.pattern.String()); err == nil && len(matches) > 0 {
+			if matches, err := glob(f.pattern.String()); err == nil && len(matches) > 0 {
 				out = append(out, matches...)
 				continue
 			}

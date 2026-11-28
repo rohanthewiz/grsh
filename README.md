@@ -73,7 +73,8 @@ execution. v2 has begun with the interactive REPL.
   `pipefail(true)` = `set -o pipefail`.
 
 - **Shell core** — pipes, redirections (`>`, `>>`, `<`, `2>`, `2>&1`, `&>`),
-  `&&`/`||`/`;`, quoting, `$VAR`/`${VAR}`, tilde and glob expansion,
+  `&&`/`||`/`;`, quoting, `$VAR`/`${VAR}`, tilde and glob expansion
+  (including `**`), brace lists (`a{b,c}`, `{1..5}`),
   command substitution, line continuations, builtins (`cd`, `export`,
   `unset`, `exit`, `alias`, `source`, `command`), shebang scripts, `-c`.
 - **Go engine** — a custom tree-walking interpreter over `go/parser`:

@@ -336,7 +336,11 @@ func (p *parser) parseCommand() (*Command, error) {
 		if err != nil {
 			return nil, err
 		}
-		cmd.Words = append(cmd.Words, w)
+		ws, err := p.expandBraces(w)
+		if err != nil {
+			return nil, err
+		}
+		cmd.Words = append(cmd.Words, ws...)
 	}
 	if len(cmd.Words) == 0 && len(cmd.Redirs) == 0 {
 		return nil, nil
@@ -428,6 +432,15 @@ func (p *parser) parseRedir() (*Redir, error) {
 	if err != nil {
 		return nil, err
 	}
+	ws, err := p.expandBraces(w)
+	if err != nil {
+		return nil, err
+	}
+	if len(ws) != 1 {
+		// bash's answer too: a redirection names one file.
+		return nil, p.errf("ambiguous redirect: the target expands to %d words", len(ws))
+	}
+	w = ws[0]
 	if len(w.Segs) == 0 {
 		return nil, p.errf("missing redirection target")
 	}
@@ -538,6 +551,15 @@ func (p *parser) parseWord() (*Word, error) {
 			seg, err := p.parseBraceExpr(false)
 			if err != nil {
 				return nil, err
+			}
+			// A top-level comma (or a range) means a brace list, not Go;
+			// see brace.go for the rule.
+			if ge, ok := seg.(GoExpr); ok {
+				if texts, isList := braceList(ge.Src); isList {
+					if seg, err = p.parseBraceAlts(ge.Src, texts); err != nil {
+						return nil, err
+					}
+				}
 			}
 			w.Segs = append(w.Segs, seg)
 		case '`':

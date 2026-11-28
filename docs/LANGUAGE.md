@@ -113,6 +113,8 @@ A trailing `{` behaves two ways, matching Go intuition:
 | `\x` | Escapes any single character (`\*`, `\{`, `\ `). |
 | `~`, `~/path` | Home directory (word start, unquoted only). |
 | `*` `?` `[...]` | Glob per word. **An unmatched pattern passes through literally** (like bash without nullglob). Quoted glob characters never match. |
+| `**` | A whole path segment `**` matches any number of directories, as with bash's globstar: `ls **/*.go`, `a/**/x`, `a/**` (everything under `a`). Hidden names are skipped; symlinked directories are not descended. |
+| `a{b,c}d`, `{1..5}`, `{a..e}` | Brace expansion, before any other expansion, as in bash. A `{...}` is a list only when it has a comma at its top level (outside parentheses, brackets, nested braces and quotes) and no blank — the one thing a Go expression never has — or is a range; everything else is `{expr}`. Not inside double quotes. |
 
 ### Expansions
 
@@ -512,7 +514,7 @@ Pre-declared in every script:
 
 | Function | Description |
 |----------|-------------|
-| `glob(pat) []string` | Filename expansion, empty slice when no match |
+| `glob(pat) []string` | Filename expansion (with `**`, as on a command line), empty slice when no match |
 | `lines(s) []string` | Split on newlines, trailing newline ignored |
 | `fields(s) []string` | Split on any whitespace |
 | `trim(s) string` | `strings.TrimSpace` |
@@ -712,7 +714,7 @@ typing, before you press Enter.
 | `$'a\nb'` | rejected with hint: `{"a\nb"}` | Go string literals have the same escapes |
 | `if …; then`, `for … in …; do`, `case … in` | Go's `if`, `for`, `switch`; the parse error names them | one control-flow syntax |
 | `local`, `function`, `eval`, `trap`, `set`, `exec` | `command not found` plus the grsh spelling | variables and functions are Go; `defer` is the cleanup |
-| brace expansion `{a,b}` | not supported | `{...}` is Go interpolation |
+| brace expansion `{a,b}` | supported when the braces hold a top-level comma or a range; otherwise `{...}` is Go | a Go expression never has a top-level comma |
 | `FOO=bar` shell variable | rejected with hint | one variable model: Go (`:=`) + environment (`export`) |
 | `${VAR:-default}` etc. | rejected with hint | silent empty expansion is the worst outcome; `iff(...)` covers it |
 | `cmd &` subshell (lazy expansion, builtins ok) | eager expansion at launch; external commands only | single-threaded interpreter; no fork |

@@ -98,13 +98,6 @@ Earlier closures live in the session docs.
   directory; in a worktree or submodule (`.git` is a file holding
   `gitdir: …`) the branch is blank.
 
-- **N-026** · raised `2026-1118-1515-audit-reliability-performance-usability` · value medium · **[ux]**
-  **Globbing stops at one directory level and brace lists do not exist.**
-  `ls **/*.go` passes the pattern through literally; `echo a{b,c}d` is
-  read as a `{expr}` interpolation and fails. `**` is a contained change;
-  brace lists collide with `{expr}` by design and need a rule (a
-  top-level comma inside braces cannot be a Go expression).
-
 - **N-027** · raised `2026-1118-1515-audit-reliability-performance-usability` · value medium · **[ux]**
   **A script's exit status ignores the Go that ran last — needs a
   decision.** `out, err := $(grep x f)` followed by Go code that handles
@@ -216,6 +209,18 @@ Wanted, but not next.
 ## Closed
 
 Newest first. Earlier closures live in the session docs.
+
+- **N-026** · raised `2026-1118-1515-audit-reliability-performance-usability` · closed 2026-11-27
+  **`**` globs and brace lists work.** `shellexec.glob` walks a `**`
+  segment with bash-globstar rules (hidden names skipped, symlinked
+  directories not descended), and the `glob()` builtin shares it.
+  Brace lists use the rule the item proposed: a `{...}` with a comma at
+  Go nesting depth 0 and no blank — or an integer/letter range — is a
+  list; everything else stays `{expr}`, and inside double quotes nothing
+  is a list. Expanded at parse time (bash's order), capped at 10000
+  words, and a redirect target that expands to several is "ambiguous".
+  Checked by `TestBraceExpansion` (including the forms that must stay
+  Go) and `TestGlobStar`; `FuzzShellparseParse` ran 45 s clean over it.
 
 - **N-002** · raised `2026-0824-1627-round1-bugfixes-and-interactive-ux` · closed 2026-11-27, `2026-1127-1951-n028-n029-n002-transform-tests-fuzzing-bash-hints`
   **Bash habits fail with the grsh spelling in the message.** shellparse

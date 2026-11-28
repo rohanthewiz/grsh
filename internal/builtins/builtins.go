@@ -4,7 +4,6 @@ package builtins
 
 import (
 	"os"
-	"path/filepath"
 	"strconv"
 	"strings"
 
@@ -47,7 +46,9 @@ func Make(st *shellexec.State, stdio shellexec.Stdio) map[string]any {
 			return out, nil
 		},
 		"glob": func(pat string) []string {
-			m, _ := filepath.Glob(pat)
+			// The shell's own matcher, so `**` means the same here as in
+			// a command line.
+			m, _ := shellexec.Glob(pat)
 			return m
 		},
 		"lines": func(s string) []string {
