@@ -82,15 +82,26 @@ Earlier closures live in the session docs.
   structs are minted, would close it; (3) an array of structs cannot be a
   map key, or part of a struct key (refused); (4) `&xs[i]` and `&s.F` are
   equal by `==` but are two map keys -- only `&x`, `&T{}` and `new` are
-  canonical; (5) a pointer-receiver call on a `for i := ...` clause
-  variable takes its address without `loopCaptures` seeing it, so a
-  method that KEEPS its receiver shares one cell across iterations; (6) a
+  canonical; (6) a
   pointer method called on an element or field (`xs[i].M()`) gets a
   pointer to the struct in hand rather than to the slot, which is exact
   for everything the method does but does not follow a later `xs[i] =
-  P{}` -- again only visible to a method that keeps its receiver. That
+  P{}` -- only visible to a method that keeps its receiver. That
   trade bought back most of the cost of real receivers (an element's
   pointer method went from +69% to +24% over the bare-struct receiver).
+  *Done 2026-12-02:* (5), the pointer-receiver call on a `for i := ...`
+  clause variable. `loopCaptures` now sees a pointer method called on
+  storage inside a clause variable (`c.Keep()`, `w.In.Keep()`,
+  `w.Arr[1].Keep()`), and each iteration's cell is a copy that keeps the
+  declared type. Fixing it turned up more of the same: a struct clause
+  variable was shared by every iteration's cell even with a closure or
+  an explicit `&c`, so all three printed the last iteration; and a
+  capturing loop's `i = "s"` went through untyped. **Left, and why:**
+  (1), (2) and (6) are representation trades (addressable arrays, a
+  minted type per pointer target, slot-following receivers), each with a
+  hot-path cost to measure first. (3) touches every map-key encode and
+  decode site. (4) needs an identity table with weak references for
+  `&xs[i]`; `&s.F` alone could be interned on its variable's pointer.
 
 ## Validate
 
