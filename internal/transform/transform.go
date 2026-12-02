@@ -161,8 +161,17 @@ func File(name string, chunks []classify.Chunk, baseTab int) (*Result, error) {
 }
 
 var (
-	topFuncRe    = regexp.MustCompile(`^(\s*)func\s+([A-Za-z_][A-Za-z0-9_]*)\s*\(`)
-	methodRe     = regexp.MustCompile(`^(\s*)func\s*\(\s*([A-Za-z_][A-Za-z0-9_]*)\s+(\*?)\s*([A-Za-z_][A-Za-z0-9_]*)\s*\)\s*([A-Za-z_][A-Za-z0-9_]*)\s*\(`)
+	topFuncRe = regexp.MustCompile(`^(\s*)func\s+([A-Za-z_][A-Za-z0-9_]*)\s*\(`)
+	// methodRe matches a method declaration's opening up to the "(" of its
+	// parameter list. Groups: 1 indent, 2 receiver name, 3 "*" or "",
+	// 4 receiver type, 5 method name.
+	//
+	// The receiver name is optional, as it is in Go: `func (T) f(` and
+	// `func (*T) f(` leave group 2 empty. The optional group needs no
+	// lookahead to stay unambiguous: in `(T)` it takes "T", then needs
+	// whitespace and finds ")", so it matches nothing and "T" goes to the
+	// type group; in `(*T)` it cannot start at "*" at all.
+	methodRe     = regexp.MustCompile(`^(\s*)func\s*\(\s*(?:([A-Za-z_][A-Za-z0-9_]*)\s+)?(\*?)\s*([A-Za-z_][A-Za-z0-9_]*)\s*\)\s*([A-Za-z_][A-Za-z0-9_]*)\s*\(`)
 	importRe     = regexp.MustCompile(`^\s*import\s+(?:[A-Za-z_][A-Za-z0-9_]*\s+)?"([^"]+)"\s*$`)
 	quotedPathRe = regexp.MustCompile(`"([^"]+)"`)
 )
@@ -195,6 +204,19 @@ func rewriteGoChunk(name string, ch classify.Chunk, lines []string, addTab func(
 		// (receiver becomes the first parameter).
 		if m := methodRe.FindStringSubmatch(lines[0]); m != nil {
 			indent, recvName, star, recvType, name := m[1], m[2], m[3], m[4], m[5]
+			// An unnamed receiver, `func (T) f(`, still becomes the
+			// first parameter, and it is spelled `_ T` rather than a bare
+			// `T`. A bare type would be read as a parameter NAME once the
+			// method's own parameters are named: `func(T, k int)` is
+			// T and k, both int, which parses and silently misbinds. `_`
+			// keeps the receiver a type, matching what a named receiver
+			// emits. Both forms therefore need the method's own
+			// parameters to be named: `func (T) f(int)` emits
+			// `func(_ T, int)`, which mixes named and unnamed parameters
+			// and go/parser refuses it, loudly, at the declaration.
+			if recvName == "" {
+				recvName = "_"
+			}
 			rest := lines[0][len(m[0]):]
 			head := indent + MethodPrefix + recvType + "_" + name +
 				" := func(" + recvName + " " + star + recvType

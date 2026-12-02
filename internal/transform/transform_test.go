@@ -193,6 +193,8 @@ func TestEachRewriteKeepsPositions(t *testing.T) {
 		{"func hoist then a capture", "func greet(n string) string { return n + $(echo !) + tail }\n"},
 		{"method hoist", "type P struct{ X int }\nfunc (p P) Get(k int) int { return p.X + k }\n"},
 		{"method with no params", "type P struct{ X int }\nfunc (p *P) Bump() { p.X++ }\n"},
+		{"method with an unnamed receiver", "type P struct{ X int }\nfunc (P) Get(k int) int { return k + tail }\n"},
+		{"pointer method with an unnamed receiver", "type P struct{ X int }\nfunc ( *P ) Bump() { tail++ }\n"},
 		{"shell chunk keeps the line", "echo one\nx := 1\nls -l |\n  wc -l\ny := x + 2\n"},
 		{"import block", "import (\n\t\"strings\"\n\tm \"math\"\n)\nz := strings.ToUpper(\"q\")\n"},
 		{"capture inside a string is not one", "s := \"$(echo no)\" + `$(nor this)` // $(or this)\nk := s\n"},
@@ -208,6 +210,31 @@ func TestEachRewriteKeepsPositions(t *testing.T) {
 				t.Errorf("nothing was position-checked:\n%s", res.GoSrc)
 			}
 		})
+	}
+}
+
+// A method declaration hoists to __m_<Type>_<Name> with the receiver as
+// the first parameter, for all four receiver spellings Go allows. An
+// unnamed receiver (N-057) used to go unmatched, leaving `func (T) f()`
+// in a function body, where go/parser refused it. It is bound to `_`: a
+// bare `T` would be read as a parameter name when the method's own
+// parameters are named (`func(T, k int)` is two ints).
+func TestMethodHoistForEveryReceiverSpelling(t *testing.T) {
+	for _, c := range []struct{ decl, want string }{
+		{"func (p P) Get(k int) int { return k }", "__m_P_Get := func(p P, k int) int { return k }"},
+		{"func (p *P) Get(k int) int { return k }", "__m_P_Get := func(p *P, k int) int { return k }"},
+		{"func (P) Get(k int) int { return k }", "__m_P_Get := func(_ P, k int) int { return k }"},
+		{"func (*P) Get(k int) int { return k }", "__m_P_Get := func(_ *P, k int) int { return k }"},
+		{"func ( * P ) Get() int { return 1 }", "__m_P_Get := func(_ *P) int { return 1 }"},
+		{"func (P) Get() int { return 1 }", "__m_P_Get := func(_ P) int { return 1 }"},
+	} {
+		res := emit(t, "m.grsh", "type P struct{ X int }\n"+c.decl+"\n")
+		if body := emittedBody(t, res); len(body) < 2 || body[1] != c.want {
+			t.Errorf("%s\n  emitted %q\n  want    %q", c.decl, body, c.want)
+		}
+		if _, err := parser.ParseFile(token.NewFileSet(), "m.go", res.GoSrc, 0); err != nil {
+			t.Errorf("%s: emitted Go does not parse: %v\n%s", c.decl, err, res.GoSrc)
+		}
 	}
 }
 
