@@ -88,7 +88,7 @@ Earlier closures live in the session docs.
   structs, not only `len` (call.go's fill loop stops at the length), or
   a reslice exposes nil structs. Found in N-050.
 
-- **N-054** · raised `SESSION-STEM` · value medium · **[rel]**
+- **N-054** · raised `2026-1202-1329-n051-n052-named-results-map-entry-stores` · value medium · **[rel]**
   **A multi-value call does not spread into another call's arguments.**
   `func two() (int, int)`; `fmt.Println(two())` prints `1` -- the
   second result is silently dropped -- and `add(two())` into `func
@@ -173,7 +173,7 @@ Wanted, but not next.
 
 Newest first. Earlier closures live in the session docs.
 
-- **N-052** · raised `2026-1202-1311-n048-n050-iface-struct-keys-second-session-zeros` · closed 2026-12-02, `SESSION-STEM`
+- **N-052** · raised `2026-1202-1311-n048-n050-iface-struct-keys-second-session-zeros` · closed 2026-12-02, `2026-1202-1329-n051-n052-named-results-map-entry-stores`
   **What lies inside a map entry's value is not assignable.** The item's
   premise was half right: on a MISS the write went to a dropped zero, but
   on a HIT `m[k].X = 5` wrote into the map's own struct (a map read hands
@@ -192,7 +192,7 @@ Newest first. Earlier closures live in the session docs.
   into a call's struct result (`f().X = 1`) still writes a temporary
   that is dropped, where Go refuses it.
 
-- **N-051** · raised `2026-1202-1311-n048-n050-iface-struct-keys-second-session-zeros` · closed 2026-12-02, `SESSION-STEM`
+- **N-051** · raised `2026-1202-1311-n048-n050-iface-struct-keys-second-session-zeros` · closed 2026-12-02, `2026-1202-1329-n051-n052-named-results-map-entry-stores`
   **Named results work.** The classifier now records every ident in a
   func header's parenthesised groups up to the body (receiver,
   parameters, results) -- which also fixes a METHOD's parameters, whose
