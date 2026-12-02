@@ -32,19 +32,9 @@ Earlier closures live in the session docs.
   performance, **[ux]** usability — so the list reads by concern as well
   as by ID.
 
-**Next ID: N-049**
+**Next ID: N-050**
 
 ## Open
-
-- **N-005** · raised `2026-0828-0113-script-struct-types-in-type-position` · value medium · **[rel]**
-  **Still unsupported in type position:** pointer types (`*P` beyond
-  method receivers) and fixed-size arrays. Both are value-semantics work
-  rather than parsing: an array held in an interface is not addressable,
-  so `a[0] = 1` has to copy, modify and rebind, and every store site has
-  to copy it the way `copyOnStore` copies a struct; a pointer needs a
-  cell that `&x` can hand out and `*p` can read and write. (Done since:
-  qualified types via N-009; type switches, `fallthrough`, `any(x)` in
-  4601b82; anonymous `struct{...}` types 2026-11-27.)
 
 - **N-027** · raised `2026-1118-1515-audit-reliability-performance-usability` · value medium · **[ux]**
   **A script's exit status ignores the Go that ran last — needs a
@@ -80,6 +70,27 @@ Earlier closures live in the session docs.
   compares addresses. Likely fix: encode a `*StructVal` crossing into an
   interface-typed key the same way (and decode it on `range`), which also
   touches `map[any]` rendering/ordering. Found writing N-008's loop test.
+
+- **N-049** · raised `2026-1202-1054-n005-pointers-and-arrays` · value low · **[rel]**
+  **What pointers and arrays (N-005) left behind**, each documented in
+  LANGUAGE.md rather than silent: (1) slicing an array copies it, so a
+  write through `a[:]` does not reach `a` -- arrays are immutable boxes
+  in an interface, and aliasing would need them held addressable; (2) a
+  container of pointers does not check its pointers' targets (`[]*P`
+  takes a `*Q`, and `x.([]*P)` cannot tell the two apart), since every
+  pointer is one `*Pointer` storage type -- minting per target, as
+  structs are minted, would close it; (3) an array of structs cannot be a
+  map key, or part of a struct key (refused); (4) `&xs[i]` and `&s.F` are
+  equal by `==` but are two map keys -- only `&x`, `&T{}` and `new` are
+  canonical; (5) a pointer-receiver call on a `for i := ...` clause
+  variable takes its address without `loopCaptures` seeing it, so a
+  method that KEEPS its receiver shares one cell across iterations; (6) a
+  pointer method called on an element or field (`xs[i].M()`) gets a
+  pointer to the struct in hand rather than to the slot, which is exact
+  for everything the method does but does not follow a later `xs[i] =
+  P{}` -- again only visible to a method that keeps its receiver. That
+  trade bought back most of the cost of real receivers (an element's
+  pointer method went from +69% to +24% over the bare-struct receiver).
 
 ## Validate
 
@@ -156,6 +167,17 @@ Wanted, but not next.
 ## Closed
 
 Newest first. Earlier closures live in the session docs.
+
+- **N-005** · raised `2026-0828-0113-script-struct-types-in-type-position` · closed 2026-12-02, `2026-1202-1054-n005-pointers-and-arrays`
+  **Pointers and fixed-size arrays.** A pointer is a *place* -- a
+  variable's binding, a slice or array element, a struct field, a heap
+  cell -- that `&x` hands out and `*p` reads and writes (`pointer.go`);
+  `&x` is interned per scope, and pointer receivers get a real pointer.
+  An array is a native `[N]T` in an interface: `a[i] = v` copies, writes
+  and stores back through the array's own place, and `copyOnStore` copies
+  an array of structs. `Next *Node` may name the struct being declared. A
+  line starting `*p = ...` classifies as Go (rule 7b). Checked against
+  `go run` on 46 programs; residue is N-049.
 
 - **N-008** · raised `2026-0828-1145-minted-struct-map-keys` · closed 2026-11-27, `2026-1127-2051-n008-one-struct-type-per-shape`
   **An identical re-declaration is one type.** User's call: one key type,
