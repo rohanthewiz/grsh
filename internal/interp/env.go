@@ -67,6 +67,19 @@ type Env struct {
 	parent *Env
 	vars   []binding
 	index  map[string]int // name → position in vars; nil while vars is scanned
+
+	// ptrs interns the pointer to each binding whose address the script
+	// has taken (pointer.go), indexed by position in vars, so `&x` is the
+	// same *Pointer every time: == and map keys then work on pointers to
+	// variables with Go's own identity, and a pointer-receiver method
+	// called on a variable in a loop allocates its receiver once. nil
+	// until the first `&`, which most scopes never see.
+	//
+	// It is ONE word, behind a pointer, because every block allocates an
+	// Env: at 40 bytes it sat in the 48-byte size class, and a word fills
+	// that for free, where an inline slice header would push every scope
+	// into the 64-byte class to serve the few that take an address.
+	ptrs *[]*Pointer
 }
 
 func NewEnv(parent *Env) *Env {

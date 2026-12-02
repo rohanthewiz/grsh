@@ -2,6 +2,7 @@ package interp
 
 import (
 	"reflect"
+	"strconv"
 	"strings"
 )
 
@@ -177,6 +178,9 @@ func (d TypeDesc) Zero() Value {
 		return nil
 	case d.IsStruct():
 		return d.ST.newZero()
+	case d.RT.Kind() == reflect.Array:
+		// An array of structs zeroes to real structs (array.go).
+		return zeroStore(d.RT).Interface()
 	}
 	return reflect.Zero(d.RT).Interface()
 }
@@ -193,6 +197,25 @@ func (d TypeDesc) String() string {
 	// happens to be.
 	if d.IsStruct() {
 		return d.ST.Name
+	}
+	// A pointer is one type in storage whatever it points at, so it is
+	// spelled from el; and so is any container with a pointer inside,
+	// whose RT has lost the target the same way.
+	if d.RT == pointerType {
+		if d.el == nil {
+			return "pointer"
+		}
+		return "*" + d.el.String()
+	}
+	if d.el != nil && strings.Contains(d.RT.String(), pointerType.String()) {
+		switch d.RT.Kind() {
+		case reflect.Slice:
+			return "[]" + d.el.String()
+		case reflect.Array:
+			return "[" + strconv.Itoa(d.RT.Len()) + "]" + d.el.String()
+		case reflect.Map:
+			return "map[" + d.Key().String() + "]" + d.el.String()
+		}
 	}
 	// Minted names go first and unconditionally: one CONTAINS
 	// *interp.StructVal, so a pass looking for that erasure would cut a
@@ -231,5 +254,8 @@ func eraseNames(s, name string) string {
 	for _, erased := range [2]string{structValType.String(), structKeyType.String()} {
 		s = strings.ReplaceAll(s, erased, name)
 	}
-	return s
+	// A pointer with nothing to say where it points: the storage type
+	// already reads *interp.Pointer, so dropping the package leaves the
+	// neutral *pointer rather than grsh's internals.
+	return strings.ReplaceAll(s, pointerType.String(), "*pointer")
 }

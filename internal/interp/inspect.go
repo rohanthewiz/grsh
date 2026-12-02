@@ -94,6 +94,12 @@ func inspectValue(name string, v Value) string {
 		return name + " = nil"
 	case *Closure:
 		return name + " = " + t.String() + signatureOf(t)
+	case *Pointer:
+		// A nil pointer holds no target to name its type by.
+		if t == nil {
+			return name + " = nil"
+		}
+		return fmt.Sprintf("%s: %s = %s", name, t.typeName(), t.String())
 	case *StructVal:
 		if t == nil {
 			return name + " = nil"
@@ -189,10 +195,19 @@ func displayType(v Value) string {
 		}
 		return sv.Type.Name
 	}
+	if p, ok := v.(*Pointer); ok && p != nil {
+		return p.typeName()
+	}
+	if name, ok := pointerContainerName(v); ok {
+		return name
+	}
 	rv := reflect.ValueOf(v)
 	switch rv.Kind() {
 	case reflect.Slice, reflect.Array:
 		if name, ok := elemStructName(rv, rv.Type().Elem()); ok {
+			if rv.Kind() == reflect.Array {
+				return "[" + strconv.Itoa(rv.Len()) + "]" + name
+			}
 			return "[]" + name
 		}
 	case reflect.Map:

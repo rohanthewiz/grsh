@@ -40,6 +40,7 @@ Rules are applied top-to-bottom per logical line; the first match wins.
 | 5 | First word is a Go keyword¹ | **Go** | `for`, `if x > 1 {`, `var n int`, `return` |
 | 6 | Contains `:=` outside quotes/parens | **Go** | `x := 5`, `out := $(date)` |
 | 7 | First word is a **declared** identifier followed by `=` `,` `(` `[` `++` `--` `+=` `-=` `*=` `/=` `%=` or a selector-shaped `.`² | **Go** | `x = 1`, `x++`, `myfn(3)`, `r.Stars = 9` |
+| 7b | Rule 7 behind one or more `*`: a **dereference** of a declared identifier | **Go** | `*p = 5`, `*p++`, `**pp = 1` |
 | 8 | First word is a registered package immediately followed by `.` | **Go** | `fmt.Println("hi")` |
 | 9 | Everything else | **shell** | `git status`, `dd if=/dev/zero`, `time ls` |
 
@@ -297,8 +298,9 @@ captures buffer output.
 
 - `var`, `const`, `:=`, `=`, multi-assignment, `+=` and friends, `++`/`--`
 - Types: `bool`, `int`, `int64`, `float64`, `string`, `byte`, `rune`,
-  `any`, `error`; slices `[]T`; maps `map[K]V`; struct **types**
-  (declaration, literals, field get/set — no embedding yet)
+  `any`, `error`; slices `[]T`; maps `map[K]V`; fixed-size arrays
+  `[N]T`; pointers `*T`; struct **types** (declaration, literals, field
+  get/set — no embedding yet)
 - A declared struct type works **in type position** like any other:
   `[]Item`, `map[string]Item`, `[][]Item`, `var it Item`,
   `make([]Item, 3)` (elements are zero structs, not nils), a
@@ -326,9 +328,33 @@ captures buffer output.
   the way Go refuses it — comparing one is an error, not a `false`.
   The same verdict decides map keys: `map[P]V` is refused for exactly
   the P that `==` refuses.
+- **Pointers**: `&x`, `*p`, `*p = v`, `new(T)`, `&T{...}`, `p.Field`
+  and `p.Method()` through a pointer, `**pp`, `p == q`, `p == nil`, and
+  `*T` in any type position (`var p *Node`, `[]*Item`,
+  `map[string]*Item`, a parameter, a field). A pointer aliases what it
+  points at, as Go's does — a variable (a local that outlives its
+  function included), a slice element, a struct field, an array element.
+  A struct may point at itself (`type Node struct { V int; Next *Node }`),
+  which is what linked lists and trees need; nested literals elide `&T`
+  (`[]*Item{{"nut", 2}}`). A `for i := ...` loop gives each iteration its
+  own `i`, so `&i` taken in three iterations is three pointers.
+  `&m[k]` is refused, as in Go. Printing follows Go's `%v`: `&Item{...}`
+  for a pointer to a struct (or array, slice, map), an address for any
+  other pointer and for a pointer nested inside a printed value — which
+  is what keeps a cycle from printing forever.
+- **Fixed-size arrays**: `[N]T`, `[...]T{...}`, keyed elements
+  (`[5]int{1, 4: 9}`), element writes at any depth (`grid[1][2] = 5`,
+  `s.Cells[4] = 1`, `p[i]` through a pointer to an array). Arrays are
+  **values**: assignment, a parameter and a range all copy, `==` compares
+  element-wise, and an array of comparable elements is a map key
+  (`map[[2]int]bool`). `make` refuses an array type, as Go does.
 - **Struct methods**: top-level `func (p Point) Norm() float64 {...}`
   and `func (p *Point) Scale(f float64) {...}`. Go semantics: a value
-  receiver sees a copy, a pointer receiver mutates the instance.
+  receiver sees a copy, a pointer receiver gets the instance's address —
+  it can mutate it, replace it whole (`*p = Point{}`), or keep it. A
+  pointer method called on a nil `*T` runs with a nil receiver when the
+  variable, parameter or field holding the nil declares `*T` (the idiom
+  a recursive `Len` on a list relies on).
   Methods hoist like functions (declaration order doesn't matter) and
   work in `{expr}` interpolation. Method *values* (`f := p.Norm`) are
   not supported — call them.
@@ -362,8 +388,9 @@ captures buffer output.
   unwinds, and the recovered function returns its results' zero values.
   Interpreter runtime errors (division by zero, an index out of range)
   are recoverable too, and `recover` returns them as an `error` reading
-  `runtime error: …`. Ctrl+C and `exit` are not recoverable. `new(T)` is
-  recognised but refused until grsh has pointer values.
+  `runtime error: …`. Ctrl+C and `exit` are not recoverable. A nil
+  pointer dereference is a runtime error too, reading Go's own
+  `invalid memory address or nil pointer dereference`.
 - `iff(cond, a, b)` — the missing ternary. Lazy like a real `?:`: only
   the taken branch evaluates, so `iff(len(xs) > 0, xs[0], "none")` is
   safe on an empty slice. Nest it for chains.
@@ -396,9 +423,10 @@ captures buffer output.
 ### Not supported yet
 
 Goroutines/channels/`select`, struct embedding, method values, interfaces
-beyond `any`/`error`, generics, `goto`, spread calls (`xs...`),
-fixed-size arrays, pointers (beyond method receivers). Unsupported constructs fail with a positioned error naming
-the construct.
+beyond `any`/`error`, generics, `goto`, spread calls (`xs...`). An array
+of structs cannot be a map key yet (refused, not silently wrong).
+Unsupported constructs fail with a positioned error naming the
+construct.
 
 All compound assignments work, including the bitwise set
 (`&= |= ^= <<= >>= &^=`), as do unary `^x` complement and `&^`.
@@ -434,6 +462,23 @@ All compound assignments work, including the bitwise set
   RENDER in, which is deterministic but is not `fmt`'s.
 - `type` declarations create dynamic struct types; `fmt.Println(v)`
   prints them as `Name{Field: val, ...}`.
+- **Slicing an array copies it.** Go's `a[1:3]` aliases `a`, so a write
+  through the slice reaches the array; in grsh the slice is over a copy.
+  Reading is exact — `sum[:]` of a hash, the common use — but a write
+  through the slice does not come back to the array. Slicing a slice is
+  unaffected.
+- **A container of pointers does not check what they point at.** Every
+  pointer shares one storage type, so a `[]*Item` accepts a `*Order`, and
+  `v.([]*Item)` cannot tell a `[]*Item` from a `[]*Order`. A declared
+  `*Item` variable, parameter or field does check.
+- **`&x` is one pointer; `&xs[i]` and `&s.F` are built per use.** Two of
+  the latter compare equal with `==`, as Go's do, but as map keys they
+  are two keys. Pointers from `&x`, `&T{...}` and `new` are the same
+  pointer however often they are taken or copied, so they key a map
+  exactly as in Go.
+- **A pointer method called on a temporary runs against the temporary.**
+  Go refuses `T{}.PtrMethod()` and `f().PtrMethod()`; grsh has always
+  run them, and the receiver is a pointer to that temporary.
 - **`== nil` unwraps reference values.** A nil map, slice, func, chan or
   pointer compares equal to `nil` (`var m map[string]int; m == nil` is
   true; `re, err := regexp.Compile("(")` leaves `re == nil` true), and so

@@ -9,8 +9,9 @@
 //  4. leading Go keyword (if, for, func, var, ...) → Go; `go` is
 //     deliberately NOT in the set — `go build` is a command
 //  5. `:=` outside quotes/parens → Go
-//  6. leading declared identifier followed by Go-ish punctuation → Go;
-//     leading registered package name followed by '.' → Go
+//  6. leading declared identifier followed by Go-ish punctuation → Go,
+//     also behind a dereference (`*p = 1`, `**pp++`); leading registered
+//     package name followed by '.' → Go
 //  7. default → Shell
 package classify
 
@@ -343,6 +344,20 @@ func (c *Classifier) classifyLine(t string) (Kind, string) {
 		// Package selector must be immediate: `fmt.Println` yes, `time ls` no.
 		if c.pkgs[tok] && strings.HasPrefix(t[len(tok):], ".") {
 			return Go, "package-selector"
+		}
+	}
+	// Rule 6c: a dereference of a declared identifier, `*p = 5`, `*p++`,
+	// `**pp = 1`, `*a, *b = *b, *a` -- rule 6 with the stars in front.
+	// Without it a pointer write ran as a SHELL line: the leading `*p`
+	// globbed, and either found no command or, worse, matched a file and
+	// ran that. A real command starting with `*` names a glob, and a glob
+	// whose text after the stars is a declared Go name followed by Go
+	// punctuation is not one anybody types.
+	if t[0] == '*' {
+		rest := strings.TrimLeft(t, "*")
+		if dtok := firstToken(rest); dtok != "" && c.scope.Has(dtok) &&
+			startsGoOp(strings.TrimLeft(rest[len(dtok):], " \t")) {
+			return Go, "deref"
 		}
 	}
 	// Rule 7: default.

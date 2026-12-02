@@ -94,6 +94,12 @@ type Interp struct {
 	// in a session's world, and two sessions sharing a *StructType would
 	// tie together state that has no business being shared.
 	structBySig map[string]*StructType
+	// declaring is the struct type whose fields are being resolved right
+	// now, if any, so a field of type *Name (or []*Name, map[K]*Name)
+	// can point at the struct it is a field of -- `type Node struct {
+	// Next *Node }`. Nothing else may name a type before its declaration
+	// finishes; see typeOf's *ast.StarExpr case for why a pointer can.
+	declaring *StructType
 
 	// loopLimit caps the iterations of one `for` loop; 0 is no cap.
 	//
@@ -744,11 +750,18 @@ func clauseVars(n *ast.ForStmt) []string {
 // loopCaptures reports whether anything in the loop could still be
 // holding a clause variable's cell after its iteration ends.
 //
-// A *ast.FuncLit is the only way, and that is a property of this
-// interpreter rather than a guess: a value copied into a container is
-// copied (structs included, since Round 6), and the only thing that
-// retains an *Env is a Closure. grsh has no address-of operator, so
-// there is no `&i` to smuggle a cell out either -- see unaryOp.
+// Two things can: a *ast.FuncLit, whose Closure retains the *Env, and
+// `&` (N-005), whose pointer to a variable names the scope holding it. A
+// value copied into a container is copied (structs included, since Round
+// 6), so nothing else outlives the iteration.
+//
+// Any `&` counts, not only `&i`: the scan is syntactic and cheap, and an
+// `&` the copy turns out not to need costs a scope per iteration, which
+// is the price every closure-holding loop already pays. A pointer-
+// receiver method called on the clause variable (`for c := (C{}); ...;
+// { c.Bump() }`) takes its address implicitly and is NOT seen here; the
+// receiver only escapes if the method keeps it, which is rare enough to
+// leave as the old shared-cell behaviour.
 //
 // The whole ForStmt is scanned, not just the body, because a literal in
 // the cond or the post captures exactly as one in the body does.
@@ -758,7 +771,7 @@ func loopCaptures(n *ast.ForStmt) bool {
 		if found {
 			return false
 		}
-		if _, ok := node.(*ast.FuncLit); ok {
+		if _, ok := node.(*ast.FuncLit); ok || isAddrOf(node) {
 			found = true
 			return false
 		}

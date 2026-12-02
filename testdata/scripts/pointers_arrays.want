@@ -1,0 +1,11 @@
+ship false
+test true
+build false
+tasks: 3
+&Task{Name: solo, Done: false, Next: <nil>}
+count is 42
+new: 2
+[[0 0 0] [0 0 5]] [[9 0 0] [0 0 5]]
+2 true
+[mon tue wed] [3]string
+true false

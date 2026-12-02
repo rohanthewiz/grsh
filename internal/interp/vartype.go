@@ -92,6 +92,7 @@ func unparen(e ast.Expr) ast.Expr {
 //	a + b, -a, a < b, !a        an operator (its result is concrete:
 //	                            Go has no arithmetic on interfaces)
 //	P{...}                      a struct literal
+//	&x, &P{...}                 an address: *T, T read off the target
 //	y                           a variable that already has a type
 //
 // and never for a call, an index or a field read, where the static type
@@ -110,7 +111,20 @@ func (in *Interp) inferredTypeIn(env *Env, e ast.Expr, v Value) *TypeDesc {
 	switch x := unparen(e).(type) {
 	case *ast.BasicLit, *ast.BinaryExpr, *ast.CompositeLit:
 	case *ast.UnaryExpr:
-		if x.Op == token.AND || x.Op == token.ARROW {
+		if x.Op == token.AND {
+			// `p := &x` makes p a *T, so `p = 5` and `p = &s` of another
+			// type are refused as Go refuses them. Unlike a container's,
+			// a pointer's declared type never converts what is stored --
+			// coercePointer only checks -- so holding p to it aliases
+			// nothing, which is the reason containers are left out below.
+			if p, ok := v.(*Pointer); ok && p != nil {
+				if el, ok := p.elemDesc(); ok {
+					return &TypeDesc{RT: pointerType, el: &el}
+				}
+			}
+			return nil
+		}
+		if x.Op == token.ARROW {
 			return nil
 		}
 	case *ast.CallExpr:

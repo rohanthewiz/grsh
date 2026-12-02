@@ -1,0 +1,60 @@
+# Pointers and fixed-size arrays (N-005), in the shape a script uses them:
+# a linked structure built with &T{}, a pointer-receiver method, *p at the
+# start of a line, and arrays as values -- mixed with shell lines.
+type Task struct {
+    Name string
+    Done bool
+    Next *Task
+}
+
+func (t *Task) Finish() {
+    t.Done = true
+}
+
+func (t *Task) Len() int {
+    if t == nil {
+        return 0
+    }
+    return 1 + t.Next.Len()
+}
+
+# A linked list, newest first.
+var head *Task
+for _, name := range []string{"build", "test", "ship"} {
+    head = &Task{Name: name, Next: head}
+}
+head.Next.Finish()
+for t := head; t != nil; t = t.Next {
+    fmt.Println(t.Name, t.Done)
+}
+fmt.Println("tasks:", head.Len())
+fmt.Println(&Task{Name: "solo"})
+
+# *p as a statement is Go, not a glob.
+count := 0
+p := &count
+*p = 40
+*p += 2
+echo "count is {count}"
+
+# new, and a pointer handed to a function.
+bump := func(n *int) { *n++ }
+n := new(int)
+bump(n)
+bump(n)
+fmt.Println("new:", *n)
+
+# Arrays are values: a copy is a copy, and an element write works at depth.
+var grid [2][3]int
+grid[1][2] = 5
+copyOf := grid
+copyOf[0][0] = 9
+fmt.Println(grid, copyOf)
+fmt.Println(len(grid), grid == [2][3]int{{0, 0, 0}, {0, 0, 5}})
+days := [...]string{"mon", "tue", "wed"}
+fmt.Printf("%v %T\n", days, days)
+
+# An array is a map key.
+seen := map[[2]int]bool{}
+seen[[2]int{1, 2}] = true
+fmt.Println(seen[[2]int{1, 2}], seen[[2]int{2, 1}])

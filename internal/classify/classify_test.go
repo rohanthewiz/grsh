@@ -244,6 +244,39 @@ func TestScopeSensitive(t *testing.T) {
 	}
 }
 
+// TestDerefOfADeclaredName pins rule 6c (N-005): a line that dereferences
+// a declared name is Go. Before it, `*p = 7` was a SHELL line whose `*p`
+// globbed -- "command not found", or a matching file run as a command.
+// A glob that only looks like one stays a command: an undeclared name, a
+// declared one followed by an argument, a pattern with no name at all.
+func TestDerefOfADeclaredName(t *testing.T) {
+	cases := []struct {
+		line string
+		want Kind
+	}{
+		{`*p = 7`, Go},
+		{`*p++`, Go},
+		{`*p += 2`, Go},
+		{`**p = 1`, Go},
+		{`*p, *p = 1, 2`, Go},
+		{`*p.X = 3`, Go}, // a field through the pointer: rule 6's selector
+		{`*q = 1`, Shell},
+		{`*p extra`, Shell},
+		{`*.txt`, Shell},
+		{`* p = 1`, Shell}, // the star must touch the name
+	}
+	for _, c := range cases {
+		cl := New(testPkgs)
+		chunks, err := cl.File("x := 5\np := &x\n" + c.line)
+		if err != nil {
+			t.Fatalf("%q: %v", c.line, err)
+		}
+		if got := chunks[2]; got.Kind != c.want {
+			t.Errorf("%q: got %v (rule %s), want %v", c.line, got.Kind, got.Rule, c.want)
+		}
+	}
+}
+
 // TestBlocksAndContinuations verifies multi-line Go handling.
 func TestBlocksAndContinuations(t *testing.T) {
 	src := strings.Join([]string{

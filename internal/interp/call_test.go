@@ -470,7 +470,9 @@ make([]int, n)`, "negative length")
 
 func TestBuiltinMakeRejectsUnsupportedTypes(t *testing.T) {
 	wantErr(t, `make(chan int)`, "")
-	wantErr(t, `make([3]int)`, "fixed-size arrays are not supported")
+	// An array is a supported type (N-005) that make still refuses, as
+	// Go does: it has nothing to size.
+	wantErr(t, `make([3]int)`, "cannot make [3]int")
 }
 
 // iff is grsh's lazy ternary: the condition decides, and only the chosen

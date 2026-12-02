@@ -71,6 +71,13 @@ func holdsType(v Value, d TypeDesc) bool {
 		sv, ok := v.(*StructVal)
 		return ok && sv != nil && sv.Type == d.ST
 	}
+	// Every pointer is a *Pointer, so the target decides. A nil one
+	// carries no target, and is taken to be whichever pointer type was
+	// asked about.
+	if d.RT == pointerType {
+		p, ok := v.(*Pointer)
+		return ok && (d.el == nil || p.pointsTo(*d.el))
+	}
 	// A container answers on its TYPE alone, at both leaves: its element
 	// type and its key type are each minted per struct, so []P and []Q —
 	// and map[P]int and map[Q]int — are genuinely different reflect.Types.
@@ -89,7 +96,7 @@ func singleValued(e ast.Expr) bool {
 	switch e.(type) {
 	case *ast.Ident, *ast.BasicLit, *ast.BinaryExpr, *ast.UnaryExpr,
 		*ast.SelectorExpr, *ast.IndexExpr, *ast.SliceExpr,
-		*ast.CompositeLit, *ast.FuncLit:
+		*ast.CompositeLit, *ast.FuncLit, *ast.StarExpr:
 		return true
 	}
 	return false
@@ -142,11 +149,19 @@ func (in *Interp) eval1(env *Env, e ast.Expr) (Value, error) {
 		return in.evalBinary(env, n)
 
 	case *ast.UnaryExpr:
+		// &x is about x's LOCATION, not its value, so it is resolved
+		// before x would be evaluated (pointer.go).
+		if n.Op == token.AND {
+			return in.addressOf(env, n)
+		}
 		v, err := in.eval1(env, n.X)
 		if err != nil {
 			return nil, err
 		}
 		return in.unaryOp(n, n.Op, v)
+
+	case *ast.StarExpr:
+		return in.evalDeref(env, n)
 
 	case *ast.SelectorExpr:
 		return in.evalSelector(env, n)
@@ -411,6 +426,15 @@ func (in *Interp) binaryOp(n ast.Node, op token.Token, x, y Value) (Value, error
 	// there is no ordering on structs, in Go or here.
 	_, xIsStruct := x.(*StructVal)
 	_, yIsStruct := y.(*StructVal)
+	// Two pointers are equal when they name the same location, which two
+	// *Pointers built by separate `&xs[i]`s do without being one object.
+	// An array of structs compares its elements as structs, not as the
+	// pointers its storage holds them by.
+	_, xIsPtr := x.(*Pointer)
+	_, yIsPtr := y.(*Pointer)
+	if xIsPtr || yIsPtr || (valueHoldsStructArray(x) && valueHoldsStructArray(y)) {
+		xIsStruct = true
+	}
 	if (xIsStruct || yIsStruct) && (op == token.EQL || op == token.NEQ) {
 		eq, err := in.valuesEqual(n, x, y)
 		if err != nil {
@@ -646,6 +670,12 @@ func valTypeName(v Value) string {
 	}
 	if _, ok := v.(*Closure); ok {
 		return "func" // the carrier, *interp.Closure, is grsh's, not the script's
+	}
+	if p, ok := v.(*Pointer); ok && p != nil {
+		return p.typeName()
+	}
+	if name, ok := pointerContainerName(v); ok {
+		return name
 	}
 	return scriptTypeName(reflect.TypeOf(v))
 }
@@ -944,8 +974,14 @@ func assignOp(tok token.Token) (token.Token, bool) {
 }
 
 // setLValue writes v to an assignable target. Every target here is a
-// storage location, so the value is copied on the way in for all three
-// of them -- a name, a container slot, and a struct field.
+// storage location, so the value is copied on the way in for all of them
+// -- a name, a container slot, a struct field, a pointer's target.
+//
+// The common targets keep their direct paths: a name, a slice or map
+// element whose container is a name, and a field. Everything else -- an
+// array element, *p, a container reached through another expression --
+// goes through placeOf, which evaluates each sub-expression once and
+// writes back through as many levels as the target needs (pointer.go).
 func (in *Interp) setLValue(env *Env, lhs ast.Expr, v Value) error {
 	v = copyOnStore(v)
 	switch t := lhs.(type) {
@@ -962,27 +998,70 @@ func (in *Interp) setLValue(env *Env, lhs ast.Expr, v Value) error {
 		}
 		return nil
 	case *ast.IndexExpr:
-		container, err := in.eval1(env, t.X)
-		if err != nil {
-			return err
+		// xs[i] = v, s.Items[i] = v, grid[i][j] = v: when the container is
+		// a slice or a map it is a reference, so writing into the value in
+		// hand IS the write and nothing needs to come back -- evaluate it
+		// as before and be done. Only an array (or a pointer to one) needs
+		// the write carried back through its place.
+		//
+		// That fallback re-reads t.X, which is only harmless when reading
+		// it has no side effect: pureExpr. An impure container -- one with
+		// a call in it, `rows[next()][0] = v` -- goes to placeOf directly,
+		// which evaluates every part once.
+		if pureExpr(t.X) {
+			container, err := in.eval1(env, t.X)
+			if err != nil {
+				return err
+			}
+			if k := reflect.ValueOf(container).Kind(); k == reflect.Slice || k == reflect.Map {
+				idx, err := in.eval1(env, t.Index)
+				if err != nil {
+					return err
+				}
+				return in.setIndexed(t, container, idx, v)
+			}
 		}
-		idx, err := in.eval1(env, t.Index)
-		if err != nil {
-			return err
-		}
-		return in.setIndexed(t, container, idx, v)
+		return in.storeAtPlace(env, t, v)
 	case *ast.SelectorExpr:
+		// The receiver is evaluated, not resolved as a place: a field
+		// write lands in the struct in hand, which IS its location's
+		// struct (copyOnStore gives every location its own). That is
+		// true even inside an array, whose box the array's location owns
+		// alone for the same reason.
 		recv, err := in.eval1(env, t.X)
 		if err != nil {
 			return err
+		}
+		if p, ok := recv.(*Pointer); ok {
+			if p == nil {
+				return in.errAt(t, errNilDeref)
+			}
+			if recv, err = p.load(); err != nil {
+				return in.wrapAt(t, err)
+			}
 		}
 		if sv, ok := recv.(*StructVal); ok {
 			return in.setStructField(t, sv, t.Sel.Name, v)
 		}
 		return in.errAt(lhs, fmt.Sprintf("cannot assign to field of %s", valTypeName(recv)))
+	case *ast.StarExpr, *ast.ParenExpr:
+		return in.storeAtPlace(env, t, v)
 	default:
 		return in.errAt(lhs, fmt.Sprintf("cannot assign to %T yet", lhs))
 	}
+}
+
+// storeAtPlace is setLValue for a target that needs resolving: v is
+// already copied.
+func (in *Interp) storeAtPlace(env *Env, lhs ast.Expr, v Value) error {
+	pl, err := in.placeOf(env, lhs, false)
+	if err != nil {
+		return err
+	}
+	if err := pl.store(v); err != nil {
+		return in.wrapAt(lhs, err)
+	}
+	return nil
 }
 
 func (in *Interp) setIndexed(n ast.Node, container, idx, v Value) error {
@@ -1033,6 +1112,12 @@ func (in *Interp) evalIndex(env *Env, n *ast.IndexExpr) (Value, error) {
 	if err != nil {
 		return nil, err
 	}
+	return in.indexValue(n, container, idx)
+}
+
+// indexValue is container[idx] once both have been evaluated -- evalIndex's
+// second half, shared with placeOf, which must not evaluate them twice.
+func (in *Interp) indexValue(n *ast.IndexExpr, container, idx Value) (Value, error) {
 	rv := reflect.ValueOf(container)
 	switch rv.Kind() {
 	case reflect.Map:
@@ -1058,6 +1143,14 @@ func (in *Interp) evalIndex(env *Env, n *ast.IndexExpr) (Value, error) {
 			return nil, in.errAt(n, fmt.Sprintf("index out of range [%d] with length %d", i, rv.Len()))
 		}
 		return fromStore(rv.Index(int(i))), nil
+	case reflect.Pointer:
+		// p[i] on a pointer to an array is (*p)[i], as in Go. Last among
+		// the cases so the slice and map reads above never ask.
+		if p, ok := container.(*Pointer); ok && p != nil {
+			if v, err := p.load(); err == nil && reflect.ValueOf(v).Kind() == reflect.Array {
+				return in.indexValue(n, v, idx)
+			}
+		}
 	}
 	return nil, in.errAt(n, fmt.Sprintf("cannot index %s", valTypeName(container)))
 }
@@ -1066,6 +1159,12 @@ func (in *Interp) evalSlice(env *Env, n *ast.SliceExpr) (Value, error) {
 	container, err := in.eval1(env, n.X)
 	if err != nil {
 		return nil, err
+	}
+	// p[lo:hi] on a pointer to an array slices the array, as in Go.
+	if p, ok := container.(*Pointer); ok && p != nil {
+		if v, err := p.load(); err == nil && reflect.ValueOf(v).Kind() == reflect.Array {
+			container = v
+		}
 	}
 	rv := reflect.ValueOf(container)
 	if rv.Kind() != reflect.Slice && rv.Kind() != reflect.String && rv.Kind() != reflect.Array {
@@ -1097,6 +1196,12 @@ func (in *Interp) evalSlice(env *Env, n *ast.SliceExpr) (Value, error) {
 	if lo < 0 || hi > rv.Len() || lo > hi {
 		return nil, in.errAt(n, fmt.Sprintf("slice bounds out of range [%d:%d] with length %d", lo, hi, rv.Len()))
 	}
+	// reflect cannot slice an array that is not addressable, and one in
+	// an interface never is -- this used to panic on a registry [32]byte.
+	// Sliced from a copy, so it reads right and does not alias (array.go).
+	if rv.Kind() == reflect.Array {
+		rv = sliceOfArray(rv)
+	}
 	return rv.Slice(lo, hi).Interface(), nil
 }
 
@@ -1113,6 +1218,23 @@ func (in *Interp) evalSelector(env *Env, n *ast.SelectorExpr) (Value, error) {
 	v, err := in.eval1(env, n.X)
 	if err != nil {
 		return nil, err
+	}
+	return in.evalSelectorOn(n, v)
+}
+
+// evalSelectorOn is v.Sel once v has been evaluated -- evalSelector's
+// second half, shared with placeOf.
+func (in *Interp) evalSelectorOn(n *ast.SelectorExpr, v Value) (Value, error) {
+	// p.F on a pointer is (*p).F, as in Go.
+	if p, ok := v.(*Pointer); ok {
+		if p == nil {
+			return nil, in.errAt(n, errNilDeref)
+		}
+		pv, err := p.load()
+		if err != nil {
+			return nil, in.wrapAt(n, err)
+		}
+		v = pv
 	}
 	if sv, ok := v.(*StructVal); ok {
 		return in.structField(n, sv, n.Sel.Name)
@@ -1135,6 +1257,13 @@ func (in *Interp) evalSelector(env *Env, n *ast.SelectorExpr) (Value, error) {
 func (in *Interp) rangeOver(n *ast.RangeStmt, x Value, iterate func(k, v Value) (bool, error)) error {
 	if x == nil {
 		return nil
+	}
+	// Ranging over a pointer to an array ranges over the array, as Go's
+	// does; any other pointer falls to the error below.
+	if p, ok := x.(*Pointer); ok && p != nil {
+		if v, err := p.load(); err == nil && reflect.ValueOf(v).Kind() == reflect.Array {
+			x = v
+		}
 	}
 	rv := reflect.ValueOf(x)
 	switch rv.Kind() {

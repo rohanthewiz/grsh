@@ -2,6 +2,7 @@ package interp
 
 import (
 	"reflect"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -235,6 +236,31 @@ func (d TypeDesc) sig() string {
 		return "?"
 	case d.IsStruct():
 		return "{" + d.ST.sig + "}"
+	case d.RT == pointerType:
+		// Every pointer is *Pointer, so the target has to be spelled out
+		// or `X *A` and `X *B` would sign alike. A pointer back to the
+		// struct being declared is spelled `*^`: its signature is the
+		// one being computed, and spelling it would never end.
+		if d.el == nil {
+			return "*?"
+		}
+		if d.el.IsStruct() && d.el.ST.sig == "" {
+			return "*^"
+		}
+		return "*" + d.el.sig()
+	}
+	// A container of pointers has the same blind spot one level in.
+	// Containers of anything else keep reflect's spelling, which already
+	// names every leaf.
+	if d.el != nil && strings.Contains(d.RT.String(), pointerType.String()) {
+		switch d.RT.Kind() {
+		case reflect.Slice:
+			return "[]" + d.el.sig()
+		case reflect.Array:
+			return "[" + strconv.Itoa(d.RT.Len()) + "]" + d.el.sig()
+		case reflect.Map:
+			return "map[" + d.Key().sig() + "]" + d.el.sig()
+		}
 	}
 	return d.RT.String()
 }
@@ -393,7 +419,8 @@ func zeroInSlot(t reflect.Type) Value {
 	if st := storeOwnerOf(t); st != nil {
 		return st.newZero()
 	}
-	return reflect.Zero(t).Interface()
+	// An array of structs misses to an array of zero structs.
+	return zeroStore(t).Interface()
 }
 
 // decodeMintedKey reads one map KEY as the script must see it: it

@@ -248,12 +248,52 @@ func (in *Interp) evalCall(env *Env, call *ast.CallExpr) ([]Value, error) {
 		}
 		// Method on a value: script-declared struct methods dispatch
 		// through the __m_Type_Name globals; everything else reflects.
-		recv, err := in.eval1(env, fn.X)
+		//
+		// A pointer-receiver method called on a variable takes the
+		// variable's address -- Go's implicit &v -- and an address is made
+		// from a PLACE, which plain evaluation does not produce. Resolving
+		// one costs more than evaluating, though, and most receivers never
+		// need it: so a pure receiver (`c`, `s.c`, `cs[i]`) is evaluated
+		// as before and resolved as a place only when the method turns out
+		// to want its address, re-reading it harmlessly. An impure one
+		// (`items[next()]`) is resolved first, so it is evaluated once.
+		recv, rp, err := in.receiverOf(env, fn.X)
 		if err != nil {
 			return nil, err
 		}
+		if p, ok := recv.(*Pointer); ok {
+			return in.callThroughPointer(env, call, p, fn.X, rp, fn.Sel.Name)
+		}
+		if recv == nil {
+			// An untyped nil in a variable declared *P is still a *P.
+			pl, err := rp.place(in, env, fn.X)
+			if err != nil {
+				return nil, err
+			}
+			if st := declaredPointee(&pl); st != nil {
+				return in.callStructMethod(env, call, st, nil, nil, nil, fn.Sel.Name)
+			}
+		}
 		if sv, ok := recv.(*StructVal); ok {
-			return in.callStructMethod(env, call, sv, fn.Sel.Name)
+			if sv == nil {
+				return in.callStructMethod(env, call, nil, nil, nil, nil, fn.Sel.Name)
+			}
+			cl, _ := in.lookupMethod(sv.Type.Name, fn.Sel.Name)
+			var self *Pointer
+			if cl != nil && methodHasPtrRecv(cl) {
+				// A variable's receiver is the binding's interned pointer,
+				// reached straight from the name. Any other receiver --
+				// an element, a field, a temporary -- points at the struct
+				// in hand, which is that location's own (plStruct): no
+				// place to resolve, and no reflect on each access.
+				if id, ok := fn.X.(*ast.Ident); ok {
+					self = env.pointerToName(id.Name)
+				}
+				if self == nil {
+					self = receiverPointer(sv)
+				}
+			}
+			return in.callStructMethod(env, call, sv.Type, sv, self, cl, fn.Sel.Name)
 		}
 		m := reflect.ValueOf(recv).MethodByName(fn.Sel.Name)
 		if !m.IsValid() {
@@ -537,6 +577,15 @@ func (in *Interp) paramTypes(cl *Closure) []param {
 			ps[i].typ = d.ST.desc
 			continue
 		}
+		// A pointer parameter is checked and never converted (see
+		// coercePointer), so typing it costs none of the aliasing a
+		// container conversion would: f(&q) into a *P parameter is
+		// refused, and the callee shares the caller's variable as Go's
+		// does. It is also what types a method's pointer receiver.
+		if d.RT == pointerType {
+			ps[i].typ = &d
+			continue
+		}
 		switch d.RT.Kind() {
 		case reflect.Interface, reflect.Slice, reflect.Map, reflect.Array,
 			reflect.Func, reflect.Chan, reflect.Pointer, reflect.Struct:
@@ -805,7 +854,7 @@ func (in *Interp) goBuiltin(env *Env, name string, call *ast.CallExpr) ([]Value,
 		vals, err := in.clearBuiltin(env, call)
 		return vals, true, err
 	case "new":
-		vals, err := in.newBuiltin(call)
+		vals, err := in.newBuiltin(env, call)
 		return vals, true, err
 
 	case "iff":
@@ -836,6 +885,12 @@ func (in *Interp) goBuiltin(env *Env, name string, call *ast.CallExpr) ([]Value,
 		}
 		if v == nil {
 			return []Value{0}, true, nil
+		}
+		// len(p) on a pointer to an array is the array's length, as in Go.
+		if p, ok := v.(*Pointer); ok && p != nil {
+			if pv, err := p.load(); err == nil && reflect.ValueOf(pv).Kind() == reflect.Array {
+				v = pv
+			}
 		}
 		rv := reflect.ValueOf(v)
 		switch rv.Kind() {
@@ -989,17 +1044,25 @@ func (in *Interp) goBuiltin(env *Env, name string, call *ast.CallExpr) ([]Value,
 			// hand back three nils that panic on the first field access.
 			// Fill them. make([][]P, 3) is NOT this case: its element is
 			// a slice, and a nil slice IS Go's zero.
-			if elem := d.Elem(); elem.IsStruct() {
+			// make([][2]P, n) is the same case one level in: an array of
+			// structs zeroes to structs, which zeroStore builds fresh per
+			// slot just as newZero does for a bare struct.
+			if et := d.RT.Elem(); needsZeroFill(et) {
 				for i := 0; i < n0; i++ {
-					// intoStore, because a slot holds the minted type;
-					// newZero still gives each element a struct of its
-					// own, which is the aliasing newZero exists to stop.
-					out.Index(i).Set(intoStore(elem.ST.newZero(), d.RT.Elem()))
+					// zeroStore answers in the slot's minted type, and
+					// builds every struct in it fresh, which is the
+					// aliasing newZero exists to stop.
+					out.Index(i).Set(zeroStore(et))
 				}
 			}
 			return []Value{out.Interface()}, true, nil
 		case reflect.Map:
 			return []Value{reflect.MakeMap(d.RT).Interface()}, true, nil
+		case reflect.Array:
+			// Go's own refusal: an array has a fixed size, so there is
+			// nothing for make to size. Its zero is `var a [3]int`.
+			return nil, true, in.errAt(call, "cannot make "+d.String()+": make takes a slice, map or channel type",
+				"hint", "an array needs no make: var a "+d.String())
 		}
 		return nil, true, in.errAt(call, "make supports slices and maps (not yet channels)")
 	}
@@ -1119,7 +1182,7 @@ func (in *Interp) typeOf(env *Env, e ast.Expr) (TypeDesc, error) {
 		return TypeDesc{}, in.errAt(e, "unknown type "+t.Name)
 	case *ast.ArrayType:
 		if t.Len != nil {
-			return TypeDesc{}, in.errAt(e, "fixed-size arrays are not supported (use a slice)")
+			return in.arrayTypeOf(env, t, -1)
 		}
 		el, err := in.typeOf(env, t.Elt)
 		if err != nil {
@@ -1153,6 +1216,14 @@ func (in *Interp) typeOf(env *Env, e ast.Expr) (TypeDesc, error) {
 		// then failing at the first write with a confusing message. A
 		// slice key falls through to the comparability check below and is
 		// refused where Go refuses it.
+		// An array of structs is comparable in Go, but its elements are
+		// held as struct POINTERS here, which a map would hash by
+		// identity: every lookup with a freshly built key would miss.
+		// Refused rather than silently wrong, as a struct key once was.
+		if k.RT.Kind() == reflect.Array && arrayHoldsStructs(k.RT) {
+			return TypeDesc{}, in.errAt(t.Key, "an array of structs cannot be a map key yet",
+				"hint", "key by a struct holding the fields instead")
+		}
 		if k.IsStruct() {
 			// Go refuses a map key type that is not comparable, and a
 			// struct with a slice, map or func field is exactly that.
@@ -1186,6 +1257,29 @@ func (in *Interp) typeOf(env *Env, e ast.Expr) (TypeDesc, error) {
 		}
 	case *ast.ParenExpr:
 		return in.typeOf(env, t.X)
+	case *ast.StarExpr:
+		// *T erases to the one pointer type, *Pointer, and T rides in el
+		// -- the leaf a pointer has, as a slice has its element. ST stays
+		// nil: ST names a struct held by VALUE at the leaf, and a []*P
+		// holds no P.
+		//
+		// The struct being declared may be named here, and only here and
+		// through a container of pointers: `Next *Node` inside Node.
+		// Everything else about a struct must be known before it can be
+		// used -- its zero, its storage type, its comparability -- which
+		// is why a field's type must otherwise be declared first. A
+		// pointer needs none of that from its target: its zero is nil and
+		// it is comparable whatever it points at. So the target can be a
+		// struct still being built, and later be checked against with
+		// pointsTo once the struct is finished.
+		if id, ok := t.X.(*ast.Ident); ok && in.declaring != nil && id.Name == in.declaring.Name {
+			return TypeDesc{RT: pointerType, el: &TypeDesc{RT: structValType, ST: in.declaring}}, nil
+		}
+		el, err := in.typeOf(env, t.X)
+		if err != nil {
+			return TypeDesc{}, err
+		}
+		return TypeDesc{RT: pointerType, el: &el}, nil
 	case *ast.StructType:
 		st, err := in.anonStruct(env, t)
 		if err != nil {
@@ -1224,6 +1318,21 @@ func (in *Interp) evalComposite(env *Env, n *ast.CompositeLit) (Value, error) {
 		// a bare `{1, 2}` in expression position. Every nested position
 		// routes through elidedElem instead.
 		return nil, in.errAt(n, "composite literal needs an explicit type here")
+	}
+	// [...]T{...} counts its own length, so its type can only be built
+	// once the elements are known; typeOf alone refuses the ellipsis.
+	if at, ok := n.Type.(*ast.ArrayType); ok {
+		if _, ok := at.Len.(*ast.Ellipsis); ok {
+			size, err := in.ellipsisLen(env, n)
+			if err != nil {
+				return nil, err
+			}
+			d, err := in.arrayTypeOf(env, at, size)
+			if err != nil {
+				return nil, err
+			}
+			return in.compositeOf(env, d, n)
+		}
 	}
 	d, err := in.typeOf(env, n.Type)
 	if err != nil {
@@ -1295,6 +1404,8 @@ func (in *Interp) compositeOf(env *Env, d TypeDesc, n *ast.CompositeLit) (Value,
 			out.SetMapIndex(rk, rv)
 		}
 		return out.Interface(), nil
+	case reflect.Array:
+		return in.arrayComposite(env, d, n)
 	}
 	return nil, in.errAt(n, "unsupported composite literal type yet")
 }
@@ -1330,6 +1441,15 @@ func (in *Interp) elidedElem(env *Env, e ast.Expr, want TypeDesc) (Value, error)
 	if keyOwnerOf(want.RT) != nil && want.ST == nil {
 		return nil, in.errAt(e, "a struct map key must name its type here",
 			"hint", "write P{...} instead of {...}: a map nested in another container does not carry its key type down")
+	}
+	// []*P{{1}} is []*P{&P{1}}: Go lets an element literal of pointer type
+	// elide the &T as well as the T.
+	if want.RT == pointerType && want.el != nil && want.el.IsStruct() {
+		v, err := in.compositeOf(env, *want.el, lit)
+		if err != nil {
+			return nil, err
+		}
+		return newCell(v, want.el.ST.desc), nil
 	}
 	if k := want.RT.Kind(); !want.IsStruct() && k != reflect.Slice && k != reflect.Map && k != reflect.Array {
 		return nil, in.errAt(e, fmt.Sprintf("composite literal needs an explicit type here: %s is not a composite type", want))

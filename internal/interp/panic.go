@@ -175,14 +175,3 @@ func (in *Interp) clearBuiltin(env *Env, call *ast.CallExpr) ([]Value, error) {
 	}
 	return nil, nil
 }
-
-// newBuiltin evaluates new(T). grsh has no pointers outside method
-// receivers yet (N-005), so there is nothing new could honestly return:
-// handing back a zero struct would look right and then silently copy on
-// assignment where Go would alias. It is predeclared anyway so the call
-// classifies as Go and fails with a reason instead of `command not found`.
-func (in *Interp) newBuiltin(call *ast.CallExpr) ([]Value, error) {
-	// The hint is part of the message rather than a "hint" field: the
-	// script-error renderer prints the message and position only.
-	return nil, in.errAt(call, "new(T) is not supported: grsh has no pointer values yet (use T{} or a zero-valued var)")
-}

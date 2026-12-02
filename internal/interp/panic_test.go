@@ -158,6 +158,8 @@ type P struct{ X int }
 s := []P{{1}, {2}}
 clear(s)
 fmt.Println(s[0].X, s[1].X)`, "0 0\n")
-	wantErr(t, `x := new(int)`, "new(T) is not supported")
+	// new(T) used to be refused for want of pointers; it is a pointer to
+	// a fresh zero T now (N-005, covered in pointer_test.go).
+	wantOut(t, `x := new(int); *x = 3; fmt.Println(*x)`, "3\n")
 	wantErr(t, `clear(3)`, "clear is not defined on int")
 }

@@ -122,6 +122,13 @@ func compareDefect(name string, d TypeDesc, e ast.Expr) *cmpDefect {
 		return nil
 	case !d.RT.Comparable():
 		return &cmpDefect{Path: name, Type: d.String()}
+	case d.RT.Kind() == reflect.Array && d.ST != nil && arrayHoldsStructs(d.RT):
+		// An array of structs stores its elements as pointers, which
+		// reflect calls comparable whatever the struct holds -- the
+		// IsStruct case's reason, one container out.
+		if inner := d.ST.noCmp; inner != nil {
+			return &cmpDefect{Path: name + "[]." + inner.Path, Type: inner.Type}
+		}
 	}
 	return nil
 }
@@ -430,6 +437,12 @@ func keyValue(v Value) (Value, error) {
 	}
 	if t := reflect.TypeOf(v); !t.Comparable() {
 		return nil, serr.New("cannot use " + scriptTypeName(t) + " as part of a map key")
+	}
+	// An array of structs is comparable to Go only as the pointers it
+	// holds them by -- the identity comparison this encoding exists to
+	// avoid. Refused, as typeOf refuses one as a whole key.
+	if valueHoldsStructArray(v) {
+		return nil, serr.New("an array of structs cannot be part of a map key yet")
 	}
 	return v, nil
 }
@@ -912,6 +925,11 @@ func appendValue(b []byte, v Value) []byte {
 		// allocation too, and keeps a nil nested field printing "<nil>"
 		// the way fmt would by reaching the same nil check.
 		return x.appendTo(b)
+	case *Pointer:
+		// A pointer INSIDE a value prints as its address, as Go's does,
+		// and for Go's reason: following it could lead back to the value
+		// being printed. Only a top-level pointer is expanded (String).
+		return x.appendAddr(b)
 
 	// ---- slices ----
 	//
@@ -1595,6 +1613,17 @@ func (in *Interp) declareType(env *Env, ts *ast.TypeSpec) error {
 // (anonStruct). Everything but binding the name is here.
 func (in *Interp) buildStructType(env *Env, name string, st *ast.StructType) (*StructType, error) {
 	t := &StructType{Name: name, Index: map[string]int{}}
+	// While the fields resolve, *Name means this struct (see typeOf). The
+	// previous value is restored, not cleared: a field may be an
+	// anonymous struct, which builds a type of its own in the middle of
+	// this loop, and after it the outer struct is being declared again.
+	// An anonymous struct has no name to point at itself by.
+	prevDeclaring := in.declaring
+	in.declaring = nil
+	if name != "struct" && !strings.HasPrefix(name, "struct{") {
+		in.declaring = t
+	}
+	defer func() { in.declaring = prevDeclaring }()
 	for _, f := range st.Fields.List {
 		if len(f.Names) == 0 {
 			return nil, in.errAt(f, "embedded fields are not supported yet")
@@ -1617,7 +1646,9 @@ func (in *Interp) buildStructType(env *Env, name string, st *ast.StructType) (*S
 		} else {
 			d = TypeDesc{}
 		}
-		if _, nested := zero.(*StructVal); nested {
+		// An ARRAY of structs is the same hazard one level down: its box
+		// holds struct pointers, and sharing the box shares them.
+		if _, nested := zero.(*StructVal); nested || valueHoldsStructArray(zero) {
 			t.structFields = true
 		}
 		for _, n := range f.Names {
@@ -1718,8 +1749,27 @@ func sameDeclaration(prev, t *StructType) bool {
 		if p.RT != d.RT || p.ST != d.ST || p.KT != d.KT {
 			return false
 		}
+		// A pointer's target is not in RT -- every pointer is *Pointer --
+		// so it is compared here. A pointer back to the struct itself is
+		// the one target that cannot be compared by identity, since each
+		// declaration's points at its own self; it matches when both do.
+		if d.RT == pointerType {
+			pe, de := pointee(p), pointee(d)
+			selfP, selfD := pe != nil && pe == prev, de != nil && de == t
+			if selfP != selfD || (!selfP && pe != de) {
+				return false
+			}
+		}
 	}
 	return true
+}
+
+// pointee is the struct a pointer descriptor points at, or nil.
+func pointee(d TypeDesc) *StructType {
+	if d.el == nil || !d.el.IsStruct() {
+		return nil
+	}
+	return d.el.ST
 }
 
 // anonStruct resolves an anonymous struct type -- `struct{A int}` in type
@@ -1799,9 +1849,7 @@ func (t *StructType) newZero() *StructVal {
 	copy(out.Vals, t.Zero)
 	if t.structFields {
 		for i, v := range out.Vals {
-			if sv, ok := v.(*StructVal); ok {
-				out.Vals[i] = sv.copyStruct()
-			}
+			out.Vals[i] = copyOnStore(v)
 		}
 	}
 	return out
@@ -1874,14 +1922,30 @@ func (in *Interp) structComposite(env *Env, t *StructType, n *ast.CompositeLit) 
 // reference type Go shares across a copy too, so the overwhelming
 // majority of calls are one type assertion and a return.
 func copyOnStore(v Value) Value {
-	sv, ok := v.(*StructVal)
-	// A TYPED nil arrives from convertTo whenever nil is stored into a
-	// []P or a map[K]P slot. There is nothing to duplicate, and
-	// copyStruct would dereference it.
-	if !ok || sv == nil {
+	switch x := v.(type) {
+	case *StructVal:
+		// A TYPED nil arrives from convertTo whenever nil is stored into
+		// a []P or a map[K]P slot. There is nothing to duplicate, and
+		// copyStruct would dereference it.
+		if x == nil {
+			return v
+		}
+		return x.copyStruct()
+	case int:
+		// The commonest store by far, answered before the question below.
+		// Two cases keep this a pair of type-word compares; a longer list
+		// of "obviously not an array" types compiles to a hash search and
+		// measured slower than asking reflect.
 		return v
 	}
-	return sv.copyStruct()
+	// An array of structs holds its structs by pointer, so it is copied
+	// as a struct is (see array.go). Every other array is an immutable
+	// box that two names may share. ValueOf's Kind is a flag read, not
+	// the interface call reflect.TypeOf(v).Kind() would make.
+	if rv := reflect.ValueOf(v); rv.Kind() == reflect.Array && arrayHoldsStructs(rv.Type()) {
+		return copyArray(rv).Interface()
+	}
+	return v
 }
 
 // copyOnStoreAll copies a whole argument list in place.
@@ -1988,7 +2052,13 @@ func (in *Interp) valuesEqual(n ast.Node, x, y Value) (bool, error) {
 	case yok:
 		return ys == nil && x == nil, nil
 	case x == nil || y == nil:
-		return x == nil && y == nil, nil
+		return isNilRef(x) && isNilRef(y), nil
+	}
+	if _, ok := x.(*Pointer); ok {
+		return pointersEqual(x, y), nil
+	}
+	if valueHoldsStructArray(x) && valueHoldsStructArray(y) {
+		return in.arraysEqual(n, reflect.ValueOf(x), reflect.ValueOf(y))
 	}
 	// A field noCmp could not settle statically reaches here: an `any`,
 	// which Go also calls comparable and also fails at runtime, or a type
@@ -2029,26 +2099,52 @@ func methodHasPtrRecv(cl *Closure) bool {
 	return ok
 }
 
-// callStructMethod dispatches sv.Method(args...). Pointer receivers share
-// the instance; value receivers get a shallow copy.
-func (in *Interp) callStructMethod(env *Env, call *ast.CallExpr, sv *StructVal, name string) ([]Value, error) {
-	if sv == nil {
+// callStructMethod dispatches a method of struct type st. A pointer
+// receiver gets ptr, the address of the instance -- so it shares it, and
+// can also replace it whole (`*p = P{}`) or keep it; a value receiver gets
+// a copy of sv.
+//
+// sv is nil, and so is ptr, for a method called on a nil *P: Go runs a
+// pointer method with a nil receiver -- the idiom a recursive Len or
+// String on a tree leans on -- and only a value method, which has to
+// read the struct, fails.
+//
+// cl is the method when the caller has already looked it up -- to learn
+// whether it wants a pointer -- and nil to have it looked up here. Looking
+// it up twice costs a globals-map hash of a built name on every call.
+func (in *Interp) callStructMethod(env *Env, call *ast.CallExpr, st *StructType, sv *StructVal, ptr *Pointer, cl *Closure, name string) ([]Value, error) {
+	if st == nil {
 		return nil, in.errAt(call, "cannot call "+name+" on a nil struct")
 	}
-	cl, ok := in.lookupMethod(sv.Type.Name, name)
+	ok := cl != nil
+	if !ok {
+		cl, ok = in.lookupMethod(st.Name, name)
+	}
 	if !ok {
 		// Native methods on the value itself (e.g. String) still work.
-		if m := reflect.ValueOf(sv).MethodByName(name); m.IsValid() {
-			return in.callValue(env, call, m.Interface(), name)
+		if sv != nil {
+			if m := reflect.ValueOf(sv).MethodByName(name); m.IsValid() {
+				return in.callValue(env, call, m.Interface(), name)
+			}
 		}
-		return nil, in.errAt(call, fmt.Sprintf("unknown method %s on %s", name, sv.Type.Name),
-			"hint", fmt.Sprintf("declare it at top level: func (v %s) %s(...) { ... }", sv.Type.Name, name))
+		return nil, in.errAt(call, fmt.Sprintf("unknown method %s on %s", name, st.Name),
+			"hint", fmt.Sprintf("declare it at top level: func (v %s) %s(...) { ... }", st.Name, name))
 	}
 	if call.Ellipsis.IsValid() {
 		return nil, in.errAt(call, "spread calls (xs...) are not supported yet")
 	}
-	self := sv
-	if !methodHasPtrRecv(cl) {
+	var self Value
+	if methodHasPtrRecv(cl) {
+		// A nil *Pointer, not an untyped nil, so `p == nil` inside reads
+		// true and p still prints as <nil>.
+		self = ptr
+		if sv != nil && ptr == nil {
+			self = newCell(sv, st.desc)
+		}
+	} else {
+		if sv == nil {
+			return nil, in.errAt(call, errNilDeref)
+		}
 		self = sv.copyStruct()
 	}
 	args, err := in.evalArgs(env, call)
@@ -2056,6 +2152,100 @@ func (in *Interp) callStructMethod(env *Env, call *ast.CallExpr, sv *StructVal, 
 		return nil, err
 	}
 	return in.callClosure(call, cl, append([]Value{self}, args...))
+}
+
+// callThroughPointer dispatches p.Method(args...): a script struct's
+// method on what p points at, or a native method on a pointee that is
+// not one. pl is where p itself was found, which is consulted only when p
+// is nil, for the declared type that says which struct's method to run.
+func (in *Interp) callThroughPointer(env *Env, call *ast.CallExpr, p *Pointer, x ast.Expr, rp recvPlace, name string) ([]Value, error) {
+	if p == nil {
+		pl, err := rp.place(in, env, x)
+		if err != nil {
+			return nil, err
+		}
+		if st := declaredPointee(&pl); st != nil {
+			return in.callStructMethod(env, call, st, nil, nil, nil, name)
+		}
+		return nil, in.errAt(call, errNilDeref)
+	}
+	target, err := p.load()
+	if err != nil {
+		return nil, in.wrapAt(call, err)
+	}
+	if sv, ok := target.(*StructVal); ok && sv != nil {
+		return in.callStructMethod(env, call, sv.Type, sv, p, nil, name)
+	}
+	m := reflect.ValueOf(target).MethodByName(name)
+	if !m.IsValid() {
+		return nil, in.errAt(call, fmt.Sprintf("unknown method %s on %s", name, valTypeName(p)))
+	}
+	return in.callValue(env, call, m.Interface(), name)
+}
+
+// recvPlace is a method receiver's place, when it has been resolved.
+// Held by value, with a flag rather than as a *place, because a pointer
+// to it would send it to the heap -- an allocation on every method call.
+type recvPlace struct {
+	pl       place
+	resolved bool
+}
+
+// receiverOf evaluates a method call's receiver x. A pure receiver is
+// evaluated the cheap way and comes back unresolved; an impure one is
+// resolved as a place first, so that it is evaluated once even if the
+// method then wants its address, and comes back resolved.
+func (in *Interp) receiverOf(env *Env, x ast.Expr) (Value, recvPlace, error) {
+	if pureExpr(x) {
+		v, err := in.eval1(env, x)
+		return v, recvPlace{}, err
+	}
+	pl, err := in.placeOf(env, x, false)
+	if err != nil {
+		return nil, recvPlace{}, err
+	}
+	v, err := pl.load()
+	if err != nil {
+		return nil, recvPlace{}, in.wrapAt(x, err)
+	}
+	return v, recvPlace{pl: pl, resolved: true}, nil
+}
+
+// place returns the receiver's place, resolving it now when receiverOf
+// left it unresolved -- which it does only for a pure x, so the second
+// read repeats nothing that could differ.
+func (r recvPlace) place(in *Interp, env *Env, x ast.Expr) (place, error) {
+	if r.resolved {
+		return r.pl, nil
+	}
+	return in.placeOf(env, x, false)
+}
+
+// declaredPointee is the struct a nil pointer would point at, read off the
+// declared type of the place holding it: `var n *Node`, a parameter typed
+// *Node, a field `Next *Node`. A place that declares nothing -- an untyped
+// variable, a slice element -- answers nil, and the call reports the nil
+// dereference instead of guessing.
+func declaredPointee(pl *place) *StructType {
+	var d *TypeDesc
+	switch pl.kind {
+	case plVar:
+		d = pl.scope.vars[pl.idx].typ
+	case plField:
+		if sv, err := pl.structAt(); err == nil {
+			d = &sv.Type.FieldTypes[pl.idx]
+		}
+	case plCell:
+		d = pl.typ
+	case plDeref:
+		if el, ok := pl.ptr.elemDesc(); ok {
+			d = &el
+		}
+	}
+	if d == nil || d.RT != pointerType || d.el == nil || !d.el.IsStruct() {
+		return nil
+	}
+	return d.el.ST
 }
 
 // structField reads sv.Field.
@@ -2120,6 +2310,16 @@ func (in *Interp) structField(n ast.Node, sv *StructVal, field string) (Value, e
 func coerceField(d TypeDesc, v Value) (Value, error) {
 	if d.RT == nil || v == nil {
 		return v, nil
+	}
+	// Every pointer is a *Pointer, so the fast path below would wave a
+	// *Q into a *P slot. What it points at is checked instead.
+	//
+	// el is tested first because this runs on every typed store and el
+	// is nil for every scalar: the common write pays one compare of a
+	// word already in hand, not a load of pointerType. A pointer type
+	// always carries el (typeOf, inferredTypeIn), so none is missed.
+	if d.el != nil && d.RT == pointerType {
+		return coercePointer(d, v)
 	}
 	if d.IsStruct() {
 		sv, ok := v.(*StructVal)
