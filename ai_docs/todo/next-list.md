@@ -80,7 +80,7 @@ Earlier closures live in the session docs.
   either, and each is a storage change across every container or key
   site.
 
-- **N-051** · raised `SESSION-STEM` · value medium · **[rel]** **[ux]**
+- **N-051** · raised `2026-1202-1311-n048-n050-iface-struct-keys-second-session-zeros` · value medium · **[rel]** **[ux]**
   **Named results do not work.** `func f() (r int) { r = 3; return }`
   fails twice over: `r = 3` classifies as a shell command (`r: command
   not found`) and the bare `return` then reports `expression has no
@@ -93,7 +93,7 @@ Earlier closures live in the session docs.
   classifier as Go names), a bare `return` returning them, and a
   deferred closure's writes reaching the returned values. Found in N-048.
 
-- **N-052** · raised `SESSION-STEM` · value medium · **[rel]**
+- **N-052** · raised `2026-1202-1311-n048-n050-iface-struct-keys-second-session-zeros` · value medium · **[rel]**
   **Assigning to a field of a map entry silently does nothing.** `m :=
   map[string]In{}; m["x"].X = 1` (and `m["x"].X++`, and a pointer
   method `m["x"].Inc()`) runs without error and leaves `m` empty: the
@@ -103,7 +103,7 @@ Earlier closures live in the session docs.
   store or a pointer-method call whose place chain passes through a
   `plMapEntry` holding a struct, with Go's message. Found in N-050.
 
-- **N-053** · raised `SESSION-STEM` · value low · **[rel]**
+- **N-053** · raised `2026-1202-1311-n048-n050-iface-struct-keys-second-session-zeros` · value low · **[rel]**
   **Reslicing up to capacity is refused.** `xs := make([]int, 0, 4); xs
   = xs[:2]` fails `slice bounds out of range [0:2] with length 0`; Go
   bounds a slice expression's high index by `cap`, not `len`. When it
@@ -187,7 +187,7 @@ Wanted, but not next.
 
 Newest first. Earlier closures live in the session docs.
 
-- **N-050** · raised `2026-1202-1158-n049-array-aliasing-pointer-keys` · closed 2026-12-02, `SESSION-STEM`
+- **N-050** · raised `2026-1202-1158-n049-array-aliasing-pointer-keys` · closed 2026-12-02, `2026-1202-1311-n048-n050-iface-struct-keys-second-session-zeros`
   **A second interpreter builds container zeros as its own struct.**
   Storage owners stay process-wide; the zero is resolved where it is
   built. A StructType records its interpreter's id (`home`, a number so
@@ -202,7 +202,7 @@ Newest first. Earlier closures live in the session docs.
   mutations each fail them; `map-miss-struct` and loop benchmarks within
   noise.
 
-- **N-048** · raised `2026-1127-2051-n008-one-struct-type-per-shape` · closed 2026-12-02, `SESSION-STEM`
+- **N-048** · raised `2026-1127-2051-n008-one-struct-type-per-shape` · closed 2026-12-02, `2026-1202-1311-n048-n050-iface-struct-keys-second-session-zeros`
   **A struct in a `map[any]` key is one key per value.** `keyFor` now
   takes the map's key type; when it is an interface, `keyIn` encodes a
   struct into the same minted key a `map[P]` holds, boxed in the
