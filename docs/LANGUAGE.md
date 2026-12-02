@@ -326,7 +326,10 @@ captures buffer output.
   the same way Go's do: `[]Item{{"nut", 2}}`, `Order{Head: {"crate", 1}}`.
   A struct works as a **map key** too (`map[Coord]string`): keys compare
   and hash by their FIELDS, `range` yields the struct back, and grsh
-  sorts struct keys so ranging is deterministic. `m[missing]` on a
+  sorts struct keys so ranging is deterministic. The same holds for a
+  struct key in a `map[any]V` (`seen[p] = true` twice is one entry); a
+  struct with a slice, map or func field fails there with Go's runtime
+  message, `hash of unhashable type P`. `m[missing]` on a
   struct-valued map yields the **zero struct**, as in Go.
 - **A container knows which struct it holds**, at both leaves. `[]Item`
   and `[]Order` are different types to the interpreter, and so are

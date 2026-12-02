@@ -606,16 +606,83 @@ func canonArray(rv reflect.Value) reflect.Value {
 
 // keyFor readies a key for convertTo, and is how every map key crosses in:
 // every read, write, comma-ok read, delete and literal entry of a map
-// converts `convertTo(keyFor(k), keyType)`. It is keyOf with the common
-// keys answered first, and small enough to inline: what a map operation
-// on a string, int or struct key pays for pointer keys is then a few
-// type-word compares, not a call.
-func keyFor(v Value) Value {
+// converts `k, err := keyFor(k, keyType)` and then `convertTo(k,
+// keyType)`. It is keyIn with the commonest keys answered first, and small
+// enough to inline: what a map operation on a string or int key pays for
+// the other kinds is then a type-word compare, not a call.
+//
+// kt is the map's key type. It matters for one question only -- whether
+// the key position is an INTERFACE -- and keyIn asks it.
+func keyFor(v Value, kt reflect.Type) (Value, error) {
 	switch v.(type) {
-	case string, int, *StructVal:
-		return v
+	case string, int:
+		return v, nil
 	}
-	return keyOf(v)
+	return keyIn(v, kt)
+}
+
+// keyIn is keyFor past its inlined fast path: a struct key is encoded
+// when the map's key type is an interface, and every other key goes
+// through keyOf.
+//
+// WHY AN INTERFACE KEY NEEDS ITS OWN ENCODE. A map[P]V converts its key
+// through convertTo's keyOwnerOf case into P's minted key type, which Go
+// compares field by field. A map[any]V has no minted key type to reach:
+// a *StructVal is assignable to `any`, so convertTo stores the pointer
+// and Go's map compares ADDRESSES -- `m[P{1}]++` twice left two entries
+// (N-048). So a struct crossing into an interface key position is
+// encoded here into the same minted key a map[P] would hold, boxed in the
+// interface:
+//
+//	map[P]int     key  struct{ ScriptKey "grsh:..." }       (convertTo)
+//	map[any]int   key  any(struct{ ScriptKey "grsh:..." })  (here)
+//
+// One encoding for both positions means P{1} is one key in either map
+// and the decode side has one form to recognise (decodeIfaceKeys). The
+// minted type is a fmt.Stringer through its carrier, so fmt prints the
+// boxed key as `P{X: 1}` without being told.
+//
+// It is a separate, non-inlined function so keyFor stays under the
+// inliner's budget. A struct key on a typed map[P] pays the call and one
+// Kind() for it -- a few ns on an encode that costs tens.
+func keyIn(v Value, kt reflect.Type) (Value, error) {
+	if sv, ok := v.(*StructVal); ok {
+		if sv != nil && kt.Kind() == reflect.Interface {
+			return ifaceStructKey(sv)
+		}
+		// A typed map[P]: convertTo's keyOwnerOf case encodes it. A nil
+		// struct stays the nil pointer in an interface position, which
+		// is equal only to itself, as Go's nil is.
+		return v, nil
+	}
+	// An array of structs holds its elements as pointers, which Go would
+	// compare by address. A typed map[[N]P] is refused when its type is
+	// built (typeOf); an interface key position gets the same refusal
+	// here rather than keying by those addresses.
+	if t := reflect.TypeOf(v); t != nil && t.Kind() == reflect.Array && arrayHoldsStructs(t) {
+		return nil, serr.New("an array of structs cannot be a map key yet")
+	}
+	return keyOf(v), nil
+}
+
+// ifaceStructKey is a script struct encoded for an interface-typed map
+// key: P's minted key type, boxed, so Go's own map equality is P's ==.
+//
+// An INCOMPARABLE struct -- a slice or map field -- has no minted key
+// type (buildStructType mints one only when noCmp is nil). Go accepts
+// `m[any(P{...})]` at compile time and panics when the map hashes it, so
+// this refuses with Go's runtime message rather than keying by address.
+// The message has no "runtime error: " prefix of its own: recover() adds
+// one (RuntimeError), as it does for every interpreter error.
+func ifaceStructKey(sv *StructVal) (Value, error) {
+	if sv.Type.keyT == nil {
+		return nil, serr.New("hash of unhashable type " + sv.Type.Name)
+	}
+	k, err := structKeyOf(sv)
+	if err != nil {
+		return nil, err
+	}
+	return intoKeyStore(k, sv.Type.keyT).Interface(), nil
 }
 
 // pointersEqual is == on two values at least one of which is a pointer.
@@ -939,7 +1006,11 @@ func (in *Interp) placeOf(env *Env, e ast.Expr, forAddr bool) (place, error) {
 			}
 			return place{kind: plArrElem, base: base.heap(), idx: int(i), node: t}, nil
 		case reflect.Map:
-			kv, err := convertTo(keyFor(idx), rv.Type().Key())
+			k, err := keyFor(idx, rv.Type().Key())
+			if err != nil {
+				return place{}, in.wrapAt(t, err)
+			}
+			kv, err := convertTo(k, rv.Type().Key())
 			if err != nil {
 				return place{}, in.wrapAt(t, err)
 			}

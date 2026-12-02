@@ -901,7 +901,11 @@ func (in *Interp) assignRHS(env *Env, as *ast.AssignStmt) ([]Value, error) {
 			if err != nil {
 				return nil, err
 			}
-			kv, cerr := convertTo(keyFor(key), rv.Type().Key())
+			k, cerr := keyFor(key, rv.Type().Key())
+			if cerr != nil {
+				return nil, in.wrapAt(idx, cerr)
+			}
+			kv, cerr := convertTo(k, rv.Type().Key())
 			if cerr != nil {
 				return nil, in.wrapAt(idx, cerr)
 			}
@@ -1073,7 +1077,11 @@ func (in *Interp) setIndexed(n ast.Node, container, idx, v Value) error {
 		if rv.IsNil() {
 			return in.errAt(n, "assignment to entry in nil map (use make or a literal first)")
 		}
-		kv, err := convertTo(keyFor(idx), rv.Type().Key())
+		k, err := keyFor(idx, rv.Type().Key())
+		if err != nil {
+			return in.wrapAt(n, err)
+		}
+		kv, err := convertTo(k, rv.Type().Key())
 		if err != nil {
 			return in.wrapAt(n, err)
 		}
@@ -1126,7 +1134,11 @@ func (in *Interp) indexValue(n *ast.IndexExpr, container, idx Value) (Value, err
 	rv := reflect.ValueOf(container)
 	switch rv.Kind() {
 	case reflect.Map:
-		kv, err := convertTo(keyFor(idx), rv.Type().Key())
+		k, err := keyFor(idx, rv.Type().Key())
+		if err != nil {
+			return nil, in.wrapAt(n, err)
+		}
+		kv, err := convertTo(k, rv.Type().Key())
 		if err != nil {
 			return nil, in.wrapAt(n, err)
 		}
@@ -1332,6 +1344,12 @@ func (in *Interp) rangeOver(n *ast.RangeStmt, x Value, iterate func(k, v Value) 
 		// is held in step with keys by every sort below, so vals[i] is
 		// keys[i]'s value however the keys were reordered.
 		keys, vals := mapKeysAndVals(rv)
+		// An interface-keyed map may hold struct keys in their encoded
+		// form (keyIn); they are decoded back to the script's P before
+		// the sort, so ordering and the range variable both see P.
+		if rv.Type().Key().Kind() == reflect.Interface {
+			decodeIfaceKeys(keys)
+		}
 		// sortMapKeys hands back the script's own keys for a struct-keyed
 		// map, because ordering had to decode every one of them anyway.
 		// Decoding again in this loop would do that work twice per key.
@@ -1449,6 +1467,55 @@ func mapKeysAndVals(rv reflect.Value) (keys, vals []reflect.Value) {
 		vals = append(vals, iter.Value())
 	}
 	return keys, vals
+}
+
+// decodeIfaceKeys rewrites, in place, every key of an interface-keyed map
+// that holds an ENCODED script struct -- a minted key type boxed in the
+// interface, which is what keyIn puts there -- into the *StructVal the
+// script wrote, still as an interface-kind Value.
+//
+// It is the decode half of N-048, and it runs BEFORE the sort for two
+// reasons. The ordering then sees *StructVal keys and orders them field
+// by field (keyCmp.field's *StructVal case), exactly as it did when
+// such a map held the pointers themselves; a minted value would fall to
+// keyCmp.rv, hit the *StructType pointer inside the encoding and decline
+// the whole map to text order. And the range loop then reads each key
+// with a plain Interface(), with no second decode.
+//
+// REPLACING A KEY IS SOUND ONLY BECAUSE vals IS PAIRED. A decoded key is
+// not the map's key -- MapIndex with it would miss -- so the caller must
+// not look values up by these keys. It does not: an interface key type
+// is one mayNotEqualItself answers yes for, so mapKeysAndVals always
+// hands back vals alongside, and every sort moves the two together.
+//
+// The replacement stays INTERFACE-kind on purpose. orderNativeKeys picks
+// its comparator from keys[0]'s Kind, and a *StructVal-typed Value there
+// would read as a pointer key and skip ordering. The interfaces live in
+// one slab, so the whole map costs one allocation here plus the decodes.
+//
+// A map with no struct keys pays one Elem and one Kind test per key, and
+// nothing at all when no struct has ever minted a key type.
+func decodeIfaceKeys(keys []reflect.Value) {
+	if keyOwners.Load() == nil {
+		return
+	}
+	var slab []any
+	for i, k := range keys {
+		if k.IsNil() {
+			continue
+		}
+		e := k.Elem()
+		if keyOwnerOf(e.Type()) == nil {
+			continue
+		}
+		if slab == nil {
+			slab = make([]any, len(keys))
+		}
+		// e came out of a map key, so it is not addressable and the
+		// carrier lift inside decodeMintedKey copies nothing.
+		slab[i] = decodeMintedKey(e, nil)
+		keys[i] = reflect.ValueOf(&slab[i]).Elem()
+	}
 }
 
 // mayNotEqualItself reports whether a value of type t can fail x == x,

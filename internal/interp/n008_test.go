@@ -61,18 +61,21 @@ fmt.Println(ok)`, "false\n"},
 
 // Every pass through a declaration in a loop body yields the same
 // *StructType -- what Go says of a type declared in a loop -- so values
-// from different iterations compare equal and assert to each other.
-//
-// (The test does not go through a map[any] key: a struct in an `any`
-// key position is still hashed by pointer, a separate defect filed as
-// its own Next-list item -- it misses even with one declaration.)
+// from different iterations compare equal and assert to each other --
+// and, since N-048 encoded a struct in an `any` key position by value,
+// are one map[any] key.
 func TestALoopDeclaredStructIsOneType(t *testing.T) {
 	wantOut(t, `var ts []any
 for i := 0; i < 3; i++ {
 	type P struct{ X int }
 	ts = append(ts, P{1})
 }
-fmt.Println(ts[0] == ts[2])`, "true\n")
+fmt.Println(ts[0] == ts[2])
+m := map[any]int{}
+for _, v := range ts {
+	m[v]++
+}
+fmt.Println(len(m))`, "true\n1\n")
 
 	in, _, err := evalKeep(t, `var ts []any
 for i := 0; i < 3; i++ {

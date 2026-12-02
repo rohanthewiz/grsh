@@ -946,7 +946,11 @@ func (in *Interp) goBuiltin(env *Env, name string, call *ast.CallExpr) ([]Value,
 		if rv.IsNil() {
 			return nil, true, nil
 		}
-		kv, cerr := convertTo(keyFor(args[1]), rv.Type().Key())
+		k, cerr := keyFor(args[1], rv.Type().Key())
+		if cerr != nil {
+			return nil, true, in.wrapAt(call, cerr)
+		}
+		kv, cerr := convertTo(k, rv.Type().Key())
 		if cerr != nil {
 			return nil, true, in.wrapAt(call, cerr)
 		}
@@ -1398,7 +1402,11 @@ func (in *Interp) compositeOf(env *Env, d TypeDesc, n *ast.CompositeLit) (Value,
 			if err != nil {
 				return nil, err
 			}
-			rk, cerr := convertTo(keyFor(k), key.RT)
+			ck, cerr := keyFor(k, key.RT)
+			if cerr != nil {
+				return nil, in.wrapAt(kv.Key, cerr)
+			}
+			rk, cerr := convertTo(ck, key.RT)
 			if cerr != nil {
 				return nil, in.wrapAt(kv.Key, cerr)
 			}

@@ -32,7 +32,7 @@ Earlier closures live in the session docs.
   performance, **[ux]** usability — so the list reads by concern as well
   as by ID.
 
-**Next ID: N-051**
+**Next ID: N-052**
 
 ## Open
 
@@ -51,15 +51,6 @@ Earlier closures live in the session docs.
   for `echo x | cat &`. Forking grsh itself for builtin stages is the
   other option (exact semantics, a fork per stage). The choice decides
   the shape of all three runners.
-
-- **N-048** · raised `2026-1127-2051-n008-one-struct-type-per-shape` · value medium · **[rel]**
-  **A struct as a `map[any]` key is hashed by pointer.** `m :=
-  map[any]int{}; m[P{1}]++; m[P{1}]++` leaves `len(m) == 2`, with one
-  declaration. A `map[P]V` encodes its key through `StructKey`, but an
-  `any` key position takes the erased `*StructVal` as itself, so Go's map
-  compares addresses. Likely fix: encode a `*StructVal` crossing into an
-  interface-typed key the same way (and decode it on `range`), which also
-  touches `map[any]` rendering/ordering. Found writing N-008's loop test.
 
 - **N-049** · raised `2026-1202-1054-n005-pointers-and-arrays` · value low · **[rel]**
   **What pointers and arrays (N-005) left behind.** *Done 2026-12-02:*
@@ -105,6 +96,19 @@ Earlier closures live in the session docs.
   zero. Reaches embedders and tests, not the CLI or the tour (one
   interpreter per process). Found in N-049, whose struct adoption
   compares `storeT` for this reason.
+
+- **N-051** · raised `SESSION-STEM` · value medium · **[rel]** **[ux]**
+  **Named results do not work.** `func f() (r int) { r = 3; return }`
+  fails twice over: `r = 3` classifies as a shell command (`r: command
+  not found`) and the bare `return` then reports `expression has no
+  value`; a closure assigning `r` (`defer func() { r = 2 }()`) says
+  `undefined: r (use := to declare)`. So Go's recover-into-err idiom,
+  `defer func() { if e := recover(); e != nil { err = ... } }()`, cannot
+  be written. LANGUAGE.md's "Not supported yet" does not list them, and
+  `callClosure`'s recover path assumes "grsh has no named results".
+  Needs: result names bound in the function's scope (and known to the
+  classifier as Go names), a bare `return` returning them, and a
+  deferred closure's writes reaching the returned values. Found in N-048.
 
 ## Validate
 
@@ -181,6 +185,20 @@ Wanted, but not next.
 ## Closed
 
 Newest first. Earlier closures live in the session docs.
+
+- **N-048** · raised `2026-1127-2051-n008-one-struct-type-per-shape` · closed 2026-12-02, `SESSION-STEM`
+  **A struct in a `map[any]` key is one key per value.** `keyFor` now
+  takes the map's key type; when it is an interface, `keyIn` encodes a
+  struct into the same minted key a `map[P]` holds, boxed in the
+  interface, so Go's map compares it field by field. `range` decodes
+  those keys back to the script's struct before ordering
+  (`decodeIfaceKeys`), so `k.(P)`, `k == P{1}` and the field-wise order
+  hold. An incomparable struct fails with Go's `hash of unhashable type
+  P` (recoverable), and an array of structs gets the typed map's refusal,
+  where both used to key by address. Checked by 9 programs against `go
+  run` (`TestStructKeysInAnInterfaceMapMatchGo`) and 4 grsh-specific
+  tests; disabling either half fails them; map and loop benchmarks
+  within ±1%.
 
 - **N-027** · raised `2026-1118-1515-audit-reliability-performance-usability` · closed 2026-12-02, `2026-1202-1241-n027-exit-status-whatever-ran-last`
   **A unit's status is whatever ran last.** User's call: bash's rule,
