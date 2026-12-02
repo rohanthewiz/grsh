@@ -32,7 +32,7 @@ Earlier closures live in the session docs.
   performance, **[ux]** usability — so the list reads by concern as well
   as by ID.
 
-**Next ID: N-056**
+**Next ID: N-058**
 
 ## Open
 
@@ -80,19 +80,25 @@ Earlier closures live in the session docs.
   either, and each is a storage change across every container or key
   site.
 
-- **N-055** · raised `2026-1202-1403-n054-spread-and-loud-errors` · value low · **[rel]**
-  **`x := g()` still judges a trailing error by its value, not g's
-  declared results.** `func pair() (int, *P) { return 7, nil }; x :=
-  pair()` binds 7 and drops the nil `*P`, where Go refuses
-  (`assignment mismatch: 1 variable but pair() returns 2 values`):
-  assignRHS treats any nil last value as a nil error, because a nil
-  error and a nil pointer are the same untyped nil. N-054 added
-  `Interp.lastSig` (multivalue.go), which records each call's declared
-  result list for exactly this question; assignRHS can read
-  `in.lastSig.errLast()` for a non-`$(...)` call, a few lines. The
-  mismatch message could take Go's wording at the same time (`1
-  variable but pair() returns 2 values`, not `1 variables but 2
-  values`). Found in N-054.
+- **N-056** · raised `2026-1202-1415-n055-declared-error-in-assignment` · value medium · **[rel]**
+  **`var a, b = g()` is not supported.** `var n, err =
+  strconv.Atoi("12")` fails with `declaration needs a type or a value`:
+  evalDecl evaluates each name's value with eval1, so one call on the
+  right fills the first name (through the single-value rule) and leaves
+  the second with nothing. Go binds both. The fix is to send a
+  one-value, many-name spec through assignRHS's rules (count check,
+  declared-error drop, $(...)), then apply the spec's type to each name
+  as the per-name path does. `var x = pair()` already gives Go's
+  `multiple-value ... in single-value context`. Found in N-055.
+
+- **N-057** · raised `2026-1202-1415-n055-declared-error-in-assignment` · value low · **[ux]**
+  **A method with an unnamed receiver does not parse.** `func (T)
+  pair() ...`, legal Go, fails with `expected ';', found '{'`: the
+  transform's `methodRe` (transform.go) requires a receiver name, so
+  the declaration is never rewritten to `__m_T_pair := func(...)`. The
+  name group could be made optional, with `_` substituted when it is
+  missing. The ColEdit bookkeeping is unchanged because the hoist is
+  still one contiguous replacement. Found in N-055.
 
 ## Validate
 
@@ -156,6 +162,21 @@ Wanted, but not next.
 ## Closed
 
 Newest first. Earlier closures live in the session docs.
+
+- **N-055** · raised `2026-1202-1403-n054-spread-and-loud-errors` · closed 2026-12-02, `2026-1202-1415-n055-declared-error-in-assignment`
+  **`x := g()` drops g's last result only when g declares it `error`.**
+  assignRHS now asks `in.lastSig.errLast()`, as N-054's singleOf does,
+  instead of judging the trailing value. A nil `*P` and a nil error are
+  the same untyped nil, so `x := pair()` for `func pair() (int, *P)`
+  used to bind 7. It is now refused as Go refuses it. The new check has
+  no value-based fall-back, so `x := g()` and `upper(g())` cannot
+  disagree about the same g. Count mismatches now use Go's wording
+  (assignMismatch): `1 variable but pair returns 2 values`, `2
+  variables but 3 values`, `f() (no value) used as value`, with
+  `$(...)` and `func literal` named as written, at the right side's
+  column. Also fixed: `x := (v.(int))` no longer counts the assertion's
+  ok value. Raised N-056 (`var a, b = g()`) and N-057 (unnamed method
+  receiver).
 
 - **N-054** · raised `2026-1202-1329-n051-n052-named-results-map-entry-stores` · closed 2026-12-02, `2026-1202-1403-n054-spread-and-loud-errors`
   **A multi-value call as an argument: Go's spread, the taught idiom
