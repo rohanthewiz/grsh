@@ -78,6 +78,27 @@ func TestCLI(t *testing.T) {
 		}
 	})
 
+	// N-027: a script's exit status is whatever ran LAST, shell or Go. A
+	// failure the script caught and handled in Go must not leak out as
+	// the exit code, which is what bash does for a trailing `echo`.
+	t.Run("go after a failure decides the exit code", func(t *testing.T) {
+		cases := []struct {
+			name, src string
+			want      int
+		}{
+			{"handled capture", "out, err := $(grep zzz /dev/null)\nif err != nil {\n  fmt.Println(\"none\", out)\n}\n", 0},
+			{"go after failed command", "ls /nonexistent-n027 2>/dev/null\nx := 5\nfmt.Println(x)\n", 0},
+			{"unhandled capture last", "out, err := $(grep zzz /dev/null)\n", 1},
+			{"failed command last", "x := 5\nls /nonexistent-n027 2>/dev/null\n", 1},
+		}
+		for _, tc := range cases {
+			p := writeScript(t, dir, "n027.grsh", tc.src)
+			if r := run(t, bin, dir, p); r.code != tc.want {
+				t.Errorf("%s: exited %d, want %d (%+v)", tc.name, r.code, tc.want, r)
+			}
+		}
+	})
+
 	t.Run("version", func(t *testing.T) {
 		r := run(t, bin, dir, "-version")
 		if !strings.HasPrefix(r.stdout, "grsh ") {

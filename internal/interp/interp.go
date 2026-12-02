@@ -443,6 +443,11 @@ func (in *Interp) RunUnitSource(fset *token.FileSet, f *ast.File, colFix func(li
 	var runErr error
 	for _, st := range body.List {
 		if _, _, ok := topFuncAssign(st); ok {
+			// Hoisted above, so nothing runs here. Its place in the unit
+			// still counts as a Go statement finishing, as a bash function
+			// definition sets $? to 0: `false` followed by a definition is
+			// a unit whose last statement succeeded (N-027).
+			in.sh.GoStmtSeq = in.sh.StatusSeq
 			continue
 		}
 		ctl, err := in.evalStmt(in.globals, st)
@@ -524,6 +529,29 @@ func (in *Interp) wrapAt(n ast.Node, err error, kv ...string) error {
 }
 
 func (in *Interp) evalStmt(env *Env, st ast.Stmt) (control, error) {
+	// The Go-ran-last stamp (N-027, see shellexec.State.GoStmtSeq).
+	//
+	// Stamping when a statement STARTS gives the same answer as stamping
+	// when it finishes cleanly, and it costs one load and one store with
+	// no wrapper frame. Every case below returns, many of them as tail
+	// calls, so a finish-side stamp needed a wrapper around this function,
+	// and that wrapper cost ~3-8% on the loop benchmarks.
+	//
+	// Why the two agree: a statement that runs no shell leaves StatusSeq
+	// where it stood, so its start stamp still matches when it finishes.
+	// One that does run shell (a __shell, a $() capture, a {expr} calling
+	// a command) moves StatusSeq past its own stamp, which is the same as
+	// never having stamped. In
+	//
+	//	for _, f := range files { cp {f} dst; fmt.Println("copied", f) }
+	//
+	// the last Println starts after the last cp, so the stamp matches at
+	// the end of the unit and Go had the last word. Drop the Println and
+	// the last start is cp's own statement, which cp then moves past, so
+	// the shell had it. A statement that fails returns an error, and
+	// RunSource settles an errored unit before it reads the stamp.
+	in.sh.GoStmtSeq = in.sh.StatusSeq
+
 	// The interrupt check. Every statement passes through here, so this
 	// is where a pending Ctrl+C becomes an error: straight-line code,
 	// loop bodies and function bodies are all covered by one test, and
@@ -942,8 +970,19 @@ func (in *Interp) evalFor(env *Env, n *ast.ForStmt) (control, error) {
 			}
 		}
 
+		// The post statement must not move the Go-ran-last stamp (see
+		// evalStmt). It is loop machinery, not a statement of the script's,
+		// and it always runs after the final body pass. Stamping it would
+		// let `i++` erase the status of a command that ended the body.
+		// bash's `for ((i=0;i<2;i++)); do false; done` leaves 1, and so
+		// does this (N-027). The stamp is saved and restored around the
+		// whole post, so this also covers a post like `x = step(x)`, which
+		// runs a Go func whose own statements stamp as they start.
 		if !first && n.Post != nil {
-			if _, err := in.evalStmt(iter, n.Post); err != nil {
+			stamp := in.sh.GoStmtSeq
+			_, err := in.evalStmt(iter, n.Post)
+			in.sh.GoStmtSeq = stamp
+			if err != nil {
 				return control{}, err
 			}
 		}

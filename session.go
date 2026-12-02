@@ -140,8 +140,10 @@ func (s *Session) Idents() []string { return s.r.Idents() }
 // background jobs; show them before the next prompt.
 func (s *Session) Notifications() []string { return s.r.Notifications() }
 
-// LastStatus is the exit status of the last completed pipeline, for
-// prompt decoration ("[1]>").
+// LastStatus is the status of the last Eval, for prompt decoration
+// ("[1]>"). As in bash it is the status of whatever ran last: a shell
+// command's own status, 0 when Go statements ran after the last command,
+// 1 when the input failed with an error, 130 when it was interrupted.
 func (s *Session) LastStatus() int { return s.r.LastStatus() }
 
 // Cwd returns the process working directory (shared with the host —

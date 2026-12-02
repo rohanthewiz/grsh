@@ -161,7 +161,9 @@ func NewSession(o Options) *Session {
 // nothing.
 func (s *Session) SetHistory(units func() []string) { s.st.History = units }
 
-// LastStatus exposes the status of the last executed pipeline.
+// LastStatus exposes the status of the last unit run. RunSource settles it
+// when the unit ends (whatever ran last decides, N-027); during a unit it is
+// the last shell pipeline's.
 func (s *Session) LastStatus() int { return s.st.LastStatus }
 
 // NeedsMore reports whether src is an incomplete input unit (unclosed
@@ -322,11 +324,34 @@ func (s *Session) RunSource(name, src string) (err error) {
 	// the status is decided. Registering here also covers the early parse
 	// error returns above the interpreter call.
 	//
-	// The seq check is what keeps this from clobbering the shell leg. Only an
-	// untouched counter licenses a write, so `false` still reports [1], and a
-	// mixed unit keeps its last shell pipeline's status — including the case
-	// where the shell ran from INSIDE Go (a {expr} interpolation, a $()
-	// capture), which no inspection of the chunk kinds would have caught.
+	// The rule is bash's: a unit's status is that of whatever ran LAST
+	// (N-027). Two counters on the shell state decide which leg that was,
+	// so no inspection of chunk kinds is needed:
+	//
+	//	StatusSeq  ticks on every shell status write
+	//	GoStmtSeq  = StatusSeq as of the last Go statement that ran no shell
+	//
+	//	unit                                     last to run    status
+	//	false                                    shell          1
+	//	false; x := 5                            Go             0
+	//	out, err := $(grep z f)                  shell (inside) grep's
+	//	  if err != nil { fmt.Println("none") }  Go             0
+	//	for _, f := range fs { cp {f} d }        shell          cp's
+	//	x := 1; false                            shell          1
+	//
+	// A statement that ran shell INSIDE it (a $() capture, a {expr}
+	// interpolation) counts as shell, like bash's `x=$(false)`, so
+	// `fmt.Println($(false))` still reports [1].
+	//
+	// This used to be "a mixed unit keeps its last shell pipeline's status",
+	// which was right for a one-line prompt input but wrong for a script's
+	// exit code. A script that caught a failed grep and handled it in Go
+	// still exited 1.
+	//
+	// Only the FINAL status follows this rule. Inside the unit, status()/
+	// ok()/$? still read the last shell pipeline, so Go code can test a
+	// command's result after unrelated Go statements.
+
 	// An interrupt request left over from before this unit is not for this
 	// unit. One can be pending legitimately: a lone `sleep 10` killed by
 	// Ctrl+C raises it and then simply finishes, with nothing left to
@@ -347,16 +372,26 @@ func (s *Session) RunSource(name, src string) (err error) {
 			s.st.SetStatus(128 + int(syscall.SIGINT))
 			return
 		}
-		if s.st.StatusSeq != seq {
-			return // the shell leg spoke; its status is the unit's status
-		}
 		if _, isExit := errors.AsType[shellexec.ExitErr](err); isExit {
 			return // `exit` carries its own code; the caller reads it from the error
 		}
+		// An error ends the unit, so it is the last thing that ran. That
+		// holds even when a shell command ran before it: `true` followed by
+		// a Go runtime error is a failed unit, not a successful one. Go
+		// errors have no code of their own, so this uses the shell's
+		// general-error 1.
 		if err != nil {
-			s.st.SetStatus(1) // general error, the shell convention
+			s.st.SetStatus(1)
 			return
 		}
+		shellSpoke := s.st.StatusSeq != seq
+		goLast := s.st.GoStmtSeq == s.st.StatusSeq
+		if shellSpoke && !goLast {
+			return // a shell command ran last; its status is the unit's status
+		}
+		// Either the unit ran no shell at all, or Go statements ran after
+		// the last command, so whatever that command returned was already
+		// seen and dealt with.
 		s.st.SetStatus(0)
 	}()
 

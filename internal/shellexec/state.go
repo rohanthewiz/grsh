@@ -30,7 +30,36 @@ type State struct {
 	// A counter rather than a bool because there is no natural place to
 	// clear a flag: the shell leg has many entry points (pipelines, $()
 	// capture, && / || chaining) and no single "unit finished" hook.
-	StatusSeq   uint64
+	StatusSeq uint64
+	// GoStmtSeq is the value StatusSeq had when the interpreter last
+	// started a statement. interp.evalStmt writes it at the top of every
+	// statement. Session.RunSource compares it with StatusSeq to tell which
+	// leg ran LAST in a unit: equal means a statement started after the
+	// last shell status write and no shell has run since, so Go had the
+	// final word and the unit's status is 0, as bash's would be after a
+	// trailing `echo` or assignment (N-027).
+	//
+	//	ls /nope            GoStmtSeq = 7, then StatusSeq 7 -> 8 (status 1)
+	//	fmt.Println("x")    GoStmtSeq = 8    -> equal: Go ran last, status 0
+	//	ls /nope            GoStmtSeq = 8, StatusSeq 8 -> 9: shell last, 1
+	//
+	// A statement that runs shell inside it (a $() capture, a {expr}
+	// interpolation, a call into a func that runs a command) moves
+	// StatusSeq past its own stamp, so it counts as shell, like bash's
+	// `x=$(false)`, which leaves 1. Stamping at the start rather than the
+	// finish gives the same answer for that reason, and avoids a wrapper
+	// frame on the interpreter's hottest path.
+	//
+	// The zero value is not ambiguous where it is read. RunSource consults
+	// it only after the shell spoke in the unit, and then StatusSeq is at
+	// least 1, so an untouched 0 cannot match it.
+	//
+	// It does not change LastStatus during a unit. status(), ok() and $?
+	// still read the last shell pipeline's status, so
+	// `ls x; n := 1; if !ok() {...}` keeps seeing the failure; only the
+	// unit's FINAL status (a script's exit code, the prompt's [n]) is
+	// decided by which leg ran last.
+	GoStmtSeq   uint64
 	ErrExit     bool // abort script when a statement-position command fails
 	PipeFail    bool // pipeline status = rightmost nonzero, not just the last
 	Interactive bool // REPL session: enables job control (own pgroups, ^Z)

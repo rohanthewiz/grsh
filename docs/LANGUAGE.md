@@ -280,6 +280,23 @@ word, `$?` expands to the same number, `$$` to the shell's pid and `$!`
 to the pid of the most recent background job — they used to print
 literally, which answered `echo $?` with `$?`.
 
+`status()`, `ok()` and `$?` always read the last **shell command's**
+status, even after unrelated Go statements, so a check need not sit
+right below the command it tests (bash's `x=1` would reset `$?`; grsh's
+`x := 1` does not):
+
+```go
+grep -q TODO notes.txt
+n := 3
+if !ok() { fmt.Println("no TODOs", n) }   // still sees grep's status
+```
+
+A script's **exit code**, and the prompt's `[n]`, follow bash instead:
+they come from whatever ran *last*. That is a command's own status, or
+0 when Go statements ran after it. So the script above exits 0 once its
+`if` has run, whether or not grep matched, and a `$()` failure caught
+in `if err != nil { ... }` does not leak out as the exit code.
+
 A pipeline's status is its **last** command's status (bash default).
 `pipefail(true)` switches to the rightmost *nonzero* status, like
 `set -o pipefail`; it applies to foreground pipelines and is captured at
@@ -768,7 +785,7 @@ shell sees 40
 | Exit code | Meaning |
 |-----------|---------|
 | `n` | The script called `exit n` (or errexit tripped on status n) |
-| last status | A script that runs to the end exits with its **last command's status**, like bash (`grsh -c 'false'` exits 1) |
+| last status | A script that runs to the end exits with the status of **whatever ran last**, like bash: a shell command's own status (`grsh -c 'false'` exits 1), or 0 when Go statements ran after the last command (a failure the script caught and handled in Go does not leak out). A statement that ran a command inside it (`x := $(false)`) counts as that command |
 | 1 | Syntax error (shell or Go) |
 | 2 | Runtime error |
 
