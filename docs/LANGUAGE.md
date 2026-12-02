@@ -456,7 +456,8 @@ captures buffer output.
 - Anonymous struct types, `p := struct{ A int }{1}`, in any type
   position. Identical ones are one type, as in Go; a value prints as the
   literal that builds it, `struct{A int}{A: 1}`.
-- Indexing, slicing `s[i:j]`, string concatenation and comparison
+- Indexing, slicing `s[i:j]` up to the slice's capacity and the full
+  form `s[i:j:k]`, string concatenation and comparison
 - Methods on **registry values** via reflection (e.g.
   `regexp.MustCompile(p).FindString(s)`, `time.Now().Year()`)
 

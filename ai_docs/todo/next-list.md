@@ -80,14 +80,6 @@ Earlier closures live in the session docs.
   either, and each is a storage change across every container or key
   site.
 
-- **N-053** · raised `2026-1202-1311-n048-n050-iface-struct-keys-second-session-zeros` · value low · **[rel]**
-  **Reslicing up to capacity is refused.** `xs := make([]int, 0, 4); xs
-  = xs[:2]` fails `slice bounds out of range [0:2] with length 0`; Go
-  bounds a slice expression's high index by `cap`, not `len`. When it
-  is fixed, `make([]P, 0, n)` must fill all `cap` slots with zero
-  structs, not only `len` (call.go's fill loop stops at the length), or
-  a reslice exposes nil structs. Found in N-050.
-
 - **N-054** · raised `2026-1202-1329-n051-n052-named-results-map-entry-stores` · value high · **[rel]**
   **A multi-value call as an argument: Go's spread, or grsh's first
   value? -- the user's call.** `fmt.Println(two())` prints `1` and
@@ -176,6 +168,20 @@ Wanted, but not next.
 ## Closed
 
 Newest first. Earlier closures live in the session docs.
+
+- **N-053** · raised `2026-1202-1311-n048-n050-iface-struct-keys-second-session-zeros` · closed 2026-12-02, `SESSION-STEM`
+  **A slice expression is bounded by capacity, and `s[i:j:k]` works.**
+  `evalSlice` checked the high index against the length, so `xs[:2]` on
+  a `make([]int, 0, 4)` was refused; `sliceBoundsErr` now bounds a slice
+  by `cap` and words every refusal as Go's runtime does. Found on the
+  way: the full slice expression was parsed and its third index ignored
+  -- `ys[0:1:2]` kept all of ys's capacity, so an append wrote into ys
+  where Go reallocates -- now `Slice3`. And as the item foresaw, slots a
+  reslice brings into view are filled with zero structs if they are nil
+  (`make`'s length-only fill and append's growth leave nil storage), so
+  `make([]P, 0, 3)[:3][2] == P{}`; a slot that held a struct keeps it.
+  Checked by 9 lines and 5 messages against `go run`; three mutations
+  fail them; slicing benchmarks within noise.
 
 - **N-031** · raised `2026-0830-2003-a-process-per-visitor` · closed 2026-12-02, `SESSION-STEM`
   **The tour's browser test runs on a Linux CI image.** Checked in a

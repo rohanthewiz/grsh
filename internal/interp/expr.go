@@ -1353,8 +1353,27 @@ func (in *Interp) evalSlice(env *Env, n *ast.SliceExpr) (Value, error) {
 		}
 		hi = int(i)
 	}
-	if lo < 0 || hi > rv.Len() || lo > hi {
-		return nil, in.errAt(n, fmt.Sprintf("slice bounds out of range [%d:%d] with length %d", lo, hi, rv.Len()))
+	// s[lo:hi:max], the full slice expression, sets the result's capacity
+	// to max-lo. Go requires all three indices there (the parser does)
+	// and refuses it on a string. It used to be parsed and then ignored,
+	// so xs[0:1:2] kept all of xs's capacity (N-053).
+	maxIdx := -1
+	if n.Slice3 {
+		if rv.Kind() == reflect.String {
+			return nil, in.errAt(n, "3-index slice of string")
+		}
+		v, err := in.eval1(env, n.Max)
+		if err != nil {
+			return nil, err
+		}
+		i, ok := toI64(v)
+		if !ok {
+			return nil, in.errAt(n.Max, "slice bound must be an integer")
+		}
+		maxIdx = int(i)
+	}
+	if err := sliceBoundsErr(rv, lo, hi, maxIdx, n.Slice3); err != "" {
+		return nil, in.errAt(n, err)
 	}
 	// reflect cannot slice an array that is not addressable, and one in
 	// an interface never is -- this used to panic on a registry [32]byte.
@@ -1374,7 +1393,62 @@ func (in *Interp) evalSlice(env *Env, n *ast.SliceExpr) (Value, error) {
 			rv = sliceOfArray(rv)
 		}
 	}
-	return rv.Slice(lo, hi).Interface(), nil
+	var out reflect.Value
+	if n.Slice3 {
+		out = rv.Slice3(lo, hi, maxIdx)
+	} else {
+		out = rv.Slice(lo, hi)
+	}
+	// Reslicing past the length re-exposes slots that may never have
+	// held a value: make([]P, 0, n) fills only its length, and append's
+	// growth leaves the new backing array's tail at reflect's zero -- for
+	// a script struct, a nil pointer that fails on the first field read,
+	// where Go has a zero struct. Such slots are given one as they come
+	// into view. A slot that DID hold a struct (`xs = xs[:1]` and back)
+	// is not nil and keeps it, as Go's memory does.
+	if rv.Kind() == reflect.Slice && hi > rv.Len() {
+		if et := rv.Type().Elem(); needsZeroFill(et) {
+			var st *StructType
+			for i := max(lo, rv.Len()); i < hi; i++ {
+				if slot := out.Index(i - lo); slot.IsZero() {
+					if st == nil {
+						st = in.slotStruct(et)
+					}
+					slot.Set(zeroStore(et, st))
+				}
+			}
+		}
+	}
+	return out.Interface(), nil
+}
+
+// sliceBoundsErr checks a slice expression's indices as Go's runtime does
+// and returns its message, or "" when they are in range. The upper bound
+// is the CAPACITY for a slice -- s[:cap(s)] is legal however short s is
+// (N-053) -- and the length for a string or an array, where the two are
+// equal. max is the third index of s[lo:hi:max] (three is set).
+func sliceBoundsErr(rv reflect.Value, lo, hi, max int, three bool) string {
+	limit, what := rv.Len(), "length"
+	if rv.Kind() != reflect.String {
+		limit, what = rv.Cap(), "capacity"
+		if rv.Kind() == reflect.Array {
+			limit = rv.Len()
+		}
+	}
+	switch {
+	case three && max > limit:
+		return fmt.Sprintf("slice bounds out of range [::%d] with %s %d", max, what, limit)
+	case three && hi > max:
+		return fmt.Sprintf("slice bounds out of range [:%d:%d]", hi, max)
+	case !three && hi > limit:
+		return fmt.Sprintf("slice bounds out of range [:%d] with %s %d", hi, what, limit)
+	case lo < 0 || lo > hi:
+		if three {
+			return fmt.Sprintf("slice bounds out of range [%d:%d:]", lo, hi)
+		}
+		return fmt.Sprintf("slice bounds out of range [%d:%d]", lo, hi)
+	}
+	return ""
 }
 
 func (in *Interp) evalSelector(env *Env, n *ast.SelectorExpr) (Value, error) {
