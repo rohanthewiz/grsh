@@ -32,7 +32,7 @@ Earlier closures live in the session docs.
   performance, **[ux]** usability — so the list reads by concern as well
   as by ID.
 
-**Next ID: N-050**
+**Next ID: N-051**
 
 ## Open
 
@@ -72,36 +72,49 @@ Earlier closures live in the session docs.
   touches `map[any]` rendering/ordering. Found writing N-008's loop test.
 
 - **N-049** · raised `2026-1202-1054-n005-pointers-and-arrays` · value low · **[rel]**
-  **What pointers and arrays (N-005) left behind**, each documented in
-  LANGUAGE.md rather than silent: (1) slicing an array copies it, so a
-  write through `a[:]` does not reach `a` -- arrays are immutable boxes
-  in an interface, and aliasing would need them held addressable; (2) a
-  container of pointers does not check its pointers' targets (`[]*P`
-  takes a `*Q`, and `x.([]*P)` cannot tell the two apart), since every
-  pointer is one `*Pointer` storage type -- minting per target, as
-  structs are minted, would close it; (3) an array of structs cannot be a
-  map key, or part of a struct key (refused); (4) `&xs[i]` and `&s.F` are
-  equal by `==` but are two map keys -- only `&x`, `&T{}` and `new` are
-  canonical; (6) a
-  pointer method called on an element or field (`xs[i].M()`) gets a
-  pointer to the struct in hand rather than to the slot, which is exact
-  for everything the method does but does not follow a later `xs[i] =
-  P{}` -- only visible to a method that keeps its receiver. That
-  trade bought back most of the cost of real receivers (an element's
-  pointer method went from +69% to +24% over the bare-struct receiver).
-  *Done 2026-12-02:* (5), the pointer-receiver call on a `for i := ...`
-  clause variable. `loopCaptures` now sees a pointer method called on
-  storage inside a clause variable (`c.Keep()`, `w.In.Keep()`,
-  `w.Arr[1].Keep()`), and each iteration's cell is a copy that keeps the
-  declared type. Fixing it turned up more of the same: a struct clause
-  variable was shared by every iteration's cell even with a closure or
-  an explicit `&c`, so all three printed the last iteration; and a
-  capturing loop's `i = "s"` went through untyped. **Left, and why:**
-  (1), (2) and (6) are representation trades (addressable arrays, a
-  minted type per pointer target, slot-following receivers), each with a
-  hot-path cost to measure first. (3) touches every map-key encode and
-  decode site. (4) needs an identity table with weak references for
-  `&xs[i]`; `&s.F` alone could be interned on its variable's pointer.
+  **What pointers and arrays (N-005) left behind.** *Done 2026-12-02:*
+  (5) a struct clause variable is per-iteration, implicit `&` included
+  (`2026-1202-1114-n049-struct-clause-vars-per-iteration`). (1) a slice
+  of an array ALIASES it: slicing gives the array's location an owned
+  box (array.go, "Owned boxes"), which a store copies, a reader copies
+  out of, and a write -- element or whole -- lands in, so
+  `sort.Ints(a[:])` sorts `a` (it silently sorted a copy). `copy(buf[:],
+  "s")` came with it. (4) a pointer keys a map by its location:
+  `seen[&nodes[i]]`, `&s.F`, `&arr[i]`, and pointers inside struct or
+  array keys, made canonical where the key crosses into the map
+  (pointer.go, `keyFor`, a weak table). Residue of (1), documented and
+  pinned: a call's result, an impure operand (`get().Arr[:]`) and a
+  `[1]*T`-shaped array still slice a copy. **Left, and why:** (2) a
+  container of pointers does not check their targets (`[]*P` takes a
+  `*Q`) -- needs a minted storage type per pointer target, touching
+  every pointer container; (3) an array of structs cannot be a map key
+  (refused) -- needs an `[N]keyOf(P)` storage type and a decode at every
+  place a key comes back out; (6) a pointer method on `xs[i]` gets the
+  struct in hand, so a KEPT receiver is not `==` `&xs[i]` and does not
+  follow `xs[i] = P{}` -- N-005's +69% to +24% trade, now in
+  LANGUAGE.md and pinned (`TestAnElementReceiverIsTheStructInHand`).
+  **Recommendation, the user's call:** decline (6) -- only a method
+  that keeps its receiver can see it, and closing it re-costs every
+  element method call; move (2) and (3) to Roadmap -- nothing has hit
+  either, and each is a storage change across every container or key
+  site.
+
+- **N-050** · raised `2026-1202-1158-n049-array-aliasing-pointer-keys` · value medium · **[rel]**
+  **A second interpreter in one process gets the first one's struct
+  type for container zeros.** In every `runner.NewSession` after the
+  first that declares the same shape, `xs := make([]In, 1); xs[0] ==
+  In{}` is false and `any(xs[0]).(In)` fails; the same for an array's
+  zero elements and a map miss. A zero struct built from a container's
+  minted storage type (`zeroStore`, `zeroInSlot` → `storeOwnerOf`)
+  carries the StructType of whichever interpreter minted that shape
+  first, while a literal carries the current one's, and `==` and `x.(T)`
+  compare StructType identity. Minted types are process-global
+  (store.go); StructTypes are per interpreter, since methods live on
+  them. Likely fix: resolve a minted type to the CURRENT interpreter's
+  StructType by signature (`structBySig`) where a container builds a
+  zero. Reaches embedders and tests, not the CLI or the tour (one
+  interpreter per process). Found in N-049, whose struct adoption
+  compares `storeT` for this reason.
 
 ## Validate
 
