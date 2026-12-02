@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"go/ast"
 	"go/token"
+	"reflect"
 	"strings"
 
 	"github.com/rohanthewiz/grsh/internal/shellexec"
@@ -757,27 +758,101 @@ func clauseVars(n *ast.ForStmt) []string {
 //
 // Any `&` counts, not only `&i`: the scan is syntactic and cheap, and an
 // `&` the copy turns out not to need costs a scope per iteration, which
-// is the price every closure-holding loop already pays. A pointer-
-// receiver method called on the clause variable (`for c := (C{}); ...;
-// { c.Bump() }`) takes its address implicitly and is NOT seen here; the
-// receiver only escapes if the method keeps it, which is rare enough to
-// leave as the old shared-cell behaviour.
+// is the price every closure-holding loop already pays.
+//
+// A third thing takes an address without writing `&`: a pointer-receiver
+// method called on the clause variable, or on a struct inside it --
+// `for c := (C{}); ...; { c.Keep() }` is Go's `(&c).Keep()`, and
+// `w.In.Keep()` is `(&w.In).Keep()`. Whether `.Keep` is a pointer method
+// is not syntax, so ptrMethodOnClause answers it from the value the
+// clause variable holds now, when Init has run and before the first
+// iteration (N-049). A struct's type cannot change under a typed `:=`,
+// so the answer at the start is the answer for the whole loop.
 //
 // The whole ForStmt is scanned, not just the body, because a literal in
 // the cond or the post captures exactly as one in the body does.
-func loopCaptures(n *ast.ForStmt) bool {
+func (in *Interp) loopCaptures(n *ast.ForStmt, clause *Env) bool {
 	found := false
 	ast.Inspect(n, func(node ast.Node) bool {
 		if found {
 			return false
 		}
-		if _, ok := node.(*ast.FuncLit); ok || isAddrOf(node) {
+		if _, ok := node.(*ast.FuncLit); ok || isAddrOf(node) || in.ptrMethodOnClause(node, clause) {
 			found = true
 			return false
 		}
 		return true
 	})
 	return found
+}
+
+// ptrMethodOnClause reports whether node is a call of a pointer-receiver
+// method on storage that belongs to one of the loop's clause variables --
+// the call that takes that variable's address implicitly.
+//
+// Only a script struct's declared methods matter. A registry value's
+// pointer method runs on a reflect copy and hands the script nothing
+// that names the binding, and a call through a pointer reaches storage
+// the variable does not own. A func-typed FIELD called like a method
+// (`c.OnDone()`) is a field, not a method, and is skipped before the
+// method table is consulted -- that lookup builds a string.
+//
+// It runs once per loop start, for every call in the loop, so the cheap
+// questions come first: an ordinary call's receiver is a package name or
+// a variable from further out, and clauseStorage turns either away with
+// one scan of the clause scope's few bindings.
+func (in *Interp) ptrMethodOnClause(node ast.Node, clause *Env) bool {
+	call, ok := node.(*ast.CallExpr)
+	if !ok {
+		return false
+	}
+	sel, ok := call.Fun.(*ast.SelectorExpr)
+	if !ok {
+		return false
+	}
+	sv, ok := clauseStorage(sel.X, clause).(*StructVal)
+	if !ok || sv == nil {
+		return false
+	}
+	if _, isField := sv.Type.Index[sel.Sel.Name]; isField {
+		return false
+	}
+	cl, ok := in.lookupMethod(sv.Type.Name, sel.Sel.Name)
+	return ok && methodHasPtrRecv(cl)
+}
+
+// clauseStorage is the value x names when x is storage INSIDE one of the
+// clause scope's variables -- the variable itself, a struct field of it,
+// or an array element of it, at any depth -- and nil otherwise.
+//
+// The walk stops at anything the variable only REFERS to. A slice's or a
+// map's elements, and a pointer's target, are shared by every copy of
+// the variable in Go too, so the per-iteration copy would not separate
+// them and a method on one of them is no reason to make it. An array is
+// the opposite: its elements are part of the value, and copy with it.
+//
+// An array element is read at index 0 whatever x indexes by: only its
+// TYPE is wanted, and every element of an array has the same one.
+func clauseStorage(x ast.Expr, clause *Env) Value {
+	switch t := x.(type) {
+	case *ast.ParenExpr:
+		return clauseStorage(t.X, clause)
+	case *ast.Ident:
+		if i := clause.find(t.Name); i >= 0 {
+			return clause.vars[i].val
+		}
+	case *ast.SelectorExpr:
+		if sv, ok := clauseStorage(t.X, clause).(*StructVal); ok && sv != nil {
+			if i, ok := sv.Type.Index[t.Sel.Name]; ok {
+				return sv.Vals[i]
+			}
+		}
+	case *ast.IndexExpr:
+		if rv := reflect.ValueOf(clauseStorage(t.X, clause)); rv.Kind() == reflect.Array && rv.Len() > 0 {
+			return fromStore(rv.Index(0))
+		}
+	}
+	return nil
 }
 
 func (in *Interp) evalFor(env *Env, n *ast.ForStmt) (control, error) {
@@ -810,7 +885,7 @@ func (in *Interp) evalFor(env *Env, n *ast.ForStmt) (control, error) {
 	// from per-iteration cells -- and skipping the copy keeps the plain
 	// loop at the allocation count TestLoopAllocationShape pins.
 	var vars []string
-	if n.Init != nil && loopCaptures(n) {
+	if n.Init != nil && in.loopCaptures(n, scope) {
 		vars = clauseVars(n)
 	}
 
@@ -846,12 +921,24 @@ func (in *Interp) evalFor(env *Env, n *ast.ForStmt) (control, error) {
 		// everything scope holds: scope is built fresh and only Init runs
 		// in it, and Init declares only through the `:=` clauseVars reads.
 		// So the lookup chain stays the depth it was.
+		//
+		// Each iteration's cell is a COPY of the holder's value, made the
+		// way any store copies (copyOnStore), and keeps the holder's
+		// declared type. Sharing the value was enough for an int, but a
+		// struct is held by pointer: every iteration's cell would have
+		// named one *StructVal, the post's `c.N++` would have written
+		// through all of them, and a `&c` kept from iteration 0 would have
+		// read the last iteration's fields (N-049). Without the type, a
+		// capturing loop's `i = "s"` went through where the same loop
+		// without a closure refused it.
 		iter := scope
 		if len(vars) > 0 {
 			iter = NewEnv(env)
 			for _, name := range vars {
-				v, _ := scope.Get(name)
-				iter.Define(name, v)
+				if i := scope.find(name); i >= 0 {
+					b := &scope.vars[i]
+					iter.DefineTyped(name, copyOnStore(b.val), b.typ)
+				}
 			}
 		}
 

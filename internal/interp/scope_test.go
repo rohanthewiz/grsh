@@ -1,6 +1,9 @@
 package interp
 
 import (
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"strings"
 	"testing"
 )
@@ -246,6 +249,104 @@ for _, f := range fns {
 	f()
 }
 fmt.Println()`, "0 1 2 3 \n")
+}
+
+// A STRUCT clause variable is copied into each iteration's cell, not
+// shared. A struct is held by pointer, so handing every iteration the
+// holder's *StructVal made the post's `c.N++` write through all of them,
+// and the three closures printed "3 3 3" (N-049). Go 1.22 prints 0 1 2.
+func TestScopeLoopStructClauseVarIsCopiedPerIteration(t *testing.T) {
+	wantOut(t, `type C struct{ N int }
+fns := []any{}
+for c := (C{}); c.N < 3; c.N++ {
+	fns = append(fns, func() { fmt.Print(c.N, " ") })
+}
+for _, f := range fns {
+	f()
+}
+fmt.Println()`, "0 1 2 \n")
+}
+
+// The per-iteration cell keeps the clause variable's declared type. It
+// used to be defined untyped, so a loop holding a closure let `i = "s"`
+// through where the same loop without one refused it -- whether a value
+// was accepted depended on whether a func literal was in sight.
+func TestScopeLoopCapturedClauseVarKeepsItsType(t *testing.T) {
+	wantErr(t, `for i := 0; i < 1; i++ {
+	f := func() {}
+	f()
+	i = "s"
+}`, "as int")
+	wantErr(t, `for i := 0; i < 1; i++ {
+	i = "s"
+}`, "as int")
+}
+
+// The capture scan's verdict on pointer-receiver calls, asked directly:
+// the per-iteration copy is invisible in output when it is not needed, so
+// a scan that over-reported would only show up as a slower loop.
+//
+// A pointer method called on storage INSIDE the clause variable (the
+// variable, a field, an array element) takes that storage's address, as
+// `&` does. A value method copies; a slice element and a pointer's target
+// are shared by every copy of the variable in Go too; a package method
+// and a func-typed field reach nothing of the variable's. None of those
+// pays for a scope per iteration.
+func TestLoopCapturesSeesPointerMethodsOnClauseVars(t *testing.T) {
+	in, out, err := evalKeep(t, `type C struct {
+	N int
+	F func()
+}
+type W struct {
+	In    C
+	Arr   [2]C
+	Items []C
+	P     *C
+}
+__m_C_Keep := func(c *C) *C { return c }
+__m_C_Val := func(c C) int { return c.N }
+noop := func() {}
+shared := &C{}`, nil)
+	if err != nil {
+		t.Fatalf("setup: %v\n%s", err, out)
+	}
+	// The values a loop needs that hold a func literal or an `&` are made
+	// in the setup above, not in Init: the scan covers Init too, and
+	// either would answer true for its own reason.
+	cases := []struct {
+		loop string
+		want bool
+	}{
+		{`for c := (C{}); c.N < 3; c.N++ { c.Keep() }`, true},
+		{`for c := (C{}); c.N < 3; c.N++ { (c).Keep() }`, true},
+		{`for i, c := 0, (C{}); i < 3; i++ { c.Keep() }`, true},
+		{`for w := (W{}); w.In.N < 3; w.In.N++ { w.In.Keep() }`, true},
+		{`for w := (W{}); w.In.N < 3; w.In.N++ { w.Arr[1].Keep() }`, true},
+		{`for c := (C{}); c.N < 3; c.N++ { if c.N > 0 { for j := 0; j < 1; j++ { c.Keep() } } }`, true},
+		{`for c := (C{}); c.N < 3; c.N++ { c.Val() }`, false},
+		{`for c := (C{F: noop}); c.N < 3; c.N++ { c.F() }`, false},
+		{`for w := (W{Items: []C{{}}}); w.In.N < 3; w.In.N++ { w.Items[0].Keep() }`, false},
+		{`for w := (W{P: shared}); w.In.N < 3; w.In.N++ { w.P.Keep() }`, false},
+		{`for i := 0; i < 3; i++ { fmt.Println(i) }`, false},
+		{`for d := time.Second; d < time.Minute; d = d * 2 { d.String() }`, false},
+	}
+	for _, c := range cases {
+		fset := token.NewFileSet()
+		f, err := parser.ParseFile(fset, "l.grsh", "package main\nfunc f() {\n"+c.loop+"\n}\n", parser.SkipObjectResolution)
+		if err != nil {
+			t.Fatalf("parse %q: %v", c.loop, err)
+		}
+		loop := f.Decls[0].(*ast.FuncDecl).Body.List[0].(*ast.ForStmt)
+		// The clause scope exactly as evalFor builds it: Init run into a
+		// fresh scope over the globals the types and methods live in.
+		clause := NewEnv(in.globals)
+		if _, err := in.evalStmt(clause, loop.Init); err != nil {
+			t.Fatalf("init of %q: %v", c.loop, err)
+		}
+		if got := in.loopCaptures(loop, clause); got != c.want {
+			t.Errorf("loopCaptures(%s) = %v, want %v", c.loop, got, c.want)
+		}
+	}
 }
 
 // Range has always been on the modern side: evalRange builds a fresh

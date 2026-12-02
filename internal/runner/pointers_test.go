@@ -319,6 +319,73 @@ a := Node{1}
 a.Keep()
 a = Node{20}
 fmt.Println(kept[0].V)`, "20\n"},
+		// N-049: a STRUCT clause variable is per-iteration too. Each of
+		// these printed the last iteration's value three times before:
+		// every iteration's cell held the holder's one *StructVal, and a
+		// pointer-receiver call took the address without the capture scan
+		// seeing it.
+		{"a kept receiver of a clause variable is per iteration", `type C struct{ N int }
+func (c *C) Keep() *C { return c }
+var kept []*C
+for c := (C{}); c.N < 3; c.N++ {
+	kept = append(kept, c.Keep())
+}
+for _, p := range kept {
+	fmt.Print(p.N, " ")
+}
+fmt.Println()`, "0 1 2 \n"},
+		{"&c of a struct clause variable is per iteration", `type C struct{ N int }
+var kept []*C
+for c := (C{}); c.N < 3; c.N++ {
+	kept = append(kept, &c)
+}
+for _, p := range kept {
+	fmt.Print(p.N, " ")
+}
+fmt.Println()`, "0 1 2 \n"},
+		{"a kept receiver inside a clause variable is per iteration", `type C struct{ N int }
+func (c *C) Keep() *C { return c }
+type W struct {
+	In  C
+	Arr [2]C
+}
+var kept []*C
+for w := (W{}); w.In.N < 3; w.In.N, w.Arr[1].N = w.In.N+1, w.Arr[1].N+10 {
+	kept = append(kept, w.In.Keep(), w.Arr[1].Keep())
+}
+for _, p := range kept {
+	fmt.Print(p.N, " ")
+}
+fmt.Println()`, "0 0 1 10 2 20 \n"},
+		// The counter-case: a slice element is NOT part of the variable,
+		// so every copy of w shares it and Go prints the last value.
+		{"a slice element in a clause variable is shared", `type C struct{ N int }
+func (c *C) Keep() *C { return c }
+type W struct {
+	In    C
+	Items []C
+}
+var kept []*C
+for w := (W{Items: []C{{}}}); w.In.N < 3; w.In.N++ {
+	w.Items[0].N = w.In.N
+	kept = append(kept, w.Items[0].Keep())
+}
+for _, p := range kept {
+	fmt.Print(p.N, " ")
+}
+fmt.Println()`, "2 2 2 \n"},
+		{"a struct beside an int in the clause is per iteration", `type C struct{ N int }
+func (c C) Val() int { return c.N }
+var kept []*C
+for i, c := 0, (C{}); i < 3; i++ {
+	c.N = i * c.Val()
+	c.N = i
+	kept = append(kept, &c)
+}
+for _, p := range kept {
+	fmt.Print(p.N, " ")
+}
+fmt.Println()`, "0 1 2 \n"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

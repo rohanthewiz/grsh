@@ -337,7 +337,11 @@ captures buffer output.
   A struct may point at itself (`type Node struct { V int; Next *Node }`),
   which is what linked lists and trees need; nested literals elide `&T`
   (`[]*Item{{"nut", 2}}`). A `for i := ...` loop gives each iteration its
-  own `i`, so `&i` taken in three iterations is three pointers.
+  own `i`, so `&i` taken in three iterations is three pointers. That
+  holds for a struct clause variable too, and for the address a
+  pointer-receiver method takes implicitly: in `for c := (C{}); ...;
+  c.N++ { kept = append(kept, c.Keep()) }`, each kept `*C` has its own
+  iteration's `N`.
   `&m[k]` is refused, as in Go. Printing follows Go's `%v`: `&Item{...}`
   for a pointer to a struct (or array, slice, map), an address for any
   other pointer and for a pointer nested inside a printed value — which
