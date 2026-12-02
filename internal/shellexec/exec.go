@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -133,8 +134,8 @@ func runSimple(st *State, cmd *shellparse.Command, ev WordEvaluator, stdio Stdio
 	if !force && argv[0] == "kill" && hasJobSpec(argv[1:]) {
 		return builtinKillJob(st, argv[1:], sio)
 	}
-	// echo, true, false, pwd and `:` without the fork (see inProcess for
-	// why only here, and not in a pipeline).
+	// echo, true, false, pwd and `:` without the fork (see inProcess; in
+	// a pipeline the same functions run as a recorded stage, stage.go).
 	if fn := inProcess[argv[0]]; !force && fn != nil {
 		return fn(argv[1:], sio)
 	}
@@ -145,10 +146,10 @@ func runSimple(st *State, cmd *shellparse.Command, ev WordEvaluator, stdio Stdio
 		c.Env = append(os.Environ(), assigns...)
 	}
 	if tty, ok := interactiveTTY(st, stdio); ok {
-		return runForegroundJobControl(st, []*exec.Cmd{c}, []string{strings.Join(argv, " ")}, tty, stdio, nil)
+		return runForegroundJobControl(st, []*exec.Cmd{c}, []string{strings.Join(argv, " ")}, nil, tty, stdio, nil)
 	}
 	if embeddedPgroup(st) {
-		return runForegroundEmbedded(st, []*exec.Cmd{c}, []string{strings.Join(argv, " ")}, sio, nil)
+		return runForegroundEmbedded(st, []*exec.Cmd{c}, []string{strings.Join(argv, " ")}, nil, sio, nil)
 	}
 	if err := c.Run(); err != nil {
 		st.noteExecErr(err)
@@ -196,10 +197,13 @@ func runPipes(st *State, cmds []*shellparse.Command, ev WordEvaluator, stdio Std
 	}
 	stdio.Out = wrap(stdio.Out)
 	stdio.Err = wrap(stdio.Err)
+	// execs[i] stays nil for a builtin stage (argvs[i] is what it runs);
+	// every runner below skips nil entries. See stage.go.
 	execs := make([]*exec.Cmd, n)
+	argvs := make([][]string, n)
+	builtin := make([]bool, n)
 	names := make([]string, n)
 	statuses := make([]int, n)
-	var parentFiles []io.Closer // parent-side pipe fds to close after start
 
 	// Build all commands first so expansion errors abort before anything runs.
 	for i, cmd := range cmds {
@@ -212,62 +216,93 @@ func runPipes(st *State, cmds []*shellparse.Command, ev WordEvaluator, stdio Std
 		if len(argv) == 0 {
 			return userErr(stdio, serr.New("empty command in pipeline"))
 		}
-		if argv[0] == "command" && len(argv) > 1 {
+		switch {
+		case argv[0] == "command" && len(argv) > 1:
 			argv = argv[1:]
-		} else if isBuiltin(argv[0]) {
-			return userErr(stdio, serr.New("builtin '"+argv[0]+"' cannot be used in a pipeline"))
+		case stageBuiltin(argv[0], argv[1:]):
+			// Prefix assignments are dropped, as for a simple builtin
+			// (see splitAssignPrefix).
+			builtin[i], argvs[i] = true, argv
+		case isBuiltin(argv[0]):
+			return userErr(stdio, refusedStage(argv[0], false))
+		}
+		names[i] = strings.Join(argv, " ")
+		if builtin[i] {
+			continue
 		}
 		execs[i] = exec.Command(argv[0], argv[1:]...)
 		if len(assigns) > 0 {
 			execs[i].Env = append(os.Environ(), assigns...)
 		}
-		execs[i].Stderr = stdio.Err
-		names[i] = strings.Join(argv, " ")
 	}
 
-	execs[0].Stdin = stdio.In
-	execs[n-1].Stdout = stdio.Out
-	for i := 0; i < n-1; i++ {
-		pr, pw, err := os.Pipe()
-		if err != nil {
-			closeAll(parentFiles)
-			return 0, serr.Wrap(err, "op", "create pipe")
-		}
-		execs[i].Stdout = pw
-		execs[i+1].Stdin = pr
-		parentFiles = append(parentFiles, pr, pw)
+	wiring, err := wireStages(n, builtin, stdio)
+	if err != nil {
+		return 0, err
 	}
 
-	// Per-command redirections override pipe wiring, as in bash.
+	// Per-command redirections override pipe wiring, as in bash. They are
+	// all applied before any stage runs, builtin or not, so a failed one
+	// leaves nothing half-started.
 	var allClosers []io.Closer
 	for i, cmd := range cmds {
 		if len(cmd.Redirs) == 0 {
 			continue
 		}
-		base := Stdio{In: execs[i].Stdin, Out: execs[i].Stdout, Err: execs[i].Stderr}
-		sio, closers, err := applyRedirs(st, cmd.Redirs, ev, base)
+		sio, closers, err := applyRedirs(st, cmd.Redirs, ev, wiring.sios[i])
 		allClosers = append(allClosers, closers...)
 		if err != nil {
-			closeAll(parentFiles)
+			wiring.abort()
 			closeAll(allClosers)
 			return userErr(stdio, err)
 		}
-		execs[i].Stdin, execs[i].Stdout, execs[i].Stderr = sio.In, sio.Out, sio.Err
+		wiring.sios[i] = sio
 	}
 	defer closeAll(allClosers)
+
+	// Builtin stages run now, while nothing else does: recorded, then
+	// played into their stdio (pipe-bound output through a feeder).
+	for i := range cmds {
+		if !builtin[i] {
+			continue
+		}
+		rec, err := recordStage(st, argvs[i])
+		if err != nil {
+			wiring.abort()
+			return userErr(stdio, err)
+		}
+		statuses[i] = rec.play(wiring.sios[i], wiring.pipeOut[i])
+		wiring.pipeOut[i] = nil // its feeder owns it now
+	}
+	for i, c := range execs {
+		if c != nil {
+			c.Stdin, c.Stdout, c.Stderr = wiring.sios[i].In, wiring.sios[i].Out, wiring.sios[i].Err
+		}
+	}
+	parentFiles := wiring.parentFiles
+
+	// Nothing to start (every stage was a builtin): no process group, no
+	// terminal handoff, nothing to wait for.
+	if !slices.ContainsFunc(execs, func(c *exec.Cmd) bool { return c != nil }) {
+		closeAll(parentFiles)
+		return pipelineStatus(statuses, st.PipeFail), nil
+	}
 
 	// Interactive terminal: run as a foreground job (own pgroup, ^Z
 	// suspends into the job table). parentFiles close after Start there.
 	if tty, ok := interactiveTTY(st, stdio); ok {
-		return runForegroundJobControl(st, execs, names, tty, stdio, parentFiles)
+		return runForegroundJobControl(st, execs, names, statuses, tty, stdio, parentFiles)
 	}
 	// Embedded host: own pgroup so the host can cancel, no tty handoff.
 	if embeddedPgroup(st) {
-		return runForegroundEmbedded(st, execs, names, stdio, parentFiles)
+		return runForegroundEmbedded(st, execs, names, statuses, stdio, parentFiles)
 	}
 
 	started := make([]bool, n)
 	for i, c := range execs {
+		if c == nil {
+			continue // a builtin stage; its status is already in
+		}
 		if err := c.Start(); err != nil {
 			statuses[i], _ = externalStatus(stdio, c.Path, err)
 			continue

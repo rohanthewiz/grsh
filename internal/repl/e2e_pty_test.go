@@ -794,3 +794,47 @@ func TestReefCompletesAFilenameWithASpace(t *testing.T) {
 	p.send("\r")
 	p.waitFor("spaced-ok")
 }
+
+// TestBuiltinStageJobControlEndToEnd covers the runner unit tests cannot
+// reach: the interactive one, with a real terminal (N-047). A builtin
+// stage has finished before the processes start (shellexec/stage.go), so
+// the first EXTERNAL stage leads the group and takes the terminal. If it
+// did not, ^Z would land on grsh itself instead of the job, and nothing
+// after it would answer.
+func TestBuiltinStageJobControlEndToEnd(t *testing.T) {
+	if testing.Short() {
+		t.Skip("builds a binary and drives a pty")
+	}
+	p := startShell(t)
+	p.waitFor("grsh ")
+
+	// A listing builtin into a process, through the classifier and the
+	// job-control runner. The typed line is lowercase; only the output
+	// can be upper.
+	p.send("echo abc-def\r")
+	p.waitFor("grsh ")
+	p.send("history | tr a-z A-Z\r")
+	p.waitFor("ECHO ABC-DEF")
+	p.waitFor("grsh ")
+	// `type NAME | ...` is the builtin, not a Go declaration.
+	p.send("type ls | tr a-z A-Z\r")
+	p.waitFor("LS IS /")
+	p.waitFor("grsh ")
+
+	// ^Z suspends the external stage; the builtin stage is long done.
+	p.send("echo x | sleep 2\r")
+	time.Sleep(400 * time.Millisecond) // sleep is now the foreground group
+	p.send("\x1a")
+	p.waitFor("Stopped    echo x | sleep 2")
+	p.waitFor("grsh ")
+	p.send("jobs\r")
+	p.waitFor("[1]  Stopped")
+	p.waitFor("grsh ")
+	// fg resumes it with the terminal and collects it; the shell answers
+	// afterwards, which it could not if the job had never let go.
+	p.send("fg\r")
+	p.waitFor("echo x | sleep 2")
+	p.waitFor("grsh ")
+	p.send("fmt.Println(\"after\" + \"-fg\")\r")
+	p.waitFor("after-fg")
+}

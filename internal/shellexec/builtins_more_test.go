@@ -23,8 +23,8 @@ func TestInProcessEcho(t *testing.T) {
 			t.Errorf("%s: got %q, want %q", c.line, got, c.want)
 		}
 	}
-	// In a pipeline the real program runs, as before: builtins cannot be
-	// pipeline stages yet, and this must not have become one.
+	// In a pipeline it is the same echo, as a recorded stage (N-047;
+	// TestEchoInAPipelineIsTheBuiltin pins the -e case that diverged).
 	if got, _ := runLine(t, NewState(), "echo hi | tr a-z A-Z"); got != "HI\n" {
 		t.Errorf("echo in a pipeline: %q", got)
 	}

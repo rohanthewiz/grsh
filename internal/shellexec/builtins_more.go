@@ -17,17 +17,19 @@ import (
 // exec as real builtins, and echo, true, false, pwd and `:` run inside
 // the shell instead of forking.
 //
-// Why the second group is not simply in builtinNames: a builtin cannot be
-// a pipeline stage yet (every stage is an exec.Cmd), so `echo hi | wc`
-// would stop working the moment echo became one. These five run
-// in-process only as a SIMPLE command -- where the fork was the whole
-// cost, ~1.2ms each, 360ms for 300 `true`s -- and as a pipeline stage the
-// real program runs, exactly as before. `command echo` forces the real
-// one anywhere.
+// Why the second group is a table of its own rather than more entries in
+// builtinNames: each of them also exists as a program, and `command echo`
+// must still reach that program; and each one is a stage builtin by
+// nature (no stdin, no state), which stageBuiltin reads from here. As a
+// simple command they save the fork (~1.2ms each, 360ms for 300 `true`s);
+// in a pipeline or a background job they run as a recorded stage
+// (stage.go, N-047), so `echo -e` means bash's echo everywhere -- before
+// N-047 a pipeline ran the platform's /bin/echo, which on macOS prints
+// the "-e".
 
-// inProcess are the commands run inside the shell when they are a simple
-// command. Each has an external program of the same name that a pipeline
-// still uses.
+// inProcess are the commands run inside the shell in every position: as
+// a simple command directly, and as a pipeline or background stage
+// through a recording. `command NAME` runs the program of the same name.
 var inProcess = map[string]func(args []string, stdio Stdio) (int, error){
 	"true":  func([]string, Stdio) (int, error) { return 0, nil },
 	":":     func([]string, Stdio) (int, error) { return 0, nil },
@@ -50,8 +52,7 @@ var inProcess = map[string]func(args []string, stdio Stdio) (int, error){
 // `echo -x` and `echo - n` print as written.
 //
 // That is a superset of macOS's /bin/echo, which knows only -n; GNU
-// coreutils' echo matches it. The external echo a pipeline runs is the
-// platform's, as it always was.
+// coreutils' echo matches it. `command echo` runs the platform's.
 func builtinEcho(args []string, stdio Stdio) (int, error) {
 	newline, escapes := true, false
 	for len(args) > 0 && isEchoFlags(args[0]) {

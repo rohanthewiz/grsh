@@ -496,6 +496,19 @@ func TestTypeBuiltinVersusDeclaration(t *testing.T) {
 		{"type P struct {", Go},
 		{"type (", Go},
 		{"type", Go},
+		// A shell operator after the one word (N-047): never Go.
+		{"type ls | cat", Shell},
+		{"type ls|head -1", Shell},
+		{"type ls > out", Shell},
+		{"type ls 2>/dev/null", Shell},
+		{"type ls && echo y", Shell},
+		{"type ls; echo y", Shell},
+		{"type ls &", Shell},
+		// ...and what can begin a type keeps it a declaration.
+		{"type C <-chan int", Go},
+		{"type P *int", Go},
+		{"type A = B", Go},
+		{"type T 2", Go},
 	} {
 		if got, _ := c.classifyLine(tc.line); got != tc.want {
 			t.Errorf("%q: %v, want %v", tc.line, got, tc.want)

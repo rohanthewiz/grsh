@@ -169,7 +169,7 @@ func TestPipelineErrorIsClean(t *testing.T) {
 	if status != 1 {
 		t.Errorf("status = %d, want 1", status)
 	}
-	if want := "grsh: builtin 'cd' cannot be used in a pipeline\n"; stderr != want {
+	if want := "grsh: builtin 'cd' cannot be used in a pipeline (a stage is a copy of the shell, so what it changes would be lost)\n"; stderr != want {
 		t.Errorf("stderr = %q\n   want %q", stderr, want)
 	}
 }

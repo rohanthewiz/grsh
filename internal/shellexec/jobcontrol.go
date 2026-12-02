@@ -28,13 +28,23 @@ func waitStatusCode(ws syscall.WaitStatus) int {
 // process group and waits with WUNTRACED. On suspension the pipeline is
 // adopted into the job table and the shell takes the terminal back.
 // closeAfterStart holds the parent's pipe fds.
-func runForegroundJobControl(st *State, execs []*exec.Cmd, names []string, tty *os.File, stdio Stdio, closeAfterStart []io.Closer) (int, error) {
+//
+// A nil entry in execs is a builtin stage that has already run (stage.go);
+// statuses then arrives with its status in place, and is indexed by
+// pipeline position throughout -- an adopted job finishes filling it, so a
+// ^Z'd `history | less` still knows history's status. nil statuses means
+// a fresh one. The group's leader, and so the process that takes the
+// terminal, is the first EXTERNAL stage that starts.
+func runForegroundJobControl(st *State, execs []*exec.Cmd, names []string, statuses []int, tty *os.File, stdio Stdio, closeAfterStart []io.Closer) (int, error) {
 	// Invariant: this path reaps with Wait4 and never calls exec.Cmd.Wait,
 	// so no command may carry a non-file stdio leg — os/exec would spawn a
 	// copy goroutine that only Wait synchronizes, racing the reap. The
 	// interactiveTTY gate enforces this upstream; fail loudly if it ever
 	// regresses rather than corrupting output.
 	for _, c := range execs {
+		if c == nil {
+			continue
+		}
 		for _, s := range []any{c.Stdin, c.Stdout, c.Stderr} {
 			if _, ok := s.(*os.File); s != nil && !ok {
 				closeAll(closeAfterStart)
@@ -46,10 +56,15 @@ func runForegroundJobControl(st *State, execs []*exec.Cmd, names []string, tty *
 	shellPgid := syscall.Getpgrp()
 	defer func() { _ = tcSetpgrp(tty, shellPgid) }()
 
-	statuses := make([]int, len(execs))
+	if statuses == nil {
+		statuses = make([]int, len(execs))
+	}
 	order := map[int]int{} // pid → pipeline position
 	pgid := 0
 	for i, c := range execs {
+		if c == nil {
+			continue
+		}
 		attr := &syscall.SysProcAttr{Setpgid: true, Pgid: pgid}
 		if pgid == 0 {
 			// The leader takes the terminal before exec (tcsetpgrp in the

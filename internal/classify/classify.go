@@ -320,9 +320,13 @@ func (c *Classifier) classifyLine(t string) (Kind, string) {
 	// Rule 4a: `type NAME` alone is the shell's type builtin. Go's type
 	// keyword always has a type after the name (`type Celsius float64`),
 	// so a single bare word after it is never complete Go -- while it is
-	// exactly how the builtin is used: `type ls`. Anything longer stays
-	// Go, so a declaration is never taken from a script; `command type a
-	// b` asks the shell about several names.
+	// exactly how the builtin is used: `type ls`. The same holds when a
+	// shell operator follows the word (`type ls | cat`, `type ls >f`,
+	// `type ls && x`), since none of `| > & ;` can begin a Go type; that
+	// form became worth recognising when builtins became pipeline stages
+	// (N-047). Anything else stays Go, so a declaration is never taken
+	// from a script; `command type a b` asks the shell about several
+	// names.
 	if tok == "type" && isTypeQuery(t[len(tok):]) {
 		return Shell, "type-builtin"
 	}
@@ -373,13 +377,35 @@ func isTypeQuery(rest string) bool {
 	if w == "" || len(rest) == len(strings.TrimLeft(rest, " \t")) {
 		return false // `type` alone, or `typex` (not the keyword)
 	}
-	for _, r := range w {
-		if !(r == '-' || r == '_' || r == '.' || r == '/' || r == '[' ||
-			unicode.IsLetter(r) || unicode.IsDigit(r)) {
-			return false
-		}
+	// The one word: up to the first rune a command name cannot hold.
+	end := strings.IndexFunc(w, func(r rune) bool {
+		return !(r == '-' || r == '_' || r == '.' || r == '/' || r == '[' ||
+			unicode.IsLetter(r) || unicode.IsDigit(r))
+	})
+	if end < 0 {
+		return true // `type ls`: the word is the whole line
 	}
-	return true
+	if end == 0 {
+		return false
+	}
+	return startsShellOperator(strings.TrimLeft(w[end:], " \t"))
+}
+
+// startsShellOperator reports whether s begins with an operator that ends
+// a shell command and can never begin a Go type: a pipe or `||`, a
+// redirection (`>`, `>>`, `2>`), `&`/`&&`, or `;`. `<` is left out on
+// purpose: `<-chan T` is a type.
+func startsShellOperator(s string) bool {
+	if s == "" {
+		return false
+	}
+	switch s[0] {
+	case '|', '>', '&', ';':
+		return true
+	case '1', '2':
+		return len(s) > 1 && s[1] == '>'
+	}
+	return false
 }
 
 // firstToken returns the leading identifier-shaped token, or "".

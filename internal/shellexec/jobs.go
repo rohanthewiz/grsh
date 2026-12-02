@@ -3,7 +3,8 @@ package shellexec
 // Background jobs. A job is one and-or chain launched with a trailing &.
 // Every word, alias, and redirect target is expanded synchronously at
 // launch time (a deliberate deviation from bash's lazy subshell — grsh's
-// interpreter is single-threaded), then the pipelines start, wait, and
+// interpreter is single-threaded), and every builtin stage is run and
+// recorded then too (stage.go), then the pipelines start, wait, and
 // short-circuit in a goroutine that touches no shell or interpreter
 // state: only the job table, under its lock. Each pipeline runs in its
 // own process group, so terminal Ctrl+C never reaches background jobs,
@@ -360,6 +361,9 @@ type preparedCmd struct {
 	argv   []string
 	env    []string // NAME=value prefix assignments, per-command environment
 	redirs []resolvedRedir
+	// rec is set for a builtin stage: it ran at launch and is played when
+	// its pipeline's turn comes (stage.go).
+	rec *recording
 }
 
 // launchJob expands the whole chain, registers the job, and starts the
@@ -383,8 +387,20 @@ func launchJob(st *State, ao *shellparse.AndOr, ev WordEvaluator, stdio Stdio) (
 			if len(argv) == 0 {
 				return userErr(stdio, serr.New("empty command in background job"))
 			}
-			if isBuiltin(argv[0]) {
-				return userErr(stdio, serr.New("builtin '"+argv[0]+"' cannot run in the background"))
+			// A builtin stage runs HERE, at launch, like every expansion:
+			// the job's goroutine may touch no shell or interpreter state,
+			// and history, type and alias all read it. That is also bash's
+			// moment -- its subshell is forked at launch and sees the
+			// shell as it was then. What it wrote is kept, not written:
+			// the recording is played only if the chain reaches this
+			// pipeline, so `false && type nosuch | cat &` prints nothing.
+			var rec *recording
+			if argv[0] != "command" && stageBuiltin(argv[0], argv[1:]) {
+				if rec, err = recordStage(st, argv); err != nil {
+					return userErr(stdio, err)
+				}
+			} else if isBuiltin(argv[0]) {
+				return userErr(stdio, refusedStage(argv[0], true))
 			}
 			var env []string
 			if len(assigns) > 0 {
@@ -394,7 +410,7 @@ func launchJob(st *State, ao *shellparse.AndOr, ev WordEvaluator, stdio Stdio) (
 			if err != nil {
 				return userErr(stdio, err)
 			}
-			prepared = append(prepared, preparedCmd{argv: argv, env: env, redirs: redirs})
+			prepared = append(prepared, preparedCmd{argv: argv, env: env, redirs: redirs, rec: rec})
 			names = append(names, strings.Join(argv, " "))
 		}
 		pipes = append(pipes, prepared)
@@ -451,43 +467,55 @@ func runPreparedPipeline(jt *JobTable, job *Job, cmds []preparedCmd, stdio Stdio
 	}
 	allClosers = append(allClosers, devnull)
 
+	builtin := make([]bool, n)
 	for i, pc := range cmds {
+		if pc.rec != nil {
+			builtin[i] = true // execs[i] stays nil, as in runPipes
+			continue
+		}
 		execs[i] = exec.Command(pc.argv[0], pc.argv[1:]...)
 		execs[i].Env = pc.env // nil inherits the process environment
-		execs[i].Stderr = stdio.Err
 	}
-	execs[0].Stdin = devnull
-	execs[n-1].Stdout = stdio.Out
-	for i := 0; i < n-1; i++ {
-		pr, pw, err := os.Pipe()
-		if err != nil {
-			closeAll(parentFiles)
-			fmt.Fprintf(stdio.Err, "grsh: %v\n", err)
-			return 126
-		}
-		execs[i].Stdout = pw
-		execs[i+1].Stdin = pr
-		parentFiles = append(parentFiles, pr, pw)
+	wiring, err := wireStages(n, builtin, Stdio{In: devnull, Out: stdio.Out, Err: stdio.Err})
+	if err != nil {
+		fmt.Fprintf(stdio.Err, "grsh: %v\n", err)
+		return 126
 	}
 
 	for i, pc := range cmds {
 		if len(pc.redirs) == 0 {
 			continue
 		}
-		base := Stdio{In: execs[i].Stdin, Out: execs[i].Stdout, Err: execs[i].Stderr}
-		sio, closers, err := applyResolved(pc.redirs, base)
+		sio, closers, err := applyResolved(pc.redirs, wiring.sios[i])
 		allClosers = append(allClosers, closers...)
 		if err != nil {
-			closeAll(parentFiles)
+			wiring.abort()
 			fmt.Fprintf(stdio.Err, "grsh: %s\n", userText(err))
 			return 1
 		}
-		execs[i].Stdin, execs[i].Stdout, execs[i].Stderr = sio.In, sio.Out, sio.Err
+		wiring.sios[i] = sio
 	}
+
+	// The builtin stages ran at launch; play what they wrote now that
+	// this pipeline's turn has come. Their stderr lands on the job's
+	// stderr from the job's goroutine -- a real file (jobSafeWriter), so
+	// the kernel serializes it, and the shell is the terminal's
+	// foreground group here, so the write is never a background one.
+	for i, pc := range cmds {
+		if pc.rec != nil {
+			statuses[i] = pc.rec.play(wiring.sios[i], wiring.pipeOut[i])
+			wiring.pipeOut[i] = nil // its feeder owns it now
+		}
+	}
+	parentFiles = wiring.parentFiles
 
 	started := make([]bool, n)
 	pgid := 0
 	for i, c := range execs {
+		if c == nil {
+			continue // a builtin stage, already played
+		}
+		c.Stdin, c.Stdout, c.Stderr = wiring.sios[i].In, wiring.sios[i].Out, wiring.sios[i].Err
 		c.SysProcAttr = &syscall.SysProcAttr{Setpgid: true, Pgid: pgid}
 		if err := c.Start(); err != nil {
 			statuses[i], _ = externalStatus(stdio, cmds[i].argv[0], err)

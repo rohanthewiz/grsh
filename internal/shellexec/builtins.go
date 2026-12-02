@@ -97,6 +97,13 @@ func runBuiltin(st *State, name string, args []string, stdio Stdio) (int, error)
 }
 
 func builtinJobs(st *State, stdio Stdio) (int, error) {
+	return listJobs(st, stdio, true)
+}
+
+// listJobs prints the job table. reap says whether the listing counts as
+// the shell's notification of finished jobs (at the prompt it does, as in
+// bash); a pipeline stage's listing does not -- see runStageBuiltin.
+func listJobs(st *State, stdio Stdio, reap bool) (int, error) {
 	for _, ji := range st.Jobs.Snapshot() {
 		switch {
 		case ji.State == JobDone && ji.Status == 0:
@@ -110,7 +117,9 @@ func builtinJobs(st *State, stdio Stdio) (int, error) {
 		}
 	}
 	// Listing counts as notification: finished jobs are reaped, as in bash.
-	_ = st.Jobs.Notifications()
+	if reap {
+		_ = st.Jobs.Notifications()
+	}
 	return 0, nil
 }
 

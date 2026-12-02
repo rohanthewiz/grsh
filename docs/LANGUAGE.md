@@ -206,10 +206,39 @@ type the delimiter line.
 | `bg [%N]` | Resumes a stopped job in the background; it is announced at the prompt when it finishes. |
 | `kill [-SIG] %N ...` | Signals the job's whole process group (default TERM; names like `-KILL`/`-9` accepted). `kill` with plain pids stays the external command. |
 | `pushd [dir \| +N]`, `popd`, `dirs [-v\|-c]` | The directory stack. Bare `pushd` swaps the top two; `+N` rotates entry N to the top. Each prints the stack, current directory first. |
-| `type name` | Says what `name` runs as: an alias, a builtin, a Go function, or its path on `$PATH`. Status 1 if none. `type` followed by exactly one word is the builtin; `type A B` is a Go type declaration (use `command type a b` to ask about several names). |
+| `type name` | Says what `name` runs as: an alias, a builtin, a Go function, or its path on `$PATH`. Status 1 if none. `type` followed by exactly one word is the builtin, and so is that word followed by a pipe, redirect, `&&`, `;` or `&` (`type ls \| cat`); `type A B` is a Go type declaration (use `command type a b` to ask about several names). |
 | `history [n]` | The session's input units, numbered (the last `n`). Empty in a script. |
 | `exec cmd ...` | Replaces grsh with `cmd` (same pid). Refused in an embedded session, and without a command (`exec >log` is not supported). |
-| `echo`, `true`, `false`, `pwd`, `:` | Run inside the shell when they are a simple command — no fork. `echo` takes `-n`, `-e`, `-E` as bash's does. **In a pipeline the external program runs** (builtins cannot be pipeline stages yet), so `echo -e` there behaves as the platform's `/bin/echo`. `command echo` always forks. |
+| `echo`, `true`, `false`, `pwd`, `:` | Run inside the shell — no fork — as a simple command, in a pipeline and in a background job alike. `echo` takes `-n`, `-e`, `-E` as bash's does, everywhere. `command echo` runs the platform's program. |
+
+#### Builtins in a pipeline
+
+A builtin that only reports — `echo`, `true`, `false`, `pwd`, `:`,
+`jobs`, `history`, `type`, `alias` (listing or asking, not defining),
+`dirs` (not `-c`) — can be a pipeline stage or run in the background:
+
+```
+history | grep git
+alias | grep ll
+jobs | wc -l
+echo -e 'a\tb' | cat
+```
+
+It runs inside the shell when the pipeline is set up (the moment bash
+would fork its subshell), and what it printed is fed to the next stage.
+So it starts no process: `echo x | true` forks nothing, and a pipeline's
+process group, its Ctrl+Z, `kill %N` and `$!` are its external stages'
+(`$!` for `echo x | cat &` is `cat`'s pid). Such a builtin reads no
+input: the stage before it writes into a closed pipe and stops, as in
+bash (`yes | true` ends). And it is a copy's report, as in bash:
+`jobs | wc -l` does not count as the shell having told you about a
+finished job, so the prompt still announces it.
+
+Builtins that **change** the shell — `cd`, `export`, `unset`, `exit`,
+`source`, `alias k=v`, `unalias`, `pushd`, `popd`, `dirs -c`, `wait`,
+`fg`, `bg`, `exec` — are refused in a pipeline and in the background:
+there they would change a copy of the shell and nothing else (bash's
+result), and grsh says so instead.
 
 ### Background jobs (`&`)
 
@@ -229,8 +258,12 @@ Deliberate v1 semantics (each differs from bash — see §8):
 - **Expansion is eager.** `$VAR`, `{expr}`, aliases, and redirect targets
   are expanded when the job *launches*, not lazily in a subshell. The
   async part never touches interpreter state.
-- **Builtins cannot be backgrounded** (`cd /tmp &` is an error) — there
-  is no subshell to run them in.
+- **Only reporting builtins can be backgrounded** (`history > h.txt &`
+  works; `cd /tmp &` is an error) — a job is a copy of the shell, so a
+  builtin that changes the shell would change nothing. A reporting
+  builtin runs at launch, with the rest of the expansion, and its output
+  is written when the chain reaches it (`false && type x | cat &` prints
+  nothing).
 - Jobs run in their **own process group**: Ctrl+C at the prompt never
   kills them. Stdin is `/dev/null`, so a background job cannot steal
   interactive input.
@@ -261,7 +294,9 @@ grsh ~/proj> fg %1           # …or bring it back (Ctrl+Z again works)
   nothing could ever resume them while the shell is stuck waiting. `fg`
   or `bg` the job first. (Deviation from bash, which blocks.)
 - Only external commands suspend; builtins and Go code run inside the
-  shell itself (bash builtins are not suspendable either). Script mode
+  shell itself (bash builtins are not suspendable either). A builtin
+  stage (`history | less`) has finished before the pipeline starts, so
+  Ctrl+Z suspends the pipeline's processes, which is all there is. Script mode
   has no job control: Ctrl+Z suspends the whole script, as with bash.
 
 ### Failure behavior
@@ -851,7 +886,8 @@ typing, before you press Enter.
 | brace expansion `{a,b}` | supported when the braces hold a top-level comma or a range; otherwise `{...}` is Go | a Go expression never has a top-level comma |
 | `FOO=bar` shell variable | rejected with hint | one variable model: Go (`:=`) + environment (`export`) |
 | `${VAR:-default}` etc. | rejected with hint | silent empty expansion is the worst outcome; `iff(...)` covers it |
-| `cmd &` subshell (lazy expansion, builtins ok) | eager expansion at launch; external commands only | single-threaded interpreter; no fork |
+| `cmd &` subshell (lazy expansion, builtins ok) | eager expansion at launch; reporting builtins run then too, shell-changing ones are refused | single-threaded interpreter; no fork |
+| a builtin pipeline stage runs in a subshell, concurrently | it runs to completion as the pipeline is set up and its output is fed in; shell-changing builtins are refused there | no fork and no pid, so job control stays the processes' |
 | `$!` | `$!` (pid); `wait %N` + `status()` to collect | job specs are the handle; the pid is there for `kill -0 $!` and friends |
 | bg job shares tty stdin | stdin is `/dev/null` | jobs can't steal interactive input |
 | `wait` blocks on stopped jobs | warns and skips them | a blocked shell could never resume them |

@@ -43,12 +43,18 @@ func embeddedPgroup(st *State) bool {
 // group, registers it as the session's foreground group (so the host's
 // Interrupt/Kill can signal it from another goroutine), and waits for
 // every member with exec's Wait. closeAfterStart holds the parent's
-// pipe fds, mirroring runForegroundJobControl.
-func runForegroundEmbedded(st *State, execs []*exec.Cmd, names []string, stdio Stdio, closeAfterStart []io.Closer) (int, error) {
-	statuses := make([]int, len(execs))
+// pipe fds, mirroring runForegroundJobControl -- including its nil
+// execs entries for builtin stages and the statuses they arrive with.
+func runForegroundEmbedded(st *State, execs []*exec.Cmd, names []string, statuses []int, stdio Stdio, closeAfterStart []io.Closer) (int, error) {
+	if statuses == nil {
+		statuses = make([]int, len(execs))
+	}
 	started := make([]bool, len(execs))
 	pgid := 0
 	for i, c := range execs {
+		if c == nil {
+			continue // a builtin stage that has already run
+		}
 		// The leader (Pgid 0) becomes its own group; the rest join it.
 		// If the leader exits before a follower starts, that Start fails
 		// with EPERM — the same accepted race as background jobs.
