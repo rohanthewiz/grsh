@@ -64,6 +64,16 @@ var pointerType = reflect.TypeFor[*Pointer]()
 // placeKind says which of the location shapes a place is.
 type placeKind uint8
 
+// mapDepth is place.inMap: whether, and how deep, a place lies inside a
+// map entry's value.
+type mapDepth uint8
+
+const (
+	notInMap  mapDepth = iota
+	mapField           // a field of the struct the entry holds: m[k].X
+	mapDeeper          // anything further in: m[k].I.X, m[k][0], m[k][0].X
+)
+
 const (
 	// plCell: the value lives in the place itself -- the anonymous
 	// variable &P{...}, new(T) and a non-addressable receiver allocate.
@@ -107,7 +117,21 @@ const (
 // that must outlive the statement (inside a Pointer) or a path base
 // reaches the heap.
 type place struct {
-	kind  placeKind
+	kind placeKind
+	// inMap marks a place Go cannot assign through because it lies INSIDE
+	// a map entry's value: a field of the struct m[k] holds (`m[k].X`,
+	// `m[k].In.X`) or an element of the array it holds (`m[k][0]`), with
+	// no pointer between the entry and the place (N-052). A map entry
+	// itself is storable -- `m[k] = v` -- but its value is a copy in Go,
+	// not a location, so what lies inside it is not one either. store and
+	// addressOf refuse such a place with Go's own messages. It sits in the
+	// padding after kind, so it costs a place nothing.
+	//
+	// The value is how deep: mapField for a field of the entry's struct
+	// itself, mapDeeper for anything further in. The two only differ in
+	// Go's wording -- `m[k].X` is a "struct field ... in map", `m[k].I.X`
+	// and `m[k][0]` are "neither addressable nor a map index expression".
+	inMap mapDepth
 	idx   int           // plVar: binding index; plField: field; plArrElem: element
 	scope *Env          // plVar
 	cell  Value         // plCell: the pointee; plValue: the value
@@ -190,6 +214,9 @@ func (pl *place) load() (Value, error) {
 // field's type, a container slot's element type -- so a write through a
 // pointer is held to exactly what a direct write is.
 func (pl *place) store(v Value) error {
+	if pl.inMap != notInMap {
+		return pl.notAssignable()
+	}
 	switch pl.kind {
 	case plCell:
 		if pl.typ != nil {
@@ -980,10 +1007,11 @@ func (in *Interp) placeOf(env *Env, e ast.Expr, forAddr bool) (place, error) {
 			_, err := in.structField(t, sv, t.Sel.Name) // the usual "unknown field"/"is a method" message
 			return place{}, err
 		}
+		inMap := base.insideMap(true)
 		if !forAddr {
-			return place{kind: plField, sv: sv, idx: idx, node: t}, nil
+			return place{kind: plField, inMap: inMap, sv: sv, idx: idx, node: t}, nil
 		}
-		return place{kind: plField, base: base.heap(), st: sv.Type, idx: idx, node: t}, nil
+		return place{kind: plField, inMap: inMap, base: base.heap(), st: sv.Type, idx: idx, node: t}, nil
 
 	case *ast.IndexExpr:
 		base, cur, err := in.containerPlace(env, t.X, forAddr)
@@ -1004,10 +1032,13 @@ func (in *Interp) placeOf(env *Env, e ast.Expr, forAddr bool) (place, error) {
 			if i < 0 || int(i) >= rv.Len() {
 				return place{}, in.errAt(t, fmt.Sprintf("index out of range [%d] with length %d", i, rv.Len()))
 			}
+			// A slice element is addressable wherever the slice came from
+			// -- a slice is a reference -- so only an ARRAY element can
+			// lie inside a map entry's value.
 			if rv.Kind() == reflect.Slice {
 				return place{kind: plElem, rv: rv.Index(int(i)), node: t}, nil
 			}
-			return place{kind: plArrElem, base: base.heap(), idx: int(i), node: t}, nil
+			return place{kind: plArrElem, inMap: base.insideMap(false), base: base.heap(), idx: int(i), node: t}, nil
 		case reflect.Map:
 			k, err := keyFor(idx, rv.Type().Key())
 			if err != nil {
@@ -1079,6 +1110,26 @@ type baseRef struct {
 	ptr *place
 }
 
+// insideMap is place.inMap for what is found in this container: mapField
+// for a field of the map entry itself (field reports that the place being
+// built is a field), mapDeeper for anything else inside an entry's value,
+// notInMap otherwise. A container reached through a POINTER is not inside
+// the map -- `m[k].X = v` on a map[K]*P writes the pointee, as Go allows.
+func (b baseRef) insideMap(field bool) mapDepth {
+	switch {
+	case b.ptr != nil:
+		return notInMap
+	case b.val.kind == plMapEntry:
+		if field {
+			return mapField
+		}
+		return mapDeeper
+	case b.val.inMap != notInMap:
+		return mapDeeper
+	}
+	return notInMap
+}
+
 // heap returns the base as a *place a path place can keep, moving it to
 // the heap only now, when one is actually being built.
 func (b *baseRef) heap() *place {
@@ -1146,7 +1197,22 @@ func (in *Interp) addressOf(env *Env, n *ast.UnaryExpr) (Value, error) {
 	case plValue:
 		return nil, in.errAt(n.X, "cannot take the address of "+exprText(n.X)+" (it is a value, not a variable)")
 	}
+	// &m[k].X and &m[k][0] would hand out a pointer into the map's own
+	// copy of the value, through which writes would land in the map.
+	if pl.inMap != notInMap {
+		return nil, in.errAt(n.X, "cannot take the address of "+exprText(n.X)+" (it is inside a map entry)",
+			"hint", "hold a pointer in the map instead (map[K]*V)")
+	}
 	return pointerAt(pl), nil
+}
+
+// notAssignable is Go's refusal of a store into a place inside a map
+// entry's value (place.inMap), worded as the compiler words it.
+func (pl *place) notAssignable() error {
+	if pl.inMap == mapField {
+		return serr.New("cannot assign to struct field " + exprText(pl.node) + " in map")
+	}
+	return serr.New("cannot assign to " + exprText(pl.node) + " (neither addressable nor a map index expression)")
 }
 
 // pointerAt makes the Pointer for a resolved place, interning a

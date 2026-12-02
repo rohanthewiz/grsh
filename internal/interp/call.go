@@ -290,6 +290,15 @@ func (in *Interp) evalCall(env *Env, call *ast.CallExpr) ([]Value, error) {
 					self = env.pointerToName(id.Name)
 				}
 				if self == nil {
+					// A struct inside a map entry's value has no address
+					// to give the method, and Go refuses the call; grsh
+					// used to run it on the map's own struct (a hit) or a
+					// dropped zero (a miss). N-052.
+					if inMap, err := in.receiverInMap(env, fn.X, rp); err != nil {
+						return nil, err
+					} else if inMap {
+						return nil, in.errAt(fn, fmt.Sprintf("cannot call pointer method %s on %s", fn.Sel.Name, sv.Type.Name))
+					}
 					self = receiverPointer(sv)
 				}
 			}
@@ -307,6 +316,27 @@ func (in *Interp) evalCall(env *Env, call *ast.CallExpr) ([]Value, error) {
 	default:
 		return nil, in.errAt(call, fmt.Sprintf("cannot call %T", call.Fun))
 	}
+}
+
+// receiverInMap reports whether a pointer method's receiver x -- one that
+// is not a plain variable -- lies inside a map entry's value, where Go
+// gives it no address: `m[k].Inc()`, `m[k].In.Inc()`, `m[k][0].Inc()`.
+//
+// mayLieInMap filters first, so `s.In.Bump()` resolves nothing and
+// `items[i].Bump()` pays one read of items. A receiver that passes is
+// resolved as a place -- re-reading a pure receiver, which rp.place does
+// harmlessly, the same way the nil-receiver path above does -- and the
+// place says whether it is a map entry or inside one (place.inMap), with
+// a pointer anywhere between clearing it.
+func (in *Interp) receiverInMap(env *Env, x ast.Expr, rp recvPlace) (bool, error) {
+	if !in.mayLieInMap(env, x) {
+		return false, nil
+	}
+	pl, err := rp.place(in, env, x)
+	if err != nil {
+		return false, err
+	}
+	return pl.kind == plMapEntry || pl.inMap != notInMap, nil
 }
 
 // convertToNamed evaluates T(x) for a registry type T -- the conversion

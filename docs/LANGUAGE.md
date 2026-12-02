@@ -473,6 +473,12 @@ All compound assignments work, including the bitwise set
 
 - Values are native Go values; ints are `int`, floats `float64`. Mixed
   int/float arithmetic promotes to `float64`.
+- **A map entry's value is not a variable**, as in Go. `m[k].F = v`,
+  `m[k].F++`, `m[k][i] = v` on a map of arrays, `&m[k].F` and a pointer
+  method on `m[k]` are refused with Go's own messages (`cannot assign to
+  struct field m["x"].X in map`). Replace the entry whole (`v := m[k];
+  v.F = 1; m[k] = v`) or keep pointers in the map (`map[K]*V`), where
+  `m[k].F = v` writes the pointee.
 - **A variable holds its declared type.** `var x T = v` converts `v` to
   `T` or refuses it (`var x int = "s"` is an error; `var d
   time.Duration = 5` is `5ns`), and every later assignment is held to

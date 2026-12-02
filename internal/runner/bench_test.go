@@ -232,3 +232,40 @@ func BenchmarkREPLUnit(b *testing.B) {
 		})
 	}
 }
+
+// BenchmarkElementStore prices the writes N-052 put a filter in front of:
+// a field store, a nested ++ and a pointer-method call whose receiver is a
+// SLICE element. None of them can lie inside a map entry, and the filter
+// (interp's mayLieInMap) has to say so cheaply -- resolving each as a
+// place instead cost ~30% on the field store. The map-entry forms they
+// guard against are refused, so they have no row here.
+func BenchmarkElementStore(b *testing.B) {
+	const n = 1000
+	shapes := []struct{ name, fn string }{
+		{"field", "func benchStore(xs []In, n int) {\n" +
+			"\tfor i := 0; i < n; i++ { xs[i%4].X = i }\n}"},
+		{"nested-incdec", "func benchStore(xs []Out, n int) {\n" +
+			"\tfor i := 0; i < n; i++ { xs[i%4].I.X++ }\n}"},
+		{"ptr-method", "func benchStore(xs []In, n int) {\n" +
+			"\tfor i := 0; i < n; i++ { xs[i%4].Inc() }\n}"},
+	}
+	for _, sh := range shapes {
+		b.Run(sh.name, func(b *testing.B) {
+			s := benchSession(b)
+			mustRun(b, s, "type In struct{ X int }\ntype Out struct{ I In }\n"+
+				"func (p *In) Inc() { p.X++ }\n"+sh.fn)
+			arg := "benchIns"
+			if strings.Contains(sh.fn, "[]Out") {
+				arg = "benchOuts"
+			}
+			mustRun(b, s, "benchIns := make([]In, 4)\nbenchOuts := make([]Out, 4)")
+			call := fmt.Sprintf("benchStore(%s, %d)", arg, n)
+			b.ReportAllocs()
+			b.ResetTimer()
+			for b.Loop() {
+				mustRun(b, s, call)
+			}
+			reportPerIter(b, n)
+		})
+	}
+}

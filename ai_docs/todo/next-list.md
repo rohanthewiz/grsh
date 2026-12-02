@@ -80,16 +80,6 @@ Earlier closures live in the session docs.
   either, and each is a storage change across every container or key
   site.
 
-- **N-052** · raised `2026-1202-1311-n048-n050-iface-struct-keys-second-session-zeros` · value medium · **[rel]**
-  **Assigning to a field of a map entry silently does nothing.** `m :=
-  map[string]In{}; m["x"].X = 1` (and `m["x"].X++`, and a pointer
-  method `m["x"].Inc()`) runs without error and leaves `m` empty: the
-  place loads a copy of the entry (or a zero on a miss), writes the
-  copy, and drops it. Go refuses all three at compile time (`cannot
-  assign to struct field m["x"].X in map`). Likely fix: refuse a field
-  store or a pointer-method call whose place chain passes through a
-  `plMapEntry` holding a struct, with Go's message. Found in N-050.
-
 - **N-053** · raised `2026-1202-1311-n048-n050-iface-struct-keys-second-session-zeros` · value low · **[rel]**
   **Reslicing up to capacity is refused.** `xs := make([]int, 0, 4); xs
   = xs[:2]` fails `slice bounds out of range [0:2] with length 0`; Go
@@ -182,6 +172,25 @@ Wanted, but not next.
 ## Closed
 
 Newest first. Earlier closures live in the session docs.
+
+- **N-052** · raised `2026-1202-1311-n048-n050-iface-struct-keys-second-session-zeros` · closed 2026-12-02, `SESSION-STEM`
+  **What lies inside a map entry's value is not assignable.** The item's
+  premise was half right: on a MISS the write went to a dropped zero, but
+  on a HIT `m[k].X = 5` wrote into the map's own struct (a map read hands
+  back the stored pointer), as did `m[k].Inc()` and `m[k][0] = 9` on a
+  map of arrays. Go refuses all of them; grsh now does, with the
+  compiler's exact messages. `place.inMap` marks a field or array element
+  reached through a map entry with no pointer between (a byte in the
+  place's padding); `store` and `&` refuse it. A field store or pointer
+  method whose chain may lie in a map (`mayLieInMap`: the root index's
+  container is a map, or an array in one) is resolved as a place; every
+  other one keeps the value path, with the filter's read reused
+  (`fieldReceiver`), so element stores stay within noise (new
+  `BenchmarkElementStore`; resolving them all as places cost ~30%).
+  Checked by 12 refusals worded as `go build` words them and 6 legal
+  shapes against `go run`; three mutations fail them. *Residue:* a store
+  into a call's struct result (`f().X = 1`) still writes a temporary
+  that is dropped, where Go refuses it.
 
 - **N-051** · raised `2026-1202-1311-n048-n050-iface-struct-keys-second-session-zeros` · closed 2026-12-02, `SESSION-STEM`
   **Named results work.** The classifier now records every ident in a

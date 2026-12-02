@@ -1027,14 +1027,26 @@ func (in *Interp) setLValue(env *Env, lhs ast.Expr, v Value) error {
 		}
 		return in.storeAtPlace(env, t, v)
 	case *ast.SelectorExpr:
+		// A chain that may lie inside a map entry's value -- `m[k].X`,
+		// `m[k].In.X`, `m[k][0].X` -- is resolved as a place, so that Go's
+		// refusal applies (place.inMap, N-052) instead of the write
+		// landing in the map's own struct on a hit and in a dropped zero
+		// on a miss. Everything else keeps the cheaper path below, and
+		// fieldReceiver evaluates its receiver while deciding, so the
+		// decision re-reads nothing. (Resolving `xs[i].X` as a place
+		// instead cost ~30% on an element field write.)
+		//
 		// The receiver is evaluated, not resolved as a place: a field
 		// write lands in the struct in hand, which IS its location's
 		// struct (copyOnStore gives every location its own). That is
 		// true even inside an array, whose box the array's location owns
 		// alone for the same reason.
-		recv, err := in.eval1(env, t.X)
+		recv, inMap, err := in.fieldReceiver(env, t.X)
 		if err != nil {
 			return err
+		}
+		if inMap {
+			return in.storeAtPlace(env, t, v)
 		}
 		if p, ok := recv.(*Pointer); ok {
 			if p == nil {
@@ -1052,6 +1064,116 @@ func (in *Interp) setLValue(env *Env, lhs ast.Expr, v Value) error {
 		return in.storeAtPlace(env, t, v)
 	default:
 		return in.errAt(lhs, fmt.Sprintf("cannot assign to %T yet", lhs))
+	}
+}
+
+// mayLieInMap reports whether the value x names could lie inside a map
+// entry's value, where Go gives it no address. It is a FILTER in front of
+// placeOf, which decides exactly (a pointer anywhere in the chain clears
+// it): a no here must be certain, a yes only means "resolve the place".
+//
+// Only a chain whose selections start at an index expression `c[i]` can.
+// Then it depends on c: a map -- yes; a slice -- no, a slice element is
+// addressable wherever the slice came from; an array -- only if the array
+// itself could be in a map, asked the same way of c. A c that cannot be
+// re-read harmlessly (a call in it) answers yes, leaving it to the place,
+// which evaluates every part once.
+//
+// The common no -- `xs[i].X = v`, `items[i].Bump()` -- costs one extra
+// read of xs, normally a name lookup.
+func (in *Interp) mayLieInMap(env *Env, x ast.Expr) bool {
+	ix, ok := selectorRoot(x).(*ast.IndexExpr)
+	if !ok {
+		return false
+	}
+	if !pureExpr(ix.X) {
+		return true
+	}
+	c, err := in.eval1(env, ix.X)
+	if err != nil {
+		// The real evaluation will raise it, positioned; the place path
+		// is the one that evaluates the chain once.
+		return true
+	}
+	switch reflect.ValueOf(c).Kind() {
+	case reflect.Map:
+		return true
+	case reflect.Array:
+		return in.mayLieInMap(env, ix.X)
+	}
+	return false
+}
+
+// fieldReceiver evaluates x, the receiver of a field store `x.F = v`, and
+// reports instead -- leaving recv nil -- when x may lie inside a map entry's
+// value, for the caller to resolve as a place. It is mayLieInMap's test
+// with the evaluation folded in: when the answer is no, the container it
+// had to read to decide is the one x is built from, so x is finished from
+// it (index, then each selection above) rather than evaluated again.
+// That is eval1's own order -- container, index, indexValue, then each
+// selector's evalSelectorOn -- so the value and any error are the ones
+// eval1(x) gives.
+func (in *Interp) fieldReceiver(env *Env, x ast.Expr) (recv Value, inMap bool, err error) {
+	ix, ok := selectorRoot(x).(*ast.IndexExpr)
+	if !ok {
+		recv, err = in.eval1(env, x)
+		return recv, false, err
+	}
+	if !pureExpr(ix.X) {
+		return nil, true, nil
+	}
+	c, err := in.eval1(env, ix.X)
+	if err != nil {
+		return nil, false, err
+	}
+	switch reflect.ValueOf(c).Kind() {
+	case reflect.Map:
+		return nil, true, nil
+	case reflect.Array:
+		if in.mayLieInMap(env, ix.X) {
+			return nil, true, nil
+		}
+	}
+	idx, err := in.eval1(env, ix.Index)
+	if err != nil {
+		return nil, false, err
+	}
+	root, err := in.indexValue(ix, c, idx)
+	if err != nil {
+		return nil, false, err
+	}
+	recv, err = in.selectFrom(x, root)
+	return recv, false, err
+}
+
+// selectFrom finishes evaluating x given the value of its selector chain's
+// root (selectorRoot(x)): each selection above the root, innermost first.
+func (in *Interp) selectFrom(x ast.Expr, root Value) (Value, error) {
+	switch t := x.(type) {
+	case *ast.ParenExpr:
+		return in.selectFrom(t.X, root)
+	case *ast.SelectorExpr:
+		base, err := in.selectFrom(t.X, root)
+		if err != nil {
+			return nil, err
+		}
+		return in.evalSelectorOn(t, base)
+	}
+	return root, nil
+}
+
+// selectorRoot is the expression a chain of field selections starts from:
+// `s.In.X` → s, `m[k].In` → m[k], `(p).X` → p.
+func selectorRoot(e ast.Expr) ast.Expr {
+	for {
+		switch t := e.(type) {
+		case *ast.SelectorExpr:
+			e = t.X
+		case *ast.ParenExpr:
+			e = t.X
+		default:
+			return e
+		}
 	}
 }
 
