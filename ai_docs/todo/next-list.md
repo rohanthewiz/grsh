@@ -32,25 +32,9 @@ Earlier closures live in the session docs.
   performance, **[ux]** usability — so the list reads by concern as well
   as by ID.
 
-**Next ID: N-058**
+**Next ID: N-060**
 
 ## Open
-
-- **N-047** · raised `2026-1127-2004-n026-n023-n003-globstar-braces-completion-builtins` · value medium · **[ux]** **[perf]**
-  **Builtins as pipeline stages.** Split from N-003. Every pipeline stage
-  is an `exec.Cmd`, in all three runners (plain, job control, embedded),
-  so a builtin in a pipeline is refused (`echo hi | cd`) and the
-  in-process `echo`/`true`/`false`/`pwd` fall back to the external
-  program there. In-process stages (a goroutine on a pipe) would let
-  `read` exist, and let `test`/`[` and `printf` move in-process too.
-  **Needs a design first** (checked 2026-11-27, not started): an
-  in-process stage has no pid and no process group, so job control has
-  to answer what leads the pipeline's group when the builtin is first,
-  what ^Z does to a goroutine stage (it cannot be SIGSTOPped), what
-  `kill %1` and the embedded `SignalForeground` reach, and what `$!` is
-  for `echo x | cat &`. Forking grsh itself for builtin stages is the
-  other option (exact semantics, a fork per stage). The choice decides
-  the shape of all three runners.
 
 - **N-049** · raised `2026-1202-1054-n005-pointers-and-arrays` · value low · **[rel]**
   **What pointers and arrays (N-005) left behind.** *Done 2026-12-02:*
@@ -99,6 +83,30 @@ Earlier closures live in the session docs.
   name group could be made optional, with `_` substituted when it is
   missing. The ColEdit bookkeeping is unchanged because the hoist is
   still one contiguous replacement. Found in N-055.
+
+- **N-058** · raised `2026-1202-1435-n047-builtins-as-pipeline-stages` · value low · **[ux]** **[perf]**
+  **`printf` and `test`/`[` inside the shell.** N-047 unblocked them:
+  an entry in the `inProcess` table (builtins_more.go) now runs in
+  every position, simple command, pipeline stage and background job, so
+  each is a pure function to write. `printf`: bash's conversions
+  (`%s %d %i %x %X %o %c %b %q %%`, width and precision, the format
+  reused for extra arguments, `\`-escapes in the format). `test`/`[`:
+  the unary file and string tests, `= != -eq -ne -lt -le -gt -ge`, `!`,
+  `-a`/`-o` and parentheses, and `[`'s closing `]`. The forks they
+  save are in `[ -f x ] && ...` chains and `printf ... | cmd`; Go's
+  `if` and `fmt` already cover most scripts.
+
+- **N-059** · raised `2026-1202-1435-n047-builtins-as-pipeline-stages` · value low · **[ux]**
+  **`read`.** It is the one builtin that a recorded stage (N-047,
+  stage.go) cannot be, because it reads stdin. It needs two decisions
+  first. (1) What it assigns: grsh's variables are Go, so `read x` has
+  to declare or set a Go variable from the shell leg, a path that does
+  not exist today. (2) As a pipeline's last stage (`cmd | read x`), a
+  consumer stage on the evaluator goroutine (bash's lastpipe, zsh's
+  default). It would sit beside the recorded stage: the processes are
+  waited on from a goroutine while the evaluator reads the pipe. Go's
+  `for _, l := range lines($(cmd))` covers the common `while read`
+  loop today.
 
 ## Validate
 
@@ -162,6 +170,23 @@ Wanted, but not next.
 ## Closed
 
 Newest first. Earlier closures live in the session docs.
+
+- **N-047** · raised `2026-1127-2004-n026-n023-n003-globstar-braces-completion-builtins` · closed 2026-12-02, `2026-1202-1435-n047-builtins-as-pipeline-stages`
+  **Builtins are pipeline stages and background jobs, as recorded
+  stages.** Neither of the item's options was taken. A builtin that only
+  reports (the `inProcess` five, `jobs`, `history`, `type`, a listing
+  `alias`, `dirs` without `-c`) reads no stdin, so it runs to completion
+  as the pipeline is set up (at launch for `&`). Its fd1/fd2 writes are
+  recorded and then played into its stdio, through a feeder goroutine
+  when the destination is the pipe. It is never running while job
+  control is, so the first external stage leads the group and takes the
+  terminal, ^Z / `kill %1` / `SignalForeground` reach the processes,
+  and `$!` for `echo x | cat &` is cat's pid. Fixes `echo -e ... | cat`
+  printing "-e" on macOS. 300× `echo | true` drops from 0.51 s to ~0.
+  Builtins that change the shell are still refused, now with the reason.
+  Classifier rule 4a takes `type NAME | ...`. The design is in
+  stage.go's file comment. Raised N-058 (`printf`, `test`) and N-059
+  (`read`).
 
 - **N-055** · raised `2026-1202-1403-n054-spread-and-loud-errors` · closed 2026-12-02, `2026-1202-1415-n055-declared-error-in-assignment`
   **`x := g()` drops g's last result only when g declares it `error`.**
