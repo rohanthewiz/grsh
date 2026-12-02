@@ -32,7 +32,7 @@ Earlier closures live in the session docs.
   performance, **[ux]** usability — so the list reads by concern as well
   as by ID.
 
-**Next ID: N-060**
+**Next ID: N-061**
 
 ## Open
 
@@ -64,15 +64,6 @@ Earlier closures live in the session docs.
   either, and each is a storage change across every container or key
   site.
 
-- **N-057** · raised `2026-1202-1415-n055-declared-error-in-assignment` · value low · **[ux]**
-  **A method with an unnamed receiver does not parse.** `func (T)
-  pair() ...`, legal Go, fails with `expected ';', found '{'`: the
-  transform's `methodRe` (transform.go) requires a receiver name, so
-  the declaration is never rewritten to `__m_T_pair := func(...)`. The
-  name group could be made optional, with `_` substituted when it is
-  missing. The ColEdit bookkeeping is unchanged because the hoist is
-  still one contiguous replacement. Found in N-055.
-
 - **N-058** · raised `2026-1202-1435-n047-builtins-as-pipeline-stages` · value low · **[ux]** **[perf]**
   **`printf` and `test`/`[` inside the shell.** N-047 unblocked them:
   an entry in the `inProcess` table (builtins_more.go) now runs in
@@ -96,6 +87,18 @@ Earlier closures live in the session docs.
   waited on from a goroutine while the evaluator reads the pipe. Go's
   `for _, l := range lines($(cmd))` covers the common `while read`
   loop today.
+
+- **N-060** · raised `2026-1202-1453-n057-unnamed-method-receiver` · value low · **[ux]**
+  **A method whose own parameters are unnamed does not parse.** `func
+  (t T) f(int) int`, legal Go, hoists to `__m_T_f := func(t T, int)`,
+  which mixes named and unnamed parameters, so go/parser refuses it
+  (`missing parameter type`). The same holds for an unnamed receiver,
+  emitted as `_ T` since N-057. The refusal is loud and at the
+  declaration, and a plain `func f(int)` works. A fix has to read the
+  method's parameter list, which can span lines, and pick one form:
+  all unnamed (`func(T, int)`, possible only when the receiver is
+  unnamed too) or all named (`func(t T, _ int)`, a second edit inside
+  the list and a second ColEdit).
 
 ## Validate
 
@@ -159,6 +162,16 @@ Wanted, but not next.
 ## Closed
 
 Newest first. Earlier closures live in the session docs.
+
+- **N-057** · raised `2026-1202-1415-n055-declared-error-in-assignment` · closed 2026-12-02, `2026-1202-1453-n057-unnamed-method-receiver`
+  **`func (T) f()` parses: the method hoist takes an unnamed
+  receiver.** methodRe's receiver-name group is optional, and a
+  missing name is emitted as `_`, so `func (T) Get(k int)` hoists to
+  `__m_T_Get := func(_ T, k int)`. A bare `T` would be wrong:
+  `func(T, k int)` parses as two ints named T and k. The ColEdit is
+  unchanged. Pinned by the emitted head of every receiver spelling, two
+  position cases, and a `Unit` type in the struct_methods golden.
+  Raised N-060 (a method's own unnamed parameters).
 
 - **N-056** · raised `2026-1202-1415-n055-declared-error-in-assignment` · closed 2026-12-02, `2026-1202-1448-n056-var-spec-multi-value`
   **`var a, b = g()` binds every result, by `:=`'s rules.** evalDecl
