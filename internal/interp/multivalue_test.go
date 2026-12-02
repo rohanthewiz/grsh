@@ -1,6 +1,8 @@
 package interp
 
 import (
+	"fmt"
+	"math"
 	"strings"
 	"testing"
 )
@@ -302,4 +304,133 @@ x := (v.(int))
 fmt.Println(x)`, "3\n")
 	mvErr(t, `var v any = "s"
 x := (v.(int))`, "type assertion failed")
+}
+
+// ---- declaration: var a, b = g() (N-056) ----
+
+// One value for many names takes `a, b := g()`'s rules. Each name used to
+// take eval1 of its own value, so the call filled the first name through
+// the single-value rule and the second failed with "declaration needs a
+// type or a value".
+func TestVarSpecBindsEveryResult(t *testing.T) {
+	// A registry (T, error): the caller owns the error, nil or live --
+	// two names never abort, as `n, err := ...` never does.
+	mvOut(t, `var n, err = strconv.Atoi("12")
+var m, bad = strconv.Atoi("x")
+fmt.Println(n, err, m, bad != nil)`, "12 <nil> 0 true\n")
+	// A script function's (T, U), and the same from a registry function.
+	mvOut(t, `two := func() (int, string) { return 1, "a" }
+var a, b = two()
+var rest, found = strings.CutPrefix("ab", "a")
+fmt.Println(a, b, rest, found)`, "1 a b true\n")
+	// Comma-ok on a map index and on a type assertion.
+	mvOut(t, `m := map[string]int{"k": 1}
+var v, ok = m["k"]
+var w, ok2 = m["z"]
+var x any = "s"
+var s, isS = x.(string)
+var i, isI = x.(int)
+fmt.Println(v, ok, w, ok2, s, isS, i, isI)`, "1 true 0 false s true 0 false\n")
+	// A blank name takes its result and binds nothing.
+	mvOut(t, `var _, err = strconv.Atoi("7")
+fmt.Println(err)`, "<nil>\n")
+}
+
+// The error-return convention holds in a declaration as in `:=`: a
+// declared error one past the names is dropped when nil and aborts when
+// live, and one name is single-value context.
+func TestVarSpecAppliesTheErrorConvention(t *testing.T) {
+	mvOut(t, `get := func() (int, string, error) { return 1, "a", nil }
+var a, b = get()
+var x = mayFail(false)
+fmt.Println(a, b, x)`, "1 a ok\n")
+	mvErr(t, `get := func() (int, string, error) { return 0, "", errFor("script failed") }
+var a, b = get()
+fmt.Println("still here")`, "script failed")
+	mvErr(t, `var x = mayFail(true)
+fmt.Println("still here")`, "it failed")
+}
+
+// The spec's type is applied to every name it declares, from one call as
+// from a list, and a result the type cannot hold is refused at the call.
+func TestVarSpecTypeAppliesToEveryName(t *testing.T) {
+	mvOut(t, `two := func() (int, int) { return 3, 4 }
+var a, b int64 = two()
+fmt.Printf("%T %v %T %v\n", a, a, b, b)
+a = 1.9
+fmt.Println(a)`, "int64 3 int64 4\n1\n")
+	mvErr(t, `two := func() (int, string) { return 3, "s" }
+var a, b int = two()`, "cannot use s (string) as int")
+}
+
+// Every count Go's checker refuses, in its words: the arity check for a
+// declaration (a name with no value, a value with no name -- and a const
+// with one value for two names, which can never be a call), and the
+// assignment mismatch the one-value form shares with :=.
+func TestVarSpecCountIsGos(t *testing.T) {
+	mvErr(t, `var a, b, c = 1, 2`, "missing init expr for c")
+	mvErr(t, `var a, b, c int = 1, 2`, "missing init expr for c")
+	mvErr(t, `const a, b = 1`, "missing init expr for b")
+	mvErr(t, `var a, b = 1, 2, 3`, "extra init expr 3")
+	mvErr(t, `var a, b = 1, 2, strconv.Atoi("1")`, "extra init expr strconv.Atoi(...)")
+	mvErr(t, `pair := func() (int, int) { return 1, 2 }
+var a = 1, pair()`, "extra init expr pair()")
+	mvErr(t, `var a, b = 1`, "assignment mismatch: 2 variables but 1 value")
+	mvErr(t, `var a, b int = 1`, "assignment mismatch: 2 variables but 1 value")
+	mvErr(t, `one := func() int { return 1 }
+var a, b = one()`, "assignment mismatch: 2 variables but one returns 1 value")
+	mvErr(t, `pair := func() (int, error) { return 1, nil }
+var a, b, c = pair()`, "assignment mismatch: 3 variables but pair returns 2 values")
+	mvErr(t, `none := func() {}
+var a, b = none()`, "none() (no value) used as value")
+	// One name stays single-value context, as Go has it for a var: not
+	// the assignment-mismatch wording `x := pair()` gets.
+	mvErr(t, `type P struct{ N int }
+pair := func() (int, *P) { return 7, nil }
+var x = pair()`, "multiple-value pair() (value of type (int, *P)) in single-value context")
+	// A list value is single-valued, wherever it stands.
+	mvErr(t, `type P struct{ N int }
+pair := func() (int, *P) { return 7, nil }
+var x, y = pair(), 1`, "multiple-value pair() (value of type (int, *P)) in single-value context")
+}
+
+// A spec's names are bound only after its whole right side is evaluated,
+// converted and typed: in a function the scope of a declared name begins
+// at the END of its VarSpec. The values here read the OUTER names. Bound
+// name by name, as before, the inner a was already in scope for b's
+// value -- `1 1` -- and b took the inner a's int type, so the string
+// assignment below was refused.
+func TestVarSpecBindsAfterItsWholeRightSide(t *testing.T) {
+	mvOut(t, `x, y := 5, 6
+a := "outer"
+{
+	var x, y = y, x
+	var a, b = 1, a
+	b = "still a string"
+	fmt.Println(x, y, a, b)
+}`, "6 5 1 still a string\n")
+}
+
+// A one-name spec costs per iteration what the := it mirrors costs: it
+// is answered into a stack array, not the []Value assignRHS builds, so
+// moving the value path into declareValues added nothing per
+// declaration. Measured against := rather than pinned to a count, so the
+// loop shapes in bench_test.go stay the one place a baseline lives.
+//
+// A spec with a type costs one more, as it did before N-056: evalDecl
+// resolves the type into a TypeDesc the binding keeps, and so moves to
+// the heap.
+func TestVarSpecCostsWhatDefineCosts(t *testing.T) {
+	loop := func(stmt string) func(n int) string {
+		return func(n int) string {
+			return fmt.Sprintf("s := 0\nfor i := 0; i < %d; i++ {\n\t%s\n\ts = x\n}\n_ = s", n, stmt)
+		}
+	}
+	define := perIterationAllocs(t, loop("x := i"))
+	decl := perIterationAllocs(t, loop("var x = i"))
+	typed := perIterationAllocs(t, loop("var x int = i"))
+	if math.Abs(decl-define) > allocTolerance || math.Abs(typed-(define+1)) > allocTolerance {
+		t.Errorf("per iteration: x := i %.2f, var x = i %.2f (want the same), var x int = i %.2f (want one more)",
+			define, decl, typed)
+	}
 }

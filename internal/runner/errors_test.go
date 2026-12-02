@@ -74,6 +74,25 @@ func TestErrorPositions(t *testing.T) {
 			"a, b, c := $(true)\n",
 			"err.grsh:1", "assignment mismatch: 3 variables but $(...) returns 2 values",
 		},
+		{
+			// A declaration's arity is Go's, at Go's place: the first name
+			// without a value (N-056).
+			"declaration with a name too many",
+			"echo one\nvar a, b, c = 1, 2\n",
+			"err.grsh:2:11", "missing init expr for c",
+		},
+		{
+			// ...and the first value without a name, spelled as written.
+			"declaration with a value too many",
+			"var a = 1, $(true)\n",
+			"err.grsh:1:12", "extra init expr $(...)",
+		},
+		{
+			// One value for many names counts as := does, $(...) included.
+			"declaration count from a capture",
+			"var a, b, c = $(true)\n",
+			"err.grsh:1", "assignment mismatch: 3 variables but $(...) returns 2 values",
+		},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

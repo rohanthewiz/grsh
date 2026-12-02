@@ -832,12 +832,12 @@ func (in *Interp) assign(env *Env, as *ast.AssignStmt) error {
 		return nil
 	}
 
-	vals, err := in.assignRHS(env, as)
+	vals, err := in.assignRHS(env, len(as.Lhs), as.Rhs)
 	if err != nil {
 		return err
 	}
 	if len(vals) != len(as.Lhs) {
-		return in.assignMismatch(as, len(vals))
+		return in.assignMismatch(len(as.Lhs), as.Rhs, len(vals))
 	}
 	for i, lhs := range as.Lhs {
 		if as.Tok == token.DEFINE {
@@ -868,15 +868,21 @@ func (in *Interp) assign(env *Env, as *ast.AssignStmt) error {
 	return nil
 }
 
-// assignRHS evaluates the right side, applying the multi-value rules:
+// assignRHS evaluates the right side rhs for nLhs targets, applying the
+// multi-value rules:
 //   - out := $(cmd)        → capture string only (status via status())
 //   - out, err := $(cmd)   → both
 //   - v := f()             → f's (T, error): non-nil error aborts
 //   - v, err := f()        → caller handles the error
-func (in *Interp) assignRHS(env *Env, as *ast.AssignStmt) ([]Value, error) {
-	if len(as.Rhs) != 1 {
+//
+// It takes the target COUNT and the right side rather than the statement
+// because a declaration answers to the same rules: `var n, err =
+// strconv.Atoi(s)` is a ValueSpec, not an AssignStmt (declareValues). The
+// rules never look at the targets themselves, only at how many there are.
+func (in *Interp) assignRHS(env *Env, nLhs int, rhs []ast.Expr) ([]Value, error) {
+	if len(rhs) != 1 {
 		var vals []Value
-		for _, r := range as.Rhs {
+		for _, r := range rhs {
 			v, err := in.eval1(env, r)
 			if err != nil {
 				return nil, err
@@ -886,14 +892,14 @@ func (in *Interp) assignRHS(env *Env, as *ast.AssignStmt) ([]Value, error) {
 		return vals, nil
 	}
 
-	rhs := as.Rhs[0]
+	e := rhs[0]
 
 	// Single-target type assertion: failure is an error, and the ok value
 	// must not leak into the assignment. Unparen'd because evalExpr sees
 	// through parentheses: `x := (v.(int))` used to reach the general
 	// path below as two values and fail as a count mismatch.
-	if _, isAssert := ast.Unparen(rhs).(*ast.TypeAssertExpr); isAssert && len(as.Lhs) == 1 {
-		v, err := in.eval1(env, rhs)
+	if _, isAssert := ast.Unparen(e).(*ast.TypeAssertExpr); isAssert && nLhs == 1 {
+		v, err := in.eval1(env, e)
 		if err != nil {
 			return nil, err
 		}
@@ -901,7 +907,7 @@ func (in *Interp) assignRHS(env *Env, as *ast.AssignStmt) ([]Value, error) {
 	}
 
 	// Comma-ok on map lookup: v, ok := m[k]
-	if idx, ok := rhs.(*ast.IndexExpr); ok && len(as.Lhs) == 2 {
+	if idx, ok := e.(*ast.IndexExpr); ok && nLhs == 2 {
 		container, err := in.eval1(env, idx.X)
 		if err != nil {
 			return nil, err
@@ -928,15 +934,15 @@ func (in *Interp) assignRHS(env *Env, as *ast.AssignStmt) ([]Value, error) {
 		}
 	}
 
-	vals, err := in.evalExpr(env, rhs)
+	vals, err := in.evalExpr(env, e)
 	if err != nil {
 		return nil, err
 	}
-	if len(vals) == len(as.Lhs) {
+	if len(vals) == nLhs {
 		return vals, nil
 	}
-	if len(vals) == len(as.Lhs)+1 {
-		if isCaptureCall(rhs) {
+	if len(vals) == nLhs+1 {
+		if isCaptureCall(e) {
 			// $(...) in single-value context never aborts; check status().
 			return vals[:len(vals)-1], nil
 		}
@@ -948,7 +954,7 @@ func (in *Interp) assignRHS(env *Env, as *ast.AssignStmt) ([]Value, error) {
 		// the pointer where Go refuses. g's signature says which it is;
 		// see Interp.lastSig.
 		//
-		// Read straight after evaluating rhs: the next call to return
+		// Read straight after evaluating e: the next call to return
 		// replaces it. Only a call can be here -- a type assertion, the
 		// one other multi-valued kind, yields 2 values and is answered
 		// above for one target -- and every call with 2+ results apart
@@ -962,7 +968,7 @@ func (in *Interp) assignRHS(env *Env, as *ast.AssignStmt) ([]Value, error) {
 			// it is to the statement-position abort; see isNil.
 			if lastErr, ok := last.(error); ok || last == nil {
 				if ok && lastErr != nil {
-					return nil, in.wrapAt(rhs, lastErr)
+					return nil, in.wrapAt(e, lastErr)
 				}
 				return vals[:len(vals)-1], nil
 			}
@@ -972,8 +978,8 @@ func (in *Interp) assignRHS(env *Env, as *ast.AssignStmt) ([]Value, error) {
 	return vals, nil
 }
 
-// assignMismatch reports n values that do not fit as's targets, in Go's
-// words, so the message a script gets is the one `go build` gives:
+// assignMismatch reports n values from rhs that do not fit nLhs targets,
+// in Go's words, so the message a script gets is the one `go build` gives:
 //
 //	x := pair()        assignment mismatch: 1 variable but pair returns 2 values
 //	a, b := 1, 2, 3    assignment mismatch: 2 variables but 3 values
@@ -982,18 +988,18 @@ func (in *Interp) assignRHS(env *Env, as *ast.AssignStmt) ([]Value, error) {
 // Go names the callee without its parentheses in the first form, and the
 // whole call in the third; both are kept. It is placed at the right side,
 // as Go places it: the targets are not what is wrong.
-func (in *Interp) assignMismatch(as *ast.AssignStmt, n int) error {
-	vars := countOf(len(as.Lhs), "variable")
-	if len(as.Rhs) == 1 {
-		if c, ok := ast.Unparen(as.Rhs[0]).(*ast.CallExpr); ok {
+func (in *Interp) assignMismatch(nLhs int, rhs []ast.Expr, n int) error {
+	vars := countOf(nLhs, "variable")
+	if len(rhs) == 1 {
+		if c, ok := ast.Unparen(rhs[0]).(*ast.CallExpr); ok {
 			if n == 0 {
 				return in.errAt(c, callText(c)+" (no value) used as value")
 			}
-			return in.errAt(as.Rhs[0], fmt.Sprintf("assignment mismatch: %s but %s returns %s",
+			return in.errAt(rhs[0], fmt.Sprintf("assignment mismatch: %s but %s returns %s",
 				vars, calleeText(c), countOf(n, "value")))
 		}
 	}
-	return in.errAt(as.Rhs[0], fmt.Sprintf("assignment mismatch: %s but %s", vars, countOf(n, "value")))
+	return in.errAt(rhs[0], fmt.Sprintf("assignment mismatch: %s but %s", vars, countOf(n, "value")))
 }
 
 // calleeText names a call's function for assignMismatch. The rewrites the
@@ -2730,42 +2736,24 @@ func (in *Interp) evalDecl(env *Env, ds *ast.DeclStmt) error {
 				}
 				typ = &d
 			}
-			for i, name := range vs.Names {
-				var v Value
-				switch {
-				case i < len(vs.Values):
-					var err error
-					v, err = in.eval1(env, vs.Values[i])
-					if err != nil {
-						return err
-					}
-					if typ != nil {
-						if err := constantFits(vs.Values[i], v, typ.RT); err != nil {
-							return in.wrapAt(vs.Values[i], err)
-						}
-						if v, err = coerceField(*typ, v); err != nil {
-							return in.wrapAt(vs.Values[i], err, "var", name.Name)
-						}
-					}
-				case typ != nil:
-					// TypeDesc.Zero covers `var p P` and `var xs []P`
-					// alike: a script struct zeroes to a fresh instance,
-					// a container holding one to reflect's own zero.
-					v = typ.Zero()
-				default:
+			// A spec with values is bound by declareValues, which takes
+			// the right side whole before binding any name (N-056).
+			if len(vs.Values) > 0 {
+				if err := in.declareValues(env, gd.Tok, vs, typ); err != nil {
+					return err
+				}
+				continue
+			}
+			for _, name := range vs.Names {
+				if typ == nil {
 					return in.errAt(name, "declaration needs a type or a value")
 				}
 				if name.Name != "_" {
-					// `var b = a` stores, exactly as `b := a` does. The
-					// zero-value branches above build a fresh value, so
-					// the copy only ever bites on the value branch.
-					//
-					// `var b = a` with no type infers one the way := does.
-					t := typ
-					if t == nil && i < len(vs.Values) {
-						t = in.inferredTypeIn(env, vs.Values[i], v)
-					}
-					env.DefineTyped(name.Name, copyOnStore(v), t)
+					// TypeDesc.Zero covers `var p P` and `var xs []P`
+					// alike: a script struct zeroes to a fresh instance,
+					// a container holding one to reflect's own zero.
+					// Each name gets its own: `var a, b P` are two structs.
+					env.DefineTyped(name.Name, copyOnStore(typ.Zero()), typ)
 				}
 			}
 		}
@@ -2783,6 +2771,146 @@ func (in *Interp) evalDecl(env *Env, ds *ast.DeclStmt) error {
 		return nil
 	}
 	return in.errAt(ds, "unsupported declaration "+gd.Tok.String())
+}
+
+// declareValues binds the names of a value spec that has values: `var x
+// = 0`, `var a, b = 1, "s"`, `var n, err = strconv.Atoi(s)`, `const k =
+// 3`. typ is the spec's declared type, resolved once by the caller, or
+// nil.
+//
+// Which value each name gets follows Go's checker:
+//
+//	var a = g()          one name: single-value context (eval1), so a
+//	                     (T, error) drops a nil error and aborts on a
+//	                     live one; any other multi-value is Go's
+//	                     "multiple-value g() ... in single-value context"
+//	var a, b = x, y      pairwise: each value single-valued, likewise
+//	var a, b = g()       one value for many names: exactly `a, b :=
+//	                     g()`'s rules (assignRHS) -- the count check, the
+//	                     declared-error drop, $(...)'s (string, error),
+//	                     comma-ok on m[k] and x.(T)
+//	var a, b, c = 1, 2   Go's arity check: "missing init expr for c"
+//	var a = 1, 2         and "extra init expr 2"
+//
+// Before N-056 every name took eval1 of ITS OWN value, so the third form
+// filled a through the single-value rule and failed on b with "needs a
+// type or a value". A const spec never takes that form: a constant cannot
+// come from a call, and Go reports `const a, b = 1` as a missing init
+// expr, not as a count mismatch.
+//
+// The order is Go's, and :='s: every value is evaluated, converted to
+// typ and typed before ANY of the spec's names is bound. The scope of a
+// name declared in a function begins at the end of its VarSpec, so `var
+// a, b = 1, a` reads the outer a and `var x, y = y, x` swaps from the
+// outer pair. Binding name by name, as this used to, let the first name
+// shadow what the later values read -- including inferredTypeIn, which
+// looks up the binding an identifier names.
+//
+//	evaluate all ──► convert + type all ──► bind all
+//	 (vals)          (vals in place, types)   (DefineTyped)
+func (in *Interp) declareValues(env *Env, tok token.Token, vs *ast.ValueSpec, typ *TypeDesc) error {
+	names, values := vs.Names, vs.Values
+	l, r := len(names), len(values)
+
+	// Go's arity check (types2's Checker.arity), before anything runs. r
+	// == 1 with more names is left to the count check below for a var: it
+	// may be one call with as many results.
+	switch {
+	case l < r:
+		msg := "extra init expr"
+		if t := initText(values[l]); t != "" {
+			msg += " " + t
+		}
+		return in.errAt(values[l], msg)
+	case l > r && (tok == token.CONST || r != 1):
+		return in.errAt(names[r], "missing init expr for "+names[r].Name)
+	}
+
+	// The right side, whole. One name -- and so one value, after the
+	// arity check -- is by far the common spec (`var x = 0`, in a loop
+	// body as often as not), and it is answered into a stack array: the
+	// []Value assignRHS builds would be an allocation per declaration
+	// that the name-by-name loop this replaced never made.
+	var one [1]Value
+	var vals []Value
+	if l == 1 {
+		v, err := in.eval1(env, values[0])
+		if err != nil {
+			return err
+		}
+		one[0] = v
+		vals = one[:]
+	} else {
+		// Pairwise (l == r) is assignRHS's list form, eval1 per value;
+		// one value for many names is its single-expression form.
+		var err error
+		if vals, err = in.assignRHS(env, l, values); err != nil {
+			return err
+		}
+		if len(vals) != l {
+			return in.assignMismatch(l, values, len(vals))
+		}
+	}
+
+	// Convert and type every value while the env still holds only what the
+	// right side saw. The source of name i's value is values[i] pairwise,
+	// and the one expression otherwise: that is where a conversion error
+	// is placed. A call's result is not self-typed (see inferredType), so
+	// a name filled from one of several results infers no type, as `v,
+	// err := f()` infers none.
+	pairwise := l == r
+	var tbuf [4]*TypeDesc
+	types := tbuf[:0]
+	for i, name := range names {
+		src := values[0]
+		if pairwise {
+			src = values[i]
+		}
+		v := vals[i]
+		if typ != nil {
+			if err := constantFits(src, v, typ.RT); err != nil {
+				return in.wrapAt(src, err)
+			}
+			var err error
+			if v, err = coerceField(*typ, v); err != nil {
+				return in.wrapAt(src, err, "var", name.Name)
+			}
+			vals[i] = v
+		}
+		// `var b = a` with no type infers one the way := does.
+		t := typ
+		if t == nil && pairwise && name.Name != "_" {
+			t = in.inferredTypeIn(env, src, v)
+		}
+		types = append(types, t)
+	}
+
+	for i, name := range names {
+		if name.Name == "_" {
+			continue
+		}
+		// `var b = a` stores, exactly as `b := a` does.
+		env.DefineTyped(name.Name, copyOnStore(vals[i]), types[i])
+	}
+	return nil
+}
+
+// initText spells an initializer for "extra init expr", as Go names the
+// expression it is placed at: a call as callText spells it, `$(...)` as
+// the script wrote it rather than as the transform's __capture(n). It is
+// "" where exprText has no rendering of its own, and the message then
+// leans on its position alone.
+func initText(e ast.Expr) string {
+	if c, ok := e.(*ast.CallExpr); ok {
+		if isCaptureCall(c) {
+			return "$(...)"
+		}
+		return callText(c)
+	}
+	if t := exprText(e); t != "expression" {
+		return t
+	}
+	return ""
 }
 
 func (in *Interp) evalSwitch(env *Env, n *ast.SwitchStmt) (control, error) {

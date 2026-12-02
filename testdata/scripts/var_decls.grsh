@@ -6,6 +6,10 @@ var flag bool
 fmt.Println(n, s == "", f, flag)
 var x, y = 1, "two"
 fmt.Println(x, y)
+var n, err = strconv.Atoi("12")
+fmt.Println(n, err)
+var out, cerr = $(false)
+fmt.Println(out == "", cerr != nil)
 const answer = 42
 fmt.Println(answer * 1)
 var zs []string

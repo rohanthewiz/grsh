@@ -627,6 +627,13 @@ pair()` for `func pair() (int, *P)` is refused as Go refuses it,
 `assignment mismatch: 1 variable but pair returns 2 values`, even when
 the `*P` is nil. Count mismatches use Go's wording throughout.
 
+A `var` declaration binds as `:=` does: `var n, err =
+strconv.Atoi(s)` gives the caller the error, `var x = g()` applies the
+convention, and a spec's type converts every name it declares (`var a,
+b int64 = two()`). The right side is evaluated whole before any name is
+bound, so `var x, y = y, x` reads the outer pair. A name or a value too
+many is Go's `missing init expr for c` / `extra init expr 3`.
+
 The exception is `$(...)` capture — see next section.
 
 ---
