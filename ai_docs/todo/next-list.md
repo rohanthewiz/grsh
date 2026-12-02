@@ -119,19 +119,6 @@ Earlier closures live in the session docs.
 Items whose remaining work is purely testing — run, measure, or write or
 repair a test. No product change is planned unless the check finds one.
 
-- **N-031** · raised `2026-0830-2003-a-process-per-visitor` · value low
-  The tour's browser test skips where no Chromium is found, which was
-  most CI images. *Done 2026-11-27:* discovery now also tries
-  `$CHROME_BIN`/`$CHROME_PATH`, Chrome for Testing, snap, and the
-  Playwright and Puppeteer browser caches (newest first), and
-  `GRSH_TOUR_REQUIRE_BROWSER=1` turns the skip into a failure
-  (`TestChromeDiscovery`). **Still to check by hand:** run
-  `GRSH_TOUR_REQUIRE_BROWSER=1 go test ./internal/tour -run TourInABrowser`
-  on a CI image (or any Linux box) that has a Playwright- or
-  Puppeteer-installed Chromium and no system Chrome, and confirm it runs
-  rather than skips. Non-Chromium browsers stay out of reach: the client
-  speaks the DevTools Protocol.
-
 ## Roadmap
 
 Wanted, but not next.
@@ -189,6 +176,23 @@ Wanted, but not next.
 ## Closed
 
 Newest first. Earlier closures live in the session docs.
+
+- **N-031** · raised `2026-0830-2003-a-process-per-visitor` · closed 2026-12-02, `SESSION-STEM`
+  **The tour's browser test runs on a Linux CI image.** Checked in a
+  Debian 13 container (`golang:1.26.1`, arm64) with no system Chrome and
+  a Playwright 1.65 Chromium in `~/.cache/ms-playwright`: discovery found
+  it (`chrome-linux-arm64/chrome`), and the check found two harness bugs
+  a macOS run never hit, both fixed in `browser_test.go`. (1) Chromium's
+  sandbox does not start in a container -- as root it refuses, as an
+  ordinary user Docker's seccomp blocks its user namespaces -- so the
+  browser exited at once (`read after Target.createTarget: EOF`); Linux
+  now launches with `--no-sandbox`, as Playwright does by default. (2)
+  `navigate` returned before the page loaded, so the first check ran in
+  `about:blank` and threw; it now waits for the page. After both,
+  `GRSH_TOUR_REQUIRE_BROWSER=1` runs all five subtests green as root
+  and as a normal user, fails (not skips) with no browser, and still
+  runs on macOS. *Not checked:* a Puppeteer cache -- Chrome for Testing
+  has no linux-arm64 build to install on this machine.
 
 - **N-052** · raised `2026-1202-1311-n048-n050-iface-struct-keys-second-session-zeros` · closed 2026-12-02, `2026-1202-1329-n051-n052-named-results-map-entry-stores`
   **What lies inside a map entry's value is not assignable.** The item's

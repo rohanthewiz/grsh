@@ -263,7 +263,7 @@ func newChrome(t *testing.T) *browser {
 	}
 	profile := t.TempDir()
 
-	cmd := exec.Command(exe,
+	args := []string{
 		"--headless=new",
 		"--remote-debugging-pipe",
 		"--disable-gpu",
@@ -271,9 +271,23 @@ func newChrome(t *testing.T) *browser {
 		"--no-default-browser-check",
 		// A profile of its own, so the test never touches — or is
 		// influenced by — the browser the developer is using.
-		"--user-data-dir="+profile,
-		"about:blank",
-	)
+		"--user-data-dir=" + profile,
+	}
+	// Chromium's Linux sandbox does not start in a typical CI container.
+	// As root it refuses outright ("Running as root without --no-sandbox
+	// is not supported"); as an ordinary user it needs user namespaces,
+	// which Docker's default seccomp profile blocks. N-031's check -- a
+	// Playwright Chromium in a Debian container, run both ways -- found
+	// the browser and then saw it exit at once, failing on an EOF from the
+	// first DevTools call. Playwright itself launches Chromium without the
+	// sandbox by default for the same reason. The sandbox guards against
+	// hostile pages; this browser only ever loads the test's own tour on
+	// 127.0.0.1, so on Linux it is dropped. macOS's sandbox has neither
+	// problem and stays on.
+	if runtime.GOOS == "linux" {
+		args = append(args, "--no-sandbox")
+	}
+	cmd := exec.Command(exe, append(args, "about:blank")...)
 	cmd.ExtraFiles = []*os.File{inR, outW}
 	if testing.Verbose() {
 		cmd.Stderr = os.Stderr
@@ -356,6 +370,24 @@ func (b *browser) call(t *testing.T, method string, params map[string]any) map[s
 func (b *browser) navigate(t *testing.T, url string) {
 	t.Helper()
 	b.call(t, "Page.navigate", map[string]any{"url": url})
+	// Page.navigate answers once the navigation is under way, not once
+	// the new document has loaded. Until it has, Runtime.evaluate runs in
+	// the OLD one -- about:blank -- where every getElementById is null and
+	// the first check throws instead of waiting. A fast machine always
+	// won that race; N-031's Linux container lost it on every run. So
+	// wait for the page itself, with an expression that cannot throw.
+	want, err := json.Marshal(url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	loaded := fmt.Sprintf(`location.href === %s && document.readyState === "complete"`, want)
+	deadline := time.Now().Add(30 * time.Second)
+	for !b.evalBool(t, loaded) {
+		if time.Now().After(deadline) {
+			t.Fatalf("%s never finished loading", url)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
 }
 
 // eval runs an expression in the page and returns its value. awaitPromise
