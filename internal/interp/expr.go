@@ -901,7 +901,7 @@ func (in *Interp) assignRHS(env *Env, as *ast.AssignStmt) ([]Value, error) {
 			if err != nil {
 				return nil, err
 			}
-			kv, cerr := convertTo(key, rv.Type().Key())
+			kv, cerr := convertTo(keyFor(key), rv.Type().Key())
 			if cerr != nil {
 				return nil, in.wrapAt(idx, cerr)
 			}
@@ -1073,7 +1073,7 @@ func (in *Interp) setIndexed(n ast.Node, container, idx, v Value) error {
 		if rv.IsNil() {
 			return in.errAt(n, "assignment to entry in nil map (use make or a literal first)")
 		}
-		kv, err := convertTo(idx, rv.Type().Key())
+		kv, err := convertTo(keyFor(idx), rv.Type().Key())
 		if err != nil {
 			return in.wrapAt(n, err)
 		}
@@ -1090,6 +1090,11 @@ func (in *Interp) setIndexed(n ast.Node, container, idx, v Value) error {
 		}
 		if i < 0 || int(i) >= rv.Len() {
 			return in.errAt(n, fmt.Sprintf("index out of range [%d] with length %d", i, rv.Len()))
+		}
+		// A struct replacing the element adopts the array boxes a slice
+		// aliases in the struct it replaces (array.go, storeIntoOwned).
+		if ownedArrays.n.Load() != 0 {
+			storeIntoOwned(fromStore(rv.Index(int(i))), v)
 		}
 		vv, err := convertTo(v, rv.Type().Elem())
 		if err != nil {
@@ -1121,7 +1126,7 @@ func (in *Interp) indexValue(n *ast.IndexExpr, container, idx Value) (Value, err
 	rv := reflect.ValueOf(container)
 	switch rv.Kind() {
 	case reflect.Map:
-		kv, err := convertTo(idx, rv.Type().Key())
+		kv, err := convertTo(keyFor(idx), rv.Type().Key())
 		if err != nil {
 			return nil, in.wrapAt(n, err)
 		}
@@ -1142,6 +1147,12 @@ func (in *Interp) indexValue(n *ast.IndexExpr, container, idx Value) (Value, err
 		if i < 0 || int(i) >= rv.Len() {
 			return nil, in.errAt(n, fmt.Sprintf("index out of range [%d] with length %d", i, rv.Len()))
 		}
+		if rv.Kind() == reflect.Array && ownedArrays.n.Load() != 0 {
+			// An owned box's element is read out by copy (array.go). The
+			// count is read here so a script with nothing owned makes no
+			// call for it.
+			return arrayElem(container, rv, int(i)), nil
+		}
 		return fromStore(rv.Index(int(i))), nil
 	case reflect.Pointer:
 		// p[i] on a pointer to an array is (*p)[i], as in Go. Last among
@@ -1160,11 +1171,26 @@ func (in *Interp) evalSlice(env *Env, n *ast.SliceExpr) (Value, error) {
 	if err != nil {
 		return nil, err
 	}
+	// Where the array lives, if it is one: a slice of it aliases that
+	// location (array.go, "Owned boxes"). Asked only once the operand has
+	// turned out to be an array, so slicing a slice or a string -- nearly
+	// every slice expression -- resolves no place at all.
+	var arrPlace *place
 	// p[lo:hi] on a pointer to an array slices the array, as in Go.
 	if p, ok := container.(*Pointer); ok && p != nil {
 		if v, err := p.load(); err == nil && reflect.ValueOf(v).Kind() == reflect.Array {
-			container = v
+			container, arrPlace = v, &p.place
 		}
+	} else if reflect.ValueOf(container).Kind() == reflect.Array && pureExpr(n.X) {
+		// Resolving the place re-reads n.X, which is harmless only when
+		// reading it has no effect. An impure operand that is an array is
+		// a call's result or reached through one, which Go cannot slice
+		// unless a pointer intervenes; it keeps the copy below.
+		pl, err := in.placeOf(env, n.X, false)
+		if err != nil {
+			return nil, err
+		}
+		arrPlace = &pl
 	}
 	rv := reflect.ValueOf(container)
 	if rv.Kind() != reflect.Slice && rv.Kind() != reflect.String && rv.Kind() != reflect.Array {
@@ -1198,9 +1224,21 @@ func (in *Interp) evalSlice(env *Env, n *ast.SliceExpr) (Value, error) {
 	}
 	// reflect cannot slice an array that is not addressable, and one in
 	// an interface never is -- this used to panic on a registry [32]byte.
-	// Sliced from a copy, so it reads right and does not alias (array.go).
+	// An array in a location is sliced in its own memory, so the slice
+	// aliases it as Go's does; one in no location, or one whose box holds
+	// it directly, is sliced from a copy (array.go).
 	if rv.Kind() == reflect.Array {
-		rv = sliceOfArray(rv)
+		mem, ok := reflect.Value{}, false
+		if arrPlace != nil {
+			if mem, ok, err = arrayMemAt(arrPlace); err != nil {
+				return nil, in.wrapAt(n, err)
+			}
+		}
+		if ok {
+			rv = mem
+		} else {
+			rv = sliceOfArray(rv)
+		}
 	}
 	return rv.Slice(lo, hi).Interface(), nil
 }
@@ -1265,6 +1303,10 @@ func (in *Interp) rangeOver(n *ast.RangeStmt, x Value, iterate func(k, v Value) 
 			x = v
 		}
 	}
+	// Go ranges over a COPY of an array. An immutable box already is one;
+	// an owned box can still be written by the body, through a slice or
+	// in place, so the range takes its own copy first (array.go).
+	x = unownedArray(x)
 	rv := reflect.ValueOf(x)
 	switch rv.Kind() {
 	case reflect.Slice, reflect.Array:

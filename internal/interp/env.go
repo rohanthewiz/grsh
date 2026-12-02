@@ -193,6 +193,13 @@ func (e *Env) Assign(name string, v Value) (found bool, err error) {
 				return true, err
 			}
 		}
+		// An array a slice aliases is overwritten in place, as Go's is,
+		// so the slice sees the new contents (array.go, "Owned boxes").
+		// The count is read here rather than inside storeIntoOwned so
+		// that every other assignment pays one load and no call.
+		if ownedArrays.n.Load() != 0 && storeIntoOwned(b.val, v) {
+			return true, nil
+		}
 		b.val = v
 		return true, nil
 	}

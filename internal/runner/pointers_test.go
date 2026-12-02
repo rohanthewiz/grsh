@@ -386,6 +386,250 @@ for _, p := range kept {
 	fmt.Print(p.N, " ")
 }
 fmt.Println()`, "0 1 2 \n"},
+		// N-049 (4): a pointer key is its LOCATION, however the pointer
+		// was made. Each of these held one key per `&` before: an
+		// element, field or array-element pointer is built fresh, and the
+		// map hashed the fresh *Pointer.
+		{"element pointers key a map by location", `type Node struct{ V int }
+nodes := make([]Node, 3)
+seen := map[*Node]bool{}
+for i := range nodes {
+	seen[&nodes[i]] = true
+}
+p := &nodes[2]
+fmt.Println(len(seen), seen[&nodes[1]], seen[p])
+delete(seen, &nodes[0])
+v, ok := seen[&nodes[0]]
+fmt.Println(len(seen), v, ok)
+lit := map[*Node]int{&nodes[0]: 1}
+lit[&nodes[0]] = 2
+fmt.Println(len(lit), lit[&nodes[0]])`, "3 true true\n2 false false\n1 2\n"},
+		// The comma-ok read and an address taken THROUGH a map entry
+		// (placeOf's map case) convert their keys on paths of their own.
+		{"a pointer key found by comma-ok and through an entry", `type Node struct{ V int }
+ns := make([]Node, 3)
+seen := map[*Node]bool{&ns[1]: true}
+v, ok := seen[&ns[1]]
+fmt.Println(v, ok)
+next := map[*Node]*Node{}
+next[&ns[0]] = &ns[2]
+r := &next[&ns[0]].V
+*r = 7
+fmt.Println(ns[2].V)`, "true true\n7\n"},
+		{"field and array-element pointers key a map by location", `type P struct {
+	X, Y int
+	Arr  [3]int
+}
+s := P{X: 1, Y: 2}
+m := map[*int]string{}
+m[&s.X] = "x"
+m[&s.Y] = "y"
+m[&s.X] = "x2"
+m[&s.Arr[1]] = "a1"
+m[&s.Arr[1]] += "!"
+s = P{X: 3}
+fmt.Println(len(m), m[&s.X], m[&s.Y], m[&s.Arr[1]])
+any := map[any]int{}
+any[&s.Y]++
+any[&s.Y]++
+fmt.Println(len(any))`, "3 x2 y a1!\n1\n"},
+		{"pointers inside struct and array keys", `type Node struct{ V int }
+type Edge struct{ From, To *Node }
+ns := make([]Node, 3)
+edges := map[Edge]int{}
+edges[Edge{&ns[0], &ns[1]}]++
+edges[Edge{&ns[0], &ns[1]}]++
+edges[Edge{&ns[1], &ns[2]}]++
+fmt.Println(len(edges), edges[Edge{&ns[0], &ns[1]}])
+pairs := map[[2]*Node]bool{}
+pairs[[2]*Node{&ns[0], &ns[2]}] = true
+fmt.Println(pairs[[2]*Node{&ns[0], &ns[2]}], pairs[[2]*Node{&ns[2], &ns[0]}], len(pairs))`, "2 2\ntrue false 1\n"},
+		{"pointer keys through a method, a pointer and a nested field", `type In struct{ W int }
+type Box struct {
+	N   int
+	Arr [2]int
+	In  In
+}
+func (b *Box) NP() *int { return &b.N }
+b := Box{}
+m := map[*int]string{}
+m[b.NP()] = "via method"
+m[&b.N] = "direct"
+fmt.Println(len(m), m[b.NP()])
+bs := []Box{{}, {}}
+m2 := map[*int]int{}
+m2[&bs[1].Arr[1]] = 1
+q := &bs[1]
+m2[&q.Arr[1]]++
+c := &Box{}
+m2[&c.N]++
+m2[&c.N]++
+m2[&bs[0].In.W] = 5
+fmt.Println(len(m2), m2[&bs[1].Arr[1]], m2[&c.N])
+for k, v := range m2 {
+	if v == 5 {
+		*k = 42
+	}
+}
+fmt.Println(bs[0].In.W)`, "1 direct\n3 2 2\n42\n"},
+		// N-049 (1): a slice of an array ALIASES it. Each of these used to
+		// slice a copy: sort.Ints(a[:]) sorted nothing, and every write
+		// through a slice -- or to the array after slicing -- was lost.
+		{"sort.Ints, copy and writes through a slice of an array", `a := [4]int{4, 2, 3, 1}
+sort.Ints(a[:])
+fmt.Println(a)
+s := a[1:3]
+s[0] = 9
+fmt.Println(a, s)
+a[2] = 7
+fmt.Println(a, s)
+b := a
+s[1] = 100
+fmt.Println(a, b, s)
+a = [4]int{5, 6, 7, 8}
+fmt.Println(s)
+var dst [3]byte
+n := copy(dst[:], "abcdef")
+fmt.Println(n, dst)`, "[1 2 3 4]\n[1 9 3 4] [9 3]\n[1 9 7 4] [9 7]\n[1 9 100 4] [1 9 7 4] [9 100]\n[6 7]\n3 [97 98 99]\n"},
+		{"a slice of a field, a nested array, a slice element or a pointer aliases it", `type P struct{ X int; Arr [3]int }
+func a2f() [2]int { return [2]int{7, 8} }
+p := P{}
+s := p.Arr[:]
+s[1] = 4
+fmt.Println(p.Arr)
+grid := [2][3]int{}
+r := grid[1][:]
+r[2] = 5
+fmt.Println(grid)
+xs := [][2]int{{1, 2}, {3, 4}}
+t := xs[1][:]
+t[0] = 30
+fmt.Println(xs)
+q := &P{}
+u := q.Arr[:]
+u[0] = 8
+fmt.Println(q.Arr)
+pa := &[3]int{1, 2, 3}
+w := pa[:]
+w[2] = 33
+fmt.Println(*pa)
+for i, v := range a2f() {
+	fmt.Print(i, v, " ")
+}
+fmt.Println()
+arr := [3]int{1, 2, 3}
+sl := arr[:]
+for i, v := range arr {
+	sl[2] = 99
+	fmt.Print(i, v, " ")
+}
+fmt.Println(arr)`, "[0 4 0]\n[[0 0 0] [0 0 5]]\n[[1 2] [30 4]]\n[8 0 0]\n[1 2 33]\n0 7 1 8 \n0 1 1 2 2 3 [1 2 99]\n"},
+		{"reading an array a slice aliases gives copies", `a := [3]int{1, 2, 3}
+p := &a[1]
+s := a[:]
+x := *p
+y := a[2]
+s[1], s[2] = 5, 6
+fmt.Println(x, y, *p, a)
+words := [2]string{"a", "b"}
+ws := words[:]
+w0 := words[0]
+ws[0] = "z"
+fmt.Println(w0, words)
+c := a
+s[0] = 100
+fmt.Println(c, a)
+for i, v := range a {
+	s[2] = 99
+	fmt.Print(i, v, " ")
+}
+fmt.Println(a)
+m := map[any]int{}
+m[a] = 1
+s[0] = -1
+fmt.Println(m[[3]int{100, 5, 99}], len(m))`, "2 3 5 [1 5 6]\na [z b]\n[1 5 6] [100 5 6]\n0 100 1 5 2 6 [100 5 99]\n1 1\n"},
+		{"writes to an array reach the slices of it", `type Grid struct{ Cells [2][3]int }
+func fill(xs []int, v int) {
+	for i := range xs {
+		xs[i] = v
+	}
+}
+var g Grid
+row := g.Cells[1][:]
+fill(row, 7)
+g.Cells[1][0] = 1
+fmt.Println(g.Cells, row)
+pg := &g
+fill(pg.Cells[0][:2], 4)
+fmt.Println(g.Cells)
+a := [4]int{}
+s := a[1:3]
+a = [4]int{5, 6, 7, 8}
+fmt.Println(s)
+g.Cells[1] = [3]int{9, 9, 9}
+fmt.Println(row)
+pa := &a
+*pa = [4]int{}
+fmt.Println(s, cap(s))`, "[[0 0 0] [1 7 7]] [1 7 7]\n[[4 4 0] [1 7 7]]\n[6 7]\n[9 9 9]\n[0 0] 3\n"},
+		{"a struct replaced whole keeps its sliced arrays", `type In struct{ Arr [2]int }
+type P struct {
+	N  int
+	Arr [2]int
+	In In
+}
+func (p *P) Reset() { *p = P{Arr: [2]int{3, 4}, In: In{[2]int{5, 6}}} }
+s := P{}
+sl := s.Arr[:]
+il := s.In.Arr[:]
+s = P{Arr: [2]int{7, 8}, In: In{[2]int{1, 2}}}
+fmt.Println(sl, il)
+s.Arr[0] = 1
+fmt.Println(sl)
+s.Reset()
+fmt.Println(sl, il)
+s.In = In{[2]int{9, 9}}
+fmt.Println(il)
+t := s
+t.Arr[1] = 0
+fmt.Println(sl, t.Arr)
+ps := []P{{}}
+el := ps[0].Arr[:]
+ps[0] = P{Arr: [2]int{8, 8}}
+fmt.Println(el)
+var as [2]P
+al := as[1].In.Arr[:]
+as[1] = P{In: In{[2]int{4, 2}}}
+fmt.Println(al)
+pe := &ps[0]
+*pe = P{Arr: [2]int{6, 6}}
+fmt.Println(el)`, "[7 8] [1 2]\n[1 8]\n[3 4] [5 6]\n[9 9]\n[3 4] [3 0]\n[8 8]\n[4 2]\n[6 6]\n"},
+		{"writes through pointers reach the slices of an array", `type In struct{ Arr [2]int }
+type P struct{ Arr [3]int; Ins [2]In }
+s := P{}
+pf := &s.Arr
+sl := s.Arr[:]
+*pf = [3]int{1, 2, 3}
+fmt.Println(sl)
+pc := &[3]int{}
+cl := pc[:]
+*pc = [3]int{4, 5, 6}
+dl := (*pc)[1:]
+dl[0] = 50
+fmt.Println(cl, *pc)
+il := s.Ins[1].Arr[:]
+all := s.Ins[:]
+s.Ins[1] = In{[2]int{7, 7}}
+fmt.Println(il, len(all))`, "[1 2 3]\n[4 50 6] [4 50 6]\n[7 7] 2\n"},
+		{"a pointer method resetting an element or a field keeps its sliced arrays", `type C struct{ N int; Arr [2]int }
+func (c *C) Reset() { *c = C{N: 1, Arr: [2]int{8, 9}} }
+type W struct{ In C }
+cs := []C{{}, {}}
+el := cs[1].Arr[:]
+cs[1].Reset()
+w := W{}
+fl := w.In.Arr[:]
+w.In.Reset()
+fmt.Println(el, fl, cs[1].N, w.In.N)`, "[8 9] [8 9] 1 1\n"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -393,6 +637,27 @@ fmt.Println()`, "0 1 2 \n"},
 				t.Errorf("got %q, want %q (go run's output)\nsource:\n%s", got, c.want, c.src)
 			}
 		})
+	}
+}
+
+// N-049 (6), pinned divergence: a pointer method called on an ELEMENT
+// gets the struct the element holds, not the slot (pointer.go, plStruct).
+// So a receiver the method keeps is not == &xs[1], keys a map apart from
+// it, and does not follow `xs[1] = C{9}`. Go prints "true\n9\n1\n"
+// here. A method called on a VARIABLE gets the variable's own pointer and
+// matches Go -- see "a kept receiver follows its variable" above.
+func TestAnElementReceiverIsTheStructInHand(t *testing.T) {
+	out := evalOut(t, `type C struct{ N int }
+func (c *C) Keep() *C { return c }
+xs := []C{{1}, {2}}
+k := xs[1].Keep()
+fmt.Println(k == &xs[1])
+xs[1] = C{9}
+fmt.Println(k.N)
+m := map[*C]int{&xs[1]: 1}
+fmt.Println(m[k])`)
+	if want := "false\n2\n0\n"; out != want {
+		t.Errorf("got %q, want %q (grsh's pinned divergence; Go prints \"true\\n9\\n1\\n\")", out, want)
 	}
 }
 

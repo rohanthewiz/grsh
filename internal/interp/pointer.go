@@ -5,7 +5,11 @@ import (
 	"go/ast"
 	"go/token"
 	"reflect"
+	"runtime"
 	"strconv"
+	"sync"
+	"unsafe"
+	"weak"
 
 	"github.com/rohanthewiz/serr"
 )
@@ -50,8 +54,8 @@ import (
 // every time (Env.ptrs), so `&x == &x` and a map keyed by `&x` behave as
 // Go's do with no help. A pointer from &P{...} or new is its own cell and
 // so is canonical by construction. Element and field pointers are built
-// fresh per `&`; == still compares them by location (samePlace), but two
-// of them are two map keys.
+// fresh per `&`; == compares them by location (samePlace), and a map key
+// is made canonical where it crosses into the map (asKey, below).
 
 // pointerType is the single storage type every script pointer erases to,
 // whatever it points at. A TypeDesc for `*T` carries T in el.
@@ -153,6 +157,11 @@ func (pl *place) load() (Value, error) {
 		}
 		return sv.Vals[pl.idx], nil
 	case plArrElem:
+		// From an owned box, read through its memory so the value read
+		// is a copy rather than a window a slice can still write.
+		if mem, ok := ownedMemAt(pl.base); ok && pl.idx < mem.Len() {
+			return fromStore(mem.Index(pl.idx)), nil
+		}
 		arr, err := pl.arrayAt()
 		if err != nil {
 			return nil, err
@@ -187,6 +196,11 @@ func (pl *place) store(v Value) error {
 			}
 			v = cv
 		}
+		// An array a slice aliases is overwritten in place (array.go);
+		// the same holds at a binding and a field below.
+		if ownedArrays.n.Load() != 0 && storeIntoOwned(pl.cell, v) {
+			return nil
+		}
 		pl.cell = v
 		return nil
 	case plVar:
@@ -198,9 +212,18 @@ func (pl *place) store(v Value) error {
 			}
 			v = cv
 		}
+		if ownedArrays.n.Load() != 0 && storeIntoOwned(b.val, v) {
+			return nil
+		}
 		b.val = v
 		return nil
 	case plElem:
+		// A struct replacing the element adopts its predecessor's sliced
+		// array boxes (array.go, storeIntoOwned); so does one replacing an
+		// array's element below.
+		if ownedArrays.n.Load() != 0 {
+			storeIntoOwned(fromStore(pl.rv), v)
+		}
 		ev, err := convertTo(v, pl.rv.Type())
 		if err != nil {
 			return err
@@ -216,9 +239,27 @@ func (pl *place) store(v Value) error {
 		if err != nil {
 			return serr.Wrap(err, "field", sv.Type.Name+"."+sv.Type.Fields[pl.idx])
 		}
+		if ownedArrays.n.Load() != 0 && storeIntoOwned(sv.Vals[pl.idx], fv) {
+			return nil
+		}
 		sv.Vals[pl.idx] = fv
 		return nil
 	case plArrElem:
+		// An OWNED box is written in place, so a slice of the array sees
+		// the write as Go's does (array.go). Bounds are checked against
+		// the memory in hand: the base may hold a shorter array by now.
+		if mem, ok := ownedMemAt(pl.base); ok {
+			if pl.idx >= mem.Len() {
+				return serr.New(fmt.Sprintf("index out of range [%d] with length %d", pl.idx, mem.Len()))
+			}
+			storeIntoOwned(fromStore(mem.Index(pl.idx)), v)
+			ev, err := convertTo(v, mem.Type().Elem())
+			if err != nil {
+				return err
+			}
+			mem.Index(pl.idx).Set(ev)
+			return nil
+		}
 		// COPY, MODIFY, REBIND. The array in hand is an interface's box
 		// and cannot be written; a copy can, and storing the copy back
 		// through the array's own place is the write. The old box is
@@ -230,6 +271,9 @@ func (pl *place) store(v Value) error {
 		}
 		cp := reflect.New(arr.Type()).Elem()
 		cp.Set(arr)
+		if ownedArrays.n.Load() != 0 {
+			storeIntoOwned(fromStore(arr.Index(pl.idx)), v)
+		}
 		ev, err := convertTo(v, arr.Type().Elem())
 		if err != nil {
 			return err
@@ -260,6 +304,16 @@ func (pl *place) store(v Value) error {
 		nv, _ := cv.(*StructVal)
 		if nv == nil {
 			return serr.New("cannot store nil into a " + pl.sv.Type.Name)
+		}
+		if ownedArrays.n.Load() != 0 {
+			// Field by field, so an array field a slice aliases is
+			// overwritten in place rather than replaced (array.go).
+			for i, fv := range nv.Vals[:min(len(nv.Vals), len(pl.sv.Vals))] {
+				if !storeIntoOwned(pl.sv.Vals[i], fv) {
+					pl.sv.Vals[i] = fv
+				}
+			}
+			return nil
 		}
 		copy(pl.sv.Vals, nv.Vals)
 		return nil
@@ -351,6 +405,217 @@ func samePlace(a, b *place) bool {
 	// A cell is equal only to itself, which the identity check above
 	// already answered.
 	return false
+}
+
+// ---- pointers as map keys (N-049) ----
+//
+// Go hashes a pointer key by its address, so `seen[&nodes[i]]` written
+// twice is one entry. A grsh map hashes a *Pointer by ITS address, which
+// is the location's only for the canonical kinds: &x (interned on its
+// scope) and a cell (&T{}, new). &xs[i], &s.F and &arr[i] are built
+// fresh per `&`, so before this each one was a key of its own -- `==`
+// said two of them were equal while the map held both.
+//
+// The map cannot be taught samePlace, so the key is made canonical where
+// it CROSSES INTO the map and nowhere else: keyFor swaps a pointer for
+// the one *Pointer recorded for its location. `p := &xs[i]` stays one
+// allocation, and the table is consulted only by a map operation whose
+// key is a non-canonical pointer.
+//
+// A location's identity is the ROOT its place chain starts from plus the
+// field and array steps out from it -- exactly what samePlace compares,
+// so == and map keys cannot disagree:
+//
+//	&xs[i]            root: the element (address, type)   path: none
+//	&xs[i].F          root: the element (address, type)   path: .F
+//	&s.F              root: variable s                     path: .F
+//	&s.Arr[2].F       root: variable s                     path: .Arr [2] .F
+//	&c.F, c := &P{}   root: the cell c                     path: .F
+//	&r.F in a method  root: the receiver's struct          path: .F
+//
+// A field step follows its variable as a pointer does: `s = P{}` leaves
+// &s.F the same location, as Go's overwrite-in-place does.
+//
+// THE TABLE HOLDS NOTHING ALIVE. An entry's pointer is weak, and its root
+// is an address rather than a reference. That is sound because a LIVE
+// canonical pointer keeps its own root alive through its place chain, so
+// the address still names that root; and a dead one reads back nil from
+// weak.Value before its root's memory can be reused, so a stale entry is
+// replaced, never believed. A cleanup removes the entry once the pointer
+// is gone; a map holding the pointer as a key is what keeps it.
+
+// locKey is one location's identity, comparable so it can key the table.
+type locKey struct {
+	kind placeKind    // the root's kind, so roots of two kinds never collide
+	root uintptr      // the root's address: scope, cell, element or struct
+	idx  int          // plVar: the binding index within the scope
+	typ  reflect.Type // plElem: the element's type; a zero-size element shares its address
+	path string       // the field (.N) and array ([N) steps, read leaf to root
+}
+
+// keyPointers is the canonical pointer recorded per location. Global, not
+// per interpreter, because cleanups run on the runtime's own goroutine and
+// need somewhere fixed to delete from; the mutex is held for a lookup or
+// an insert, never across a call out.
+var keyPointers = struct {
+	mu sync.Mutex
+	m  map[locKey]weak.Pointer[Pointer]
+}{m: map[locKey]weak.Pointer[Pointer]{}}
+
+// keyEntry is what a cleanup needs to retire one table entry: the key, and
+// the weak pointer it was recorded with -- so a cleanup arriving after the
+// entry was already REPLACED (its old pointer died, a new one took the
+// slot) leaves the new one alone.
+type keyEntry struct {
+	k locKey
+	w weak.Pointer[Pointer]
+}
+
+// dropKeyPointer is the cleanup for a canonical pointer that died.
+func dropKeyPointer(e keyEntry) {
+	keyPointers.mu.Lock()
+	if keyPointers.m[e.k] == e.w {
+		delete(keyPointers.m, e.k)
+	}
+	keyPointers.mu.Unlock()
+}
+
+// locKeyOf walks a place out to its root, recording the steps. ok is false
+// for a place with no lasting identity -- a value, a map entry -- whose
+// pointer is then used as it is, as before.
+func locKeyOf(pl *place) (locKey, bool) {
+	var path []byte
+	for {
+		switch pl.kind {
+		case plDeref:
+			pl = &pl.ptr.place
+		case plField:
+			path = strconv.AppendInt(append(path, '.'), int64(pl.idx), 10)
+			if pl.sv != nil {
+				// A snapshot is rooted at its struct, which is how samePlace
+				// matches it against a path through a receiver (plStruct).
+				return locKey{kind: plStruct, root: uintptr(unsafe.Pointer(pl.sv)), path: string(path)}, true
+			}
+			pl = pl.base
+		case plArrElem:
+			path = strconv.AppendInt(append(path, '['), int64(pl.idx), 10)
+			pl = pl.base
+		case plVar:
+			return locKey{kind: plVar, root: uintptr(unsafe.Pointer(pl.scope)), idx: pl.idx, path: string(path)}, true
+		case plCell:
+			// A cell's place lives inside its Pointer and never moves.
+			return locKey{kind: plCell, root: uintptr(unsafe.Pointer(pl)), path: string(path)}, true
+		case plElem:
+			return locKey{kind: plElem, root: uintptr(pl.rv.Addr().UnsafePointer()), typ: pl.rv.Type(), path: string(path)}, true
+		case plStruct:
+			return locKey{kind: plStruct, root: uintptr(unsafe.Pointer(pl.sv)), path: string(path)}, true
+		default:
+			return locKey{}, false
+		}
+	}
+}
+
+// asKey returns the pointer a map should hold for p's location: the one
+// already recorded for it while that is alive, or p itself, recorded now.
+func (p *Pointer) asKey() *Pointer {
+	if p == nil {
+		return nil
+	}
+	// *p is never handed to a script (&*p is p), but following it costs
+	// nothing and keeps the answer right if one ever is.
+	for p.kind == plDeref {
+		p = p.ptr
+	}
+	// &x and a cell are canonical by construction, and they are most of
+	// the pointer keys a script writes.
+	if p.kind == plVar || p.kind == plCell {
+		return p
+	}
+	k, ok := locKeyOf(&p.place)
+	if !ok {
+		return p
+	}
+	keyPointers.mu.Lock()
+	defer keyPointers.mu.Unlock()
+	if w, ok := keyPointers.m[k]; ok {
+		if q := w.Value(); q != nil {
+			return q
+		}
+	}
+	w := weak.Make(p)
+	keyPointers.m[k] = w
+	runtime.AddCleanup(p, dropKeyPointer, keyEntry{k, w})
+	return p
+}
+
+// keyOf readies a value for a map's key position: a pointer becomes its
+// location's canonical pointer, and so does every pointer inside an array
+// key. An array a slice aliases is copied, because a map[any] keeps the
+// key's box itself and its hash must never change under it. Anything
+// else is returned as it is; a struct key's fields come through here one
+// at a time from keyValue, which encodes the struct.
+func keyOf(v Value) Value {
+	switch x := v.(type) {
+	case *Pointer:
+		return x.asKey()
+	case string, int, *StructVal, nil:
+		// The common keys, answered before reflect is asked anything.
+		return v
+	}
+	if t := reflect.TypeOf(v); t.Kind() == reflect.Array {
+		if arrayHoldsPointers(t) {
+			// A copy already, built in fresh memory.
+			return canonArray(reflect.ValueOf(v)).Interface()
+		}
+		return unownedArray(v)
+	}
+	return v
+}
+
+// arrayHoldsPointers reports whether an array type has script pointers as
+// its elements, directly or through nested arrays.
+func arrayHoldsPointers(t reflect.Type) bool {
+	for et := t.Elem(); ; et = et.Elem() {
+		if et == pointerType {
+			return true
+		}
+		if et.Kind() != reflect.Array {
+			return false
+		}
+	}
+}
+
+// canonArray copies an array of pointers with each made canonical. A copy,
+// because the array in hand may be an interface's immutable box.
+func canonArray(rv reflect.Value) reflect.Value {
+	cp := reflect.New(rv.Type()).Elem()
+	for i := 0; i < rv.Len(); i++ {
+		e := rv.Index(i)
+		switch {
+		case e.Type() == pointerType:
+			p, _ := e.Interface().(*Pointer)
+			cp.Index(i).Set(reflect.ValueOf(p.asKey()))
+		case e.Kind() == reflect.Array:
+			cp.Index(i).Set(canonArray(e))
+		default:
+			cp.Index(i).Set(e)
+		}
+	}
+	return cp
+}
+
+// keyFor readies a key for convertTo, and is how every map key crosses in:
+// every read, write, comma-ok read, delete and literal entry of a map
+// converts `convertTo(keyFor(k), keyType)`. It is keyOf with the common
+// keys answered first, and small enough to inline: what a map operation
+// on a string, int or struct key pays for pointer keys is then a few
+// type-word compares, not a call.
+func keyFor(v Value) Value {
+	switch v.(type) {
+	case string, int, *StructVal:
+		return v
+	}
+	return keyOf(v)
 }
 
 // pointersEqual is == on two values at least one of which is a pointer.
@@ -674,7 +939,7 @@ func (in *Interp) placeOf(env *Env, e ast.Expr, forAddr bool) (place, error) {
 			}
 			return place{kind: plArrElem, base: base.heap(), idx: int(i), node: t}, nil
 		case reflect.Map:
-			kv, err := convertTo(idx, rv.Type().Key())
+			kv, err := convertTo(keyFor(idx), rv.Type().Key())
 			if err != nil {
 				return place{}, in.wrapAt(t, err)
 			}

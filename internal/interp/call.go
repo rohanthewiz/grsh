@@ -946,7 +946,7 @@ func (in *Interp) goBuiltin(env *Env, name string, call *ast.CallExpr) ([]Value,
 		if rv.IsNil() {
 			return nil, true, nil
 		}
-		kv, cerr := convertTo(args[1], rv.Type().Key())
+		kv, cerr := convertTo(keyFor(args[1]), rv.Type().Key())
 		if cerr != nil {
 			return nil, true, in.wrapAt(call, cerr)
 		}
@@ -962,6 +962,11 @@ func (in *Interp) goBuiltin(env *Env, name string, call *ast.CallExpr) ([]Value,
 			return nil, true, err
 		}
 		dst, src := reflect.ValueOf(args[0]), reflect.ValueOf(args[1])
+		// Go's one special case: bytes may be copied out of a string,
+		// `copy(buf[:], "abc")`. reflect.Copy takes it as it stands.
+		if dst.Kind() == reflect.Slice && src.Kind() == reflect.String && dst.Type().Elem().Kind() == reflect.Uint8 {
+			return []Value{reflect.Copy(dst, src)}, true, nil
+		}
 		if dst.Kind() != reflect.Slice || src.Kind() != reflect.Slice {
 			return nil, true, in.errAt(call, "copy arguments must be slices")
 		}
@@ -1393,7 +1398,7 @@ func (in *Interp) compositeOf(env *Env, d TypeDesc, n *ast.CompositeLit) (Value,
 			if err != nil {
 				return nil, err
 			}
-			rk, cerr := convertTo(k, key.RT)
+			rk, cerr := convertTo(keyFor(k), key.RT)
 			if cerr != nil {
 				return nil, in.wrapAt(kv.Key, cerr)
 			}

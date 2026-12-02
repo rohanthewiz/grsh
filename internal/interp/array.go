@@ -4,7 +4,13 @@ import (
 	"fmt"
 	"go/ast"
 	"reflect"
+	"runtime"
 	"sync"
+	"sync/atomic"
+	"unsafe"
+	"weak"
+
+	"github.com/rohanthewiz/serr"
 )
 
 // Fixed-size arrays (N-005).
@@ -31,11 +37,13 @@ import (
 // copies such an array, element structs included, at every store -- the
 // rule it already applies to a struct, one container out.
 //
-// Slicing is where the model shows. Go's `a[1:3]` ALIASES a: writes
-// through the slice reach the array. A boxed array cannot be aliased, so
-// slicing one copies it first: the slice reads correctly -- `sum[:]` of a
-// hash, the overwhelmingly common use -- but a write through it does not
-// reach the array. Documented in LANGUAGE.md.
+// SLICING IS WHERE IMMUTABILITY STOPS (N-049). Go's `a[1:3]` ALIASES a:
+// `sort.Ints(a[:])` sorts a, and a write through the slice is a write to
+// the array. A slice needs memory it can point into, and an interface's
+// box is memory nothing may write. So slicing an array that lives in a
+// location gives that location an OWNED box -- see "Owned boxes" below.
+// A slice of an array that lives nowhere (a call's result; Go refuses to
+// slice one) is still taken over a copy.
 
 // maxArrayBytes bounds what one array type may occupy. reflect.ArrayOf
 // panics on a size the address space cannot hold, and allocating a
@@ -259,11 +267,344 @@ func (in *Interp) arraysEqual(n ast.Node, x, y reflect.Value) (bool, error) {
 	return true, nil
 }
 
-// sliceOfArray is a[lo:hi] for an array value: a slice over a COPY of
-// the array, since the array itself is an immutable box with no memory a
-// slice could alias. See the package note above.
+// sliceOfArray is a[lo:hi] for an array value that lives in no location:
+// a slice over a COPY of it, since its box is memory nothing may write.
 func sliceOfArray(rv reflect.Value) reflect.Value {
 	cp := reflect.New(rv.Type()).Elem()
 	cp.Set(rv)
 	return cp
+}
+
+// ---- Owned boxes (N-049) ----
+//
+// An array in an interface is a type word and a pointer to the array's
+// memory. Everything above treats that memory as immutable, and reflect
+// does too: reading a[i] out of a box it cannot address hands back an
+// interface pointing INTO the box rather than a copy, which is why
+// reading an [N]int costs no allocation.
+//
+// A slice that aliases an array has to write that memory. So slicing an
+// array held in a location does this, once:
+//
+//	1. allocate fresh memory for the array and copy it in
+//	2. build a box whose data word IS that memory (boxKeyArr's alias)
+//	3. store the box back into the location, and record it here
+//	4. hand the script a slice over the same memory
+//
+// The location now OWNS its box, and three rules keep everyone else from
+// seeing the box change under them:
+//
+//	a store copies it       copyOnStore: `b := a` gets an unowned copy, so
+//	                        no second location ever shares owned memory
+//	a read copies out       indexing, ranging, or reading through a
+//	                        pointer goes through addressable memory, and
+//	                        reflect copies whatever it boxes from there
+//	a write lands in place  `a[i] = v` and `a = [N]T{...}` write the
+//	                        owned memory, so an outstanding slice sees them
+//
+// Every check is behind ownedArrays.n, so a script that never slices an
+// array pays one atomic load where it pays anything at all.
+//
+// THE REGISTRY HOLDS NOTHING ALIVE. It is keyed by the memory's address,
+// and each entry keeps a weak pointer to that memory. A live box keeps its
+// memory, so a lookup that finds the weak pointer still answering with the
+// same address has found this box's memory and nothing reused in its
+// place; a cleanup drops the entry once the memory is gone. Only memory
+// allocated in step 1 is ever recorded, so nothing shared -- reflect's
+// zero value, a registry function's result, a box two names still share
+// -- can ever be written in place.
+//
+// An array whose interface holds it DIRECTLY -- one pointer-shaped
+// element, [1]*T or [1]map[K]V -- has no memory behind its box to alias,
+// and keeps being sliced from a copy.
+
+// ownedArrays records the boxes slicing made, by the address of their
+// memory. n counts live entries: zero, the common case, answers every
+// question with one atomic load.
+//
+// A plain map behind a mutex, not a sync.Map. The reads far outnumber
+// the writes, which is sync.Map's case, but it was measured and lost: a
+// lookup through its `any` key cost ~15ns against ~5ns for an uncontended
+// lock around a map[uintptr], and a script's interpreter runs on one
+// goroutine, so the lock is uncontended in practice.
+var ownedArrays = struct {
+	mu sync.Mutex
+	m  map[uintptr]weak.Pointer[byte]
+	n  atomic.Int64
+}{m: map[uintptr]weak.Pointer[byte]{}}
+
+// ownedEntry is what a cleanup needs to retire one entry; the weak pointer
+// is kept so a cleanup that arrives after its address was recorded again
+// leaves the new entry alone.
+type ownedEntry struct {
+	addr uintptr
+	w    weak.Pointer[byte]
+}
+
+// dropOwnedArray is the cleanup for owned memory that died.
+func dropOwnedArray(e ownedEntry) {
+	ownedArrays.mu.Lock()
+	if ownedArrays.m[e.addr] == e.w {
+		delete(ownedArrays.m, e.addr)
+		ownedArrays.n.Add(-1)
+	}
+	ownedArrays.mu.Unlock()
+}
+
+// ownedLookup finds the registry entry for v's memory. ok is false for a
+// non-array, for an array held directly in its interface, and for every
+// value at all while nothing is owned.
+func ownedLookup(v Value) (t reflect.Type, data unsafe.Pointer, w weak.Pointer[byte], ok bool) {
+	if ownedArrays.n.Load() == 0 || v == nil {
+		return nil, nil, w, false
+	}
+	t = reflect.TypeOf(v)
+	if t.Kind() != reflect.Array {
+		return nil, nil, w, false
+	}
+	_, data = unboxKeyArr(v)
+	if data == nil {
+		return nil, nil, w, false
+	}
+	ownedArrays.mu.Lock()
+	w, ok = ownedArrays.m[uintptr(data)]
+	ownedArrays.mu.Unlock()
+	if !ok {
+		return nil, nil, w, false
+	}
+	return t, data, w, true
+}
+
+// ownedMem returns an addressable view of v's memory when v is an owned
+// box -- VALIDATED, for a caller about to write that memory or hand a
+// slice of it out. The weak pointer must still answer with the box's own
+// address: an entry whose memory died answers nil, so a box that merely
+// landed at a recycled address before its cleanup ran is never written.
+func ownedMem(v Value) (reflect.Value, bool) {
+	t, data, w, ok := ownedLookup(v)
+	if !ok || unsafe.Pointer(w.Value()) != data {
+		return reflect.Value{}, false
+	}
+	return reflect.NewAt(t, data).Elem(), true
+}
+
+// ownedView is ownedMem without the validation, for a caller that only
+// COPIES out of the memory. A stale entry costs that caller a copy it did
+// not need, never a wrong answer -- copying is always safe -- so the weak
+// pointer, the dearest part of a lookup, is not consulted. The view is
+// valid whatever the entry says, because the caller holds v and v holds
+// the memory.
+func ownedView(v Value) (reflect.Value, bool) {
+	t, data, _, ok := ownedLookup(v)
+	if !ok {
+		return reflect.Value{}, false
+	}
+	return reflect.NewAt(t, data).Elem(), true
+}
+
+// ownArray gives array v an owned box: fresh memory holding a copy, a box
+// aliasing it, and a registry entry. The memory comes back addressable for
+// the caller to slice. ok is false for an array with no memory behind its
+// box (directIface), which cannot be owned.
+//
+// The copy is SHALLOW on purpose. It replaces the box at the location the
+// caller is about to store it into, so the old box is dropped there; an
+// array of structs may share its *StructVals with that old box, as a
+// plArrElem write's copy does, because no one else keeps it.
+func ownArray(v Value) (box Value, mem reflect.Value, ok bool) {
+	t := reflect.TypeOf(v)
+	// A zero-size array has nothing to alias, and every zero-size
+	// allocation shares one address -- which as a registry key would make
+	// every [0]T in the program look owned.
+	if t.Size() == 0 || directIface(t) {
+		return nil, reflect.Value{}, false
+	}
+	p := reflect.New(t)
+	p.Elem().Set(reflect.ValueOf(v))
+	data := p.UnsafePointer()
+	// The type word is v's own, so the box is exactly an [N]T; only the
+	// data word is new.
+	box = boxKeyArr(v, data)
+	w := weak.Make((*byte)(data))
+	// An entry left at this address by memory that died -- its cleanup
+	// not yet run -- is replaced without being counted twice. That
+	// cleanup will then find the new weak pointer and leave it alone.
+	ownedArrays.mu.Lock()
+	if _, replaced := ownedArrays.m[uintptr(data)]; !replaced {
+		ownedArrays.n.Add(1)
+	}
+	ownedArrays.m[uintptr(data)] = w
+	ownedArrays.mu.Unlock()
+	runtime.AddCleanup((*byte)(data), dropOwnedArray, ownedEntry{uintptr(data), w})
+	return box, p.Elem(), true
+}
+
+// copyOwned is copyOnStore for an owned box: the same array in fresh,
+// unowned memory. One allocation -- the box aliases the copy rather than
+// copying it a second time, as Interface on an addressable value would.
+func copyOwned(v Value, mem reflect.Value) Value {
+	p := reflect.New(mem.Type())
+	p.Elem().Set(mem)
+	return boxKeyArr(v, p.UnsafePointer())
+}
+
+// directIfaces caches directIface per array type.
+var directIfaces sync.Map // reflect.Type -> bool
+
+// directIface reports whether an interface holds a value of type t in its
+// data word itself rather than pointing at it -- true for an array of one
+// pointer-shaped element. Asked of the type's zero rather than worked out
+// from the type, so it is the runtime's own answer: a zero held directly
+// is a nil word, while a zero held indirectly points at storage.
+func directIface(t reflect.Type) bool {
+	if v, ok := directIfaces.Load(t); ok {
+		return v.(bool)
+	}
+	_, data := unboxKeyArr(reflect.Zero(t).Interface())
+	direct := data == nil
+	directIfaces.Store(t, direct)
+	return direct
+}
+
+// arrayMemAt returns addressable memory for the array at pl, so that a
+// slice of it aliases the location: a slice element's own memory, an
+// owned box's memory, or -- giving the location an owned box first -- a
+// fresh one. Nested arrays are found inside their outermost array's
+// memory, so `grid[1][:]` aliases grid. ok is false where Go has no
+// location to alias (a value, a map entry) or the array cannot be owned.
+func arrayMemAt(pl *place) (reflect.Value, bool, error) {
+	switch pl.kind {
+	case plDeref:
+		return arrayMemAt(&pl.ptr.place)
+	case plElem:
+		// A slice element is already addressable memory, so a slice of
+		// it aliases the backing array exactly as Go's does.
+		return pl.rv, pl.rv.Kind() == reflect.Array, nil
+	case plArrElem:
+		outer, ok, err := arrayMemAt(pl.base)
+		if err != nil || !ok {
+			return reflect.Value{}, false, err
+		}
+		if pl.idx >= outer.Len() {
+			return reflect.Value{}, false, serr.New(fmt.Sprintf("index out of range [%d] with length %d", pl.idx, outer.Len()))
+		}
+		el := outer.Index(pl.idx)
+		return el, el.Kind() == reflect.Array, nil
+	case plVar, plField, plCell:
+		v, err := pl.load()
+		if err != nil {
+			return reflect.Value{}, false, err
+		}
+		if reflect.ValueOf(v).Kind() != reflect.Array {
+			return reflect.Value{}, false, nil
+		}
+		if mem, ok := ownedMem(v); ok {
+			return mem, true, nil
+		}
+		box, mem, ok := ownArray(v)
+		if !ok {
+			return reflect.Value{}, false, nil
+		}
+		// The location takes the owned box in place of the one it had.
+		// store would coerce it to the declared type, which it already
+		// is (coerceField hands a same-typed value back untouched), so
+		// the box stored is the box the slice aliases.
+		if err := pl.store(box); err != nil {
+			return reflect.Value{}, false, err
+		}
+		return mem, true, nil
+	}
+	return reflect.Value{}, false, nil
+}
+
+// ownedMemAt is arrayMemAt without the side effect: the memory of the
+// array at pl when its outermost array is already owned (or lives in a
+// slice), for a write to land in place. ok false means write as before.
+func ownedMemAt(pl *place) (reflect.Value, bool) {
+	if ownedArrays.n.Load() == 0 {
+		return reflect.Value{}, false
+	}
+	switch pl.kind {
+	case plDeref:
+		return ownedMemAt(&pl.ptr.place)
+	case plArrElem:
+		outer, ok := ownedMemAt(pl.base)
+		if !ok || pl.idx >= outer.Len() {
+			return reflect.Value{}, false
+		}
+		el := outer.Index(pl.idx)
+		return el, el.Kind() == reflect.Array
+	case plVar, plField, plCell:
+		v, err := pl.load()
+		if err != nil {
+			return reflect.Value{}, false
+		}
+		return ownedMem(v)
+	}
+	return reflect.Value{}, false
+}
+
+// storeIntoOwned is Go's overwrite-in-place for a location whose old value
+// a slice may alias. true means the store is done and the caller must not
+// rebind; false means store v as usual.
+//
+//	array   old is an owned box of v's type: v's contents are written
+//	        into it, and the location keeps the box -- true
+//	struct  grsh REBINDS a struct variable rather than overwriting it, so
+//	        v ADOPTS each owned array box of old's that it replaces, with
+//	        v's contents written into it; then v is stored -- false
+//
+// So `sl := s.Arr[:]; s = P{Arr: x}` leaves sl looking at s.Arr, as Go's
+// does. v must be a value the store site already copied -- every caller's
+// is -- because adopting writes into v's fields.
+func storeIntoOwned(old, v Value) bool {
+	switch old.(type) {
+	case int, string, float64, bool, nil:
+		// What an ordinary assignment replaces, answered without asking
+		// reflect anything: this runs on every assignment while a box is
+		// owned anywhere.
+		return false
+	}
+	if o, ok := old.(*StructVal); ok {
+		nv, _ := v.(*StructVal)
+		// Same storage type, not same *StructType: the rule coerceField
+		// applies, and the one that holds when a container's zero struct
+		// was built under another interpreter's declaration of the shape.
+		if o != nil && nv != nil && o != nv && o.Type.storeT != nil && o.Type.storeT == nv.Type.storeT {
+			for i := range min(len(o.Vals), len(nv.Vals)) {
+				if storeIntoOwned(o.Vals[i], nv.Vals[i]) {
+					nv.Vals[i] = o.Vals[i]
+				}
+			}
+		}
+		return false
+	}
+	mem, ok := ownedMem(old)
+	if !ok || reflect.TypeOf(v) != mem.Type() {
+		return false
+	}
+	mem.Set(reflect.ValueOf(v))
+	return true
+}
+
+// unownedArray returns v ready to be KEPT by a reader: v itself, or a copy
+// when v is an owned box whose memory a slice may still write. Range
+// takes one for Go's range-over-a-copy, and a struct key's field for a
+// key that must never change inside its map.
+func unownedArray(v Value) Value {
+	if mem, ok := ownedView(v); ok {
+		return copyOwned(v, mem)
+	}
+	return v
+}
+
+// arrayElem reads element i of an array box for a reader that keeps it.
+// From an owned box it reads through addressable memory, which reflect
+// copies out of -- reading straight from the box would hand back an
+// interface pointing into memory a slice can still write.
+func arrayElem(box Value, rv reflect.Value, i int) Value {
+	if mem, ok := ownedView(box); ok {
+		return fromStore(mem.Index(i))
+	}
+	return fromStore(rv.Index(i))
 }

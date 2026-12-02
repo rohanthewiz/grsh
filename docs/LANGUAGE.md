@@ -342,6 +342,10 @@ captures buffer output.
   pointer-receiver method takes implicitly: in `for c := (C{}); ...;
   c.N++ { kept = append(kept, c.Keep()) }`, each kept `*C` has its own
   iteration's `N`.
+  A pointer keys a map by the location it names, as an address does:
+  `seen[&nodes[i]]`, `m[&s.F]` and `m[&arr[1]]` find one entry however
+  often the `&` is taken, and so does a struct or array key holding
+  pointers (`map[Edge]bool` with `Edge{&ns[0], &ns[1]}`).
   `&m[k]` is refused, as in Go. Printing follows Go's `%v`: `&Item{...}`
   for a pointer to a struct (or array, slice, map), an address for any
   other pointer and for a pointer nested inside a printed value — which
@@ -352,6 +356,10 @@ captures buffer output.
   **values**: assignment, a parameter and a range all copy, `==` compares
   element-wise, and an array of comparable elements is a map key
   (`map[[2]int]bool`). `make` refuses an array type, as Go does.
+  Slicing an array **aliases** it, as Go's does: `sort.Ints(a[:])` sorts
+  `a`, `copy(buf[:], "abc")` fills `buf`, and a write through the slice
+  and a write to the array (`a[i] = v`, `a = [N]T{...}`) see each other,
+  at any depth (`grid[1][:]`, `s.Cells[:]`, `p[:]` through a pointer).
 - **Struct methods**: top-level `func (p Point) Norm() float64 {...}`
   and `func (p *Point) Scale(f float64) {...}`. Go semantics: a value
   receiver sees a copy, a pointer receiver gets the instance's address —
@@ -385,7 +393,8 @@ captures buffer output.
 - Functions: `func name(...)` at top level (hoisted — forward references
   and recursion work), closures via `f := func(...)`, variadic parameters,
   multiple returns
-- Builtin functions: `len`, `cap`, `append`, `make`, `delete`, `copy`,
+- Builtin functions: `len`, `cap`, `append`, `make`, `delete`, `copy`
+  (including Go's `copy(bytes, "string")`),
   `min`, `max`, `clear`, `print`/`println` (to stderr, as in Go)
 - `panic(v)` and `recover()`, with Go's rules: `recover` returns non-nil
   only when called directly by a deferred function while a panic
@@ -466,20 +475,27 @@ All compound assignments work, including the bitwise set
   RENDER in, which is deterministic but is not `fmt`'s.
 - `type` declarations create dynamic struct types; `fmt.Println(v)`
   prints them as `Name{Field: val, ...}`.
-- **Slicing an array copies it.** Go's `a[1:3]` aliases `a`, so a write
-  through the slice reaches the array; in grsh the slice is over a copy.
-  Reading is exact — `sum[:]` of a hash, the common use — but a write
-  through the slice does not come back to the array. Slicing a slice is
-  unaffected.
+- **An array with no location of its own is sliced from a copy.** A
+  slice aliases the array it was taken from when that array lives in a
+  variable, a field, an element or a pointer's target. Three forms still
+  slice a copy, so a write through the slice does not come back: a
+  call's result (`f()[:]`, which Go refuses outright); an operand with a
+  call in it, such as `get().Arr[:]`, even where `get` returns a pointer
+  and Go would alias; and an array of one pointer-shaped element
+  (`[1]*T`, `[1]map[K]V`), which an interface holds in its own word with
+  no memory behind it.
 - **A container of pointers does not check what they point at.** Every
   pointer shares one storage type, so a `[]*Item` accepts a `*Order`, and
   `v.([]*Item)` cannot tell a `[]*Item` from a `[]*Order`. A declared
   `*Item` variable, parameter or field does check.
-- **`&x` is one pointer; `&xs[i]` and `&s.F` are built per use.** Two of
-  the latter compare equal with `==`, as Go's do, but as map keys they
-  are two keys. Pointers from `&x`, `&T{...}` and `new` are the same
-  pointer however often they are taken or copied, so they key a map
-  exactly as in Go.
+- **A pointer method on an element or a field gets the struct in hand.**
+  In `xs[i].M()` or `s.F.M()` with a pointer receiver, the receiver
+  points at the struct `xs[i]` holds rather than at the slot. Everything
+  the method does lands exactly as in Go — field writes, `*p = T{...}`,
+  a slice of an array field — but a receiver the method KEEPS does not
+  follow a later `xs[i] = T{...}`, and it is not `==` to `&xs[i]` (nor
+  the same map key). A method called on a variable gets the variable's
+  own pointer, which does follow it.
 - **A pointer method called on a temporary runs against the temporary.**
   Go refuses `T{}.PtrMethod()` and `f().PtrMethod()`; grsh has always
   run them, and the receiver is a pointer to that temporary.

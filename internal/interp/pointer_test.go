@@ -1,8 +1,12 @@
 package interp
 
 import (
+	"reflect"
+	"runtime"
 	"strings"
 	"testing"
+	"time"
+	"weak"
 )
 
 // ---- pointers (N-005) ----
@@ -184,6 +188,125 @@ b := &x`, nil)
 	if a.(*Pointer) != b.(*Pointer) {
 		t.Error("two &x should be one *Pointer")
 	}
+}
+
+// N-049 (4): an element or field pointer is built fresh per `&`, and is
+// made canonical only as a map key. Asked directly, because a map that
+// merely ends up with the right length could also be one that compared
+// some other way: two pointers to one location must turn into the SAME
+// *Pointer, and pointers to different locations -- including a struct
+// element and its own first field, which share an address in Go and here
+// share a root -- must not.
+func TestKeyPointersAreCanonicalPerLocation(t *testing.T) {
+	in, _, err := evalKeep(t, `type In struct{ W int }
+type P struct{ X, Y int; In In; Arr [2]int }
+xs := make([]P, 2)
+s := P{}
+c := &P{}
+e1, e2, e0 := &xs[1], &xs[1], &xs[0]
+f1, f2, fy := &s.X, &s.X, &s.Y
+a1, a2, a0 := &s.Arr[1], &s.Arr[1], &s.Arr[0]
+n1, n2 := &xs[1].In.W, &xs[1].In.W
+c1, c2 := &c.X, &c.X
+x0 := &xs[0].X
+q := &xs[1]
+via := &q.In.W`, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	key := func(name string) *Pointer {
+		t.Helper()
+		v, ok := in.globals.Get(name)
+		if !ok {
+			t.Fatalf("no %s", name)
+		}
+		return v.(*Pointer).asKey()
+	}
+	same := [][2]string{{"e1", "e2"}, {"f1", "f2"}, {"a1", "a2"}, {"n1", "n2"}, {"c1", "c2"}, {"n1", "via"}}
+	for _, p := range same {
+		if key(p[0]) != key(p[1]) {
+			t.Errorf("%s and %s name one location but are two keys", p[0], p[1])
+		}
+	}
+	differ := [][2]string{{"e1", "e0"}, {"f1", "fy"}, {"a1", "a0"}, {"e0", "x0"}, {"f1", "c1"}}
+	for _, p := range differ {
+		if key(p[0]) == key(p[1]) {
+			t.Errorf("%s and %s name different locations but are one key", p[0], p[1])
+		}
+	}
+	// &x and a cell are already canonical: asKey is the identity on them.
+	if p, _ := in.globals.Get("c"); p.(*Pointer).asKey() != p.(*Pointer) {
+		t.Error("a cell pointer should key as itself")
+	}
+}
+
+// The canonical-pointer table keeps nothing alive: once the map holding a
+// key is gone, the entry's cleanup removes it. Without that, every
+// `seen[&xs[i]]` a long session ever wrote would stay in the table, and
+// with it -- had the root been held by reference -- the slice itself.
+func TestKeyPointerTableHoldsNothingAlive(t *testing.T) {
+	in, _, err := evalKeep(t, `type N struct{ V int }
+ns := make([]N, 200)
+seen := map[*N]bool{}
+for i := range ns {
+	seen[&ns[i]] = true
+}`, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Only this run's entries are counted -- those rooted at an element
+	// of ns's type -- because an earlier test's entries may be dropped by
+	// their own cleanups at any moment, which would move a global count.
+	ns, _ := in.globals.Get("ns")
+	elemT := reflect.TypeOf(ns).Elem()
+	count := func() int {
+		keyPointers.mu.Lock()
+		defer keyPointers.mu.Unlock()
+		n := 0
+		for k := range keyPointers.m {
+			if k.kind == plElem && k.typ == elemT {
+				n++
+			}
+		}
+		return n
+	}
+	// Counted while the interpreter -- and so the map -- is still alive,
+	// so a collection landing here cannot have dropped any yet.
+	if got := count(); got != 200 {
+		t.Fatalf("the run should have recorded 200 keys, recorded %d", got)
+	}
+	runtime.KeepAlive(in)
+	in, ns = nil, nil
+	// Cleanups run on their own goroutine after a collection finds the
+	// pointer dead, so give them a bounded while to land.
+	deadline := time.Now().Add(5 * time.Second)
+	for count() > 0 && time.Now().Before(deadline) {
+		runtime.GC()
+		time.Sleep(10 * time.Millisecond)
+	}
+	if n := count(); n > 0 {
+		t.Errorf("%d key pointers outlived their map", n)
+	}
+}
+
+// A cleanup that arrives after its entry was REPLACED -- the old pointer
+// died, weak.Value read nil, a new pointer took the slot -- must leave the
+// new entry in place.
+func TestAKeyPointerCleanupSparesItsReplacement(t *testing.T) {
+	k := locKey{kind: plElem, root: 1, path: "test"}
+	old, cur := &Pointer{}, &Pointer{}
+	keyPointers.mu.Lock()
+	keyPointers.m[k] = weak.Make(cur)
+	keyPointers.mu.Unlock()
+	dropKeyPointer(keyEntry{k, weak.Make(old)})
+	keyPointers.mu.Lock()
+	w, ok := keyPointers.m[k]
+	delete(keyPointers.m, k)
+	keyPointers.mu.Unlock()
+	if !ok || w.Value() != cur {
+		t.Error("a stale cleanup deleted the entry that replaced it")
+	}
+	runtime.KeepAlive(old)
 }
 
 // A field pointer is a PATH through its base: when the base variable is

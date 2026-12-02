@@ -1440,3 +1440,73 @@ _ = o`},
 		})
 	}
 }
+
+// BenchmarkArray prices N-049's owned boxes (array.go) from both sides.
+//
+// Every check an owned box added sits behind ownedArrays.n, so the shapes
+// come in pairs. The plain one runs with nothing owned and prices the
+// gate alone: one atomic load where it costs anything. The "-owned" one
+// slices the array first, so the gate is open and the check runs:
+//
+//	read      a[i] out of an [4]int: the owned read copies out through
+//	          addressable memory
+//	write     a[i] = v: unowned copies the array to rebind it, owned
+//	          writes in place
+//	slice     s = a[1:3]: unowned copies the array per slice, owned
+//	          slices the memory it already has
+//	assign    s = s + i beside an owned array: what an ordinary
+//	          assignment pays while ANY box is owned
+func BenchmarkArray(b *testing.B) {
+	shapes := []struct{ name, body string }{
+		{"read", `a := [4]int{1, 2, 3, 4}
+n := 0
+for i := 0; i < %d; i++ {
+	n = a[i%%4]
+}
+_ = n`},
+		{"read-owned", `a := [4]int{1, 2, 3, 4}
+_ = a[:]
+n := 0
+for i := 0; i < %d; i++ {
+	n = a[i%%4]
+}
+_ = n`},
+		{"write", `var a [4]int
+for i := 0; i < %d; i++ {
+	a[i%%4] = i
+}`},
+		{"write-owned", `var a [4]int
+_ = a[:]
+for i := 0; i < %d; i++ {
+	a[i%%4] = i
+}`},
+		{"slice", `var a [4]int
+var s []int
+for i := 0; i < %d; i++ {
+	s = a[1:3]
+}
+_ = s`},
+		{"assign", `s := 0
+for i := 0; i < %d; i++ {
+	s = s + i
+}`},
+		{"assign-owned", `var a [4]int
+_ = a[:]
+s := 0
+for i := 0; i < %d; i++ {
+	s = s + i
+}`},
+	}
+	for _, s := range shapes {
+		b.Run(s.name, func(b *testing.B) {
+			in, fset, f := prepScript(b, fmt.Sprintf(s.body, benchIters))
+			b.ReportAllocs()
+			for b.Loop() {
+				if err := in.Run(fset, f); err != nil {
+					b.Fatalf("run: %v", err)
+				}
+			}
+			b.ReportMetric(float64(b.Elapsed().Nanoseconds())/float64(b.N*benchIters), "ns/iter")
+		})
+	}
+}

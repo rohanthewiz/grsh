@@ -435,14 +435,27 @@ func keyValue(v Value) (Value, error) {
 	if v == nil {
 		return nil, nil
 	}
-	if t := reflect.TypeOf(v); !t.Comparable() {
+	t := reflect.TypeOf(v)
+	if !t.Comparable() {
 		return nil, serr.New("cannot use " + scriptTypeName(t) + " as part of a map key")
 	}
-	// An array of structs is comparable to Go only as the pointers it
-	// holds them by -- the identity comparison this encoding exists to
-	// avoid. Refused, as typeOf refuses one as a whole key.
-	if valueHoldsStructArray(v) {
-		return nil, serr.New("an array of structs cannot be part of a map key yet")
+	// A pointer field keys by its location, as a whole pointer key does
+	// (keyOf): `Edge{&ns[0], &ns[1]}` built twice is one key. Asked of
+	// the type already in hand, so a scalar field -- nearly every field --
+	// pays one compare for it rather than a call into keyOf.
+	if t == pointerType {
+		return v.(*Pointer).asKey(), nil
+	}
+	if t.Kind() == reflect.Array {
+		// An array of structs is comparable to Go only as the pointers it
+		// holds them by -- the identity comparison this encoding exists
+		// to avoid. Refused, as typeOf refuses one as a whole key.
+		if arrayHoldsStructs(t) {
+			return nil, serr.New("an array of structs cannot be part of a map key yet")
+		}
+		// Pointers inside it are made canonical, and a box a slice
+		// aliases is copied so the key cannot change in its map.
+		return keyOf(v), nil
 	}
 	return v, nil
 }
@@ -1940,10 +1953,17 @@ func copyOnStore(v Value) Value {
 	}
 	// An array of structs holds its structs by pointer, so it is copied
 	// as a struct is (see array.go). Every other array is an immutable
-	// box that two names may share. ValueOf's Kind is a flag read, not
-	// the interface call reflect.TypeOf(v).Kind() would make.
-	if rv := reflect.ValueOf(v); rv.Kind() == reflect.Array && arrayHoldsStructs(rv.Type()) {
-		return copyArray(rv).Interface()
+	// box that two names may share -- unless a slice made it an OWNED box,
+	// whose memory the slice can still write; a second location gets a
+	// copy of that. ValueOf's Kind is a flag read, not the interface call
+	// reflect.TypeOf(v).Kind() would make.
+	if rv := reflect.ValueOf(v); rv.Kind() == reflect.Array {
+		if arrayHoldsStructs(rv.Type()) {
+			return copyArray(rv).Interface()
+		}
+		if mem, ok := ownedView(v); ok {
+			return copyOwned(v, mem)
+		}
 	}
 	return v
 }
@@ -2361,6 +2381,10 @@ func (in *Interp) setStructField(n ast.Node, sv *StructVal, field string, v Valu
 	fv, err := coerceField(sv.Type.FieldTypes[idx], v)
 	if err != nil {
 		return in.wrapAt(n, err, "field", sv.Type.Name+"."+field)
+	}
+	// An array field a slice aliases is overwritten in place (array.go).
+	if ownedArrays.n.Load() != 0 && storeIntoOwned(sv.Vals[idx], fv) {
+		return nil
 	}
 	sv.Vals[idx] = fv
 	return nil
