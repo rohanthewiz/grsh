@@ -32,7 +32,7 @@ Earlier closures live in the session docs.
   performance, **[ux]** usability — so the list reads by concern as well
   as by ID.
 
-**Next ID: N-052**
+**Next ID: N-054**
 
 ## Open
 
@@ -80,23 +80,6 @@ Earlier closures live in the session docs.
   either, and each is a storage change across every container or key
   site.
 
-- **N-050** · raised `2026-1202-1158-n049-array-aliasing-pointer-keys` · value medium · **[rel]**
-  **A second interpreter in one process gets the first one's struct
-  type for container zeros.** In every `runner.NewSession` after the
-  first that declares the same shape, `xs := make([]In, 1); xs[0] ==
-  In{}` is false and `any(xs[0]).(In)` fails; the same for an array's
-  zero elements and a map miss. A zero struct built from a container's
-  minted storage type (`zeroStore`, `zeroInSlot` → `storeOwnerOf`)
-  carries the StructType of whichever interpreter minted that shape
-  first, while a literal carries the current one's, and `==` and `x.(T)`
-  compare StructType identity. Minted types are process-global
-  (store.go); StructTypes are per interpreter, since methods live on
-  them. Likely fix: resolve a minted type to the CURRENT interpreter's
-  StructType by signature (`structBySig`) where a container builds a
-  zero. Reaches embedders and tests, not the CLI or the tour (one
-  interpreter per process). Found in N-049, whose struct adoption
-  compares `storeT` for this reason.
-
 - **N-051** · raised `SESSION-STEM` · value medium · **[rel]** **[ux]**
   **Named results do not work.** `func f() (r int) { r = 3; return }`
   fails twice over: `r = 3` classifies as a shell command (`r: command
@@ -109,6 +92,24 @@ Earlier closures live in the session docs.
   Needs: result names bound in the function's scope (and known to the
   classifier as Go names), a bare `return` returning them, and a
   deferred closure's writes reaching the returned values. Found in N-048.
+
+- **N-052** · raised `SESSION-STEM` · value medium · **[rel]**
+  **Assigning to a field of a map entry silently does nothing.** `m :=
+  map[string]In{}; m["x"].X = 1` (and `m["x"].X++`, and a pointer
+  method `m["x"].Inc()`) runs without error and leaves `m` empty: the
+  place loads a copy of the entry (or a zero on a miss), writes the
+  copy, and drops it. Go refuses all three at compile time (`cannot
+  assign to struct field m["x"].X in map`). Likely fix: refuse a field
+  store or a pointer-method call whose place chain passes through a
+  `plMapEntry` holding a struct, with Go's message. Found in N-050.
+
+- **N-053** · raised `SESSION-STEM` · value low · **[rel]**
+  **Reslicing up to capacity is refused.** `xs := make([]int, 0, 4); xs
+  = xs[:2]` fails `slice bounds out of range [0:2] with length 0`; Go
+  bounds a slice expression's high index by `cap`, not `len`. When it
+  is fixed, `make([]P, 0, n)` must fill all `cap` slots with zero
+  structs, not only `len` (call.go's fill loop stops at the length), or
+  a reslice exposes nil structs. Found in N-050.
 
 ## Validate
 
@@ -185,6 +186,21 @@ Wanted, but not next.
 ## Closed
 
 Newest first. Earlier closures live in the session docs.
+
+- **N-050** · raised `2026-1202-1158-n049-array-aliasing-pointer-keys` · closed 2026-12-02, `SESSION-STEM`
+  **A second interpreter builds container zeros as its own struct.**
+  Storage owners stay process-wide; the zero is resolved where it is
+  built. A StructType records its interpreter's id (`home`, a number so
+  the global owner table cannot keep an interpreter alive), and
+  `Interp.structIn` maps a foreign owner to this interpreter's type by
+  signature, behind a one-entry cache. `zeroStore` takes the struct to
+  build (a TypeDesc's ST for make, `var`, array literals and field
+  zeros; `slotStruct` for a map miss, comma-ok and `clear`). `clear` on
+  a `[][N]P` now refills zero structs too (it left nil ones). Checked by
+  `TestASecondSessionBuildsItsOwnZeroStructs` (7 shapes, each run in a
+  session after one that minted the types) and a `clear` case; three
+  mutations each fail them; `map-miss-struct` and loop benchmarks within
+  noise.
 
 - **N-048** · raised `2026-1127-2051-n008-one-struct-type-per-shape` · closed 2026-12-02, `SESSION-STEM`
   **A struct in a `map[any]` key is one key per value.** `keyFor` now

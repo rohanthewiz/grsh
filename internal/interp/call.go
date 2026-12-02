@@ -1061,7 +1061,7 @@ func (in *Interp) goBuiltin(env *Env, name string, call *ast.CallExpr) ([]Value,
 					// zeroStore answers in the slot's minted type, and
 					// builds every struct in it fresh, which is the
 					// aliasing newZero exists to stop.
-					out.Index(i).Set(zeroStore(et))
+					out.Index(i).Set(zeroStore(et, d.ST))
 				}
 			}
 			return []Value{out.Interface()}, true, nil

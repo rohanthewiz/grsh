@@ -158,6 +158,13 @@ type P struct{ X int }
 s := []P{{1}, {2}}
 clear(s)
 fmt.Println(s[0].X, s[1].X)`, "0 0\n")
+	// An array-of-structs element clears to zero structs too, not to the
+	// nil pointers reflect's Clear leaves in the array (Go prints 0 0).
+	wantOut(t, `
+type P struct{ X int }
+s := [][2]P{{{1}, {2}}}
+clear(s)
+fmt.Println(s[0][0].X, s[0][1].X)`, "0 0\n")
 	// new(T) used to be refused for want of pointers; it is a pointer to
 	// a fresh zero T now (N-005, covered in pointer_test.go).
 	wantOut(t, `x := new(int); *x = 3; fmt.Println(*x)`, "3\n")

@@ -115,7 +115,7 @@ type place struct {
 	rv    reflect.Value // plElem: the element; plMapEntry: the map
 	key   reflect.Value // plMapEntry: the converted key
 	sv    *StructVal    // plField, snapshot form: the struct itself
-	st    *StructType   // plField, path form: the type idx is a field of
+	st    *StructType   // plField, path form: the type idx is a field of; plMapEntry: a miss's struct (zeroInSlotAs)
 	base  *place        // plField (path form), plArrElem: where the container lives
 	ptr   *Pointer      // plDeref: the pointer followed
 	node  ast.Node      // what the script wrote, for "cannot assign to" messages
@@ -170,7 +170,10 @@ func (pl *place) load() (Value, error) {
 	case plMapEntry:
 		out := pl.rv.MapIndex(pl.key)
 		if !out.IsValid() {
-			return zeroInSlot(pl.rv.Type().Elem()), nil
+			// pl.st is this interpreter's struct for the map's value
+			// slots, recorded by placeOf: a place has no interpreter of
+			// its own to resolve one with (N-050).
+			return zeroInSlotAs(pl.rv.Type().Elem(), pl.st), nil
 		}
 		return fromStore(out), nil
 	case plDeref:
@@ -1014,7 +1017,7 @@ func (in *Interp) placeOf(env *Env, e ast.Expr, forAddr bool) (place, error) {
 			if err != nil {
 				return place{}, in.wrapAt(t, err)
 			}
-			return place{kind: plMapEntry, rv: rv, key: kv, node: t}, nil
+			return place{kind: plMapEntry, rv: rv, key: kv, st: in.slotStruct(rv.Type().Elem()), node: t}, nil
 		}
 		v, err := in.indexValue(t, cur, idx)
 		if err != nil {

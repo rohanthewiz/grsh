@@ -163,11 +163,17 @@ func (in *Interp) clearBuiltin(env *Env, call *ast.CallExpr) ([]Value, error) {
 		// reflect.Value.Clear zeroes a slice's elements, which for a slot
 		// holding a script struct leaves a nil pointer; make() refuses to
 		// hand those out for the same reason, so the slot gets a fresh
-		// zero struct instead.
+		// zero struct instead -- and an array-of-structs slot an array of
+		// them, as make's fill does ([][2]P used to clear to nil structs
+		// that failed on the first field read).
+		//
+		// The zeros are this interpreter's struct, not the storage
+		// type's first owner (N-050, structIn).
 		rv.Clear()
-		if st := storeOwnerOf(rv.Type().Elem()); st != nil {
+		if et := rv.Type().Elem(); needsZeroFill(et) {
+			st := in.slotStruct(et)
 			for i := 0; i < rv.Len(); i++ {
-				rv.Index(i).Set(intoStore(st.newZero(), rv.Type().Elem()))
+				rv.Index(i).Set(zeroStore(et, st))
 			}
 		}
 	default:

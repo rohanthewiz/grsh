@@ -913,7 +913,7 @@ func (in *Interp) assignRHS(env *Env, as *ast.AssignStmt) ([]Value, error) {
 			if out.IsValid() {
 				return []Value{fromStore(out), true}, nil
 			}
-			return []Value{zeroInSlot(rv.Type().Elem()), false}, nil
+			return []Value{in.zeroInSlot(rv.Type().Elem()), false}, nil
 		}
 	}
 
@@ -1148,7 +1148,7 @@ func (in *Interp) indexValue(n *ast.IndexExpr, container, idx Value) (Value, err
 			// script struct that is Go's zero STRUCT -- not nil. The slot
 			// has no value to read a StructType off, so this works only
 			// because the element TYPE names one: see zeroInSlot.
-			return zeroInSlot(rv.Type().Elem()), nil
+			return in.zeroInSlot(rv.Type().Elem()), nil
 		}
 		return fromStore(out), nil
 	case reflect.Slice, reflect.Array, reflect.String:

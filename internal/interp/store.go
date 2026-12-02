@@ -408,6 +408,63 @@ func fromStore(rv reflect.Value) Value {
 	return rv.Interface()
 }
 
+// structIn resolves st -- typically a minted storage type's registered
+// owner -- to THIS interpreter's struct type of the same shape.
+//
+// WHY IT IS NEEDED (N-050). Minted storage types are process-wide and
+// interned by signature (storeTypes), so the owner storeOwnerOf reports
+// is whichever StructType minted that shape FIRST in the process. The
+// StructTypes themselves are per interpreter (structBySig), and == and
+// x.(T) compare StructType identity. So in every interpreter after the
+// first, a zero struct built from the owner -- make([]In, 1)[0], a map
+// miss, a zero array element -- carried a foreign type: `xs[0] == In{}`
+// was false and `any(xs[0]).(In)` failed. A struct literal was always
+// right, since it names the current interpreter's type directly.
+//
+// The fix is to resolve at the one moment a struct is BUILT from a
+// storage type. The owner tables stay process-wide on purpose: a
+// container's reflect.Type must be the same in every interpreter, or a
+// []P handed from one session to another (an embedder can) would stop
+// being a []P.
+//
+// One interpreter per process -- the CLI, each tour worker -- takes the
+// first return: the owner is its own. Otherwise the lookup is by
+// signature, and the storeT check makes sure the local type really is
+// stored in the same minted type. A shape this interpreter never
+// declared keeps the owner, which is still a correct struct -- just one
+// no literal here can be equal to, since none can name it.
+//
+// A foreign owner is remembered in a one-entry cache, so a loop that
+// misses in one map over and over -- every iteration resolving the same
+// owner -- pays two compares rather than a string-keyed lookup each time.
+// The answer cannot go stale: structBySig keeps the first declaration of
+// a shape for the interpreter's life, so once an owner resolves to a
+// local type it always resolves to that one. A miss (no local type yet)
+// is not cached, because a later declaration can still supply one.
+func (in *Interp) structIn(st *StructType) *StructType {
+	if st == nil || in == nil || st.home == in.id {
+		return st
+	}
+	if st == in.foreignOwner {
+		return in.foreignLocal
+	}
+	if mine := in.structBySig[st.sig]; mine != nil && mine.storeT == st.storeT {
+		in.foreignOwner, in.foreignLocal = st, mine
+		return mine
+	}
+	return st
+}
+
+// slotStruct is the struct type, resolved in this interpreter, that the
+// struct slots of storage type t hold: t's own owner, or for an array of
+// structs at any depth, its innermost element's. nil when t holds none.
+func (in *Interp) slotStruct(t reflect.Type) *StructType {
+	for t.Kind() == reflect.Array {
+		t = t.Elem()
+	}
+	return in.structIn(storeOwnerOf(t))
+}
+
 // zeroInSlot is reflect.Zero for a container's element type, repaired for
 // a script struct.
 //
@@ -415,12 +472,33 @@ func fromStore(rv reflect.Value) Value {
 // a NIL *StructVal — grsh's storage detail, not Go's zero struct — but
 // the type now names its struct, so the real zero is one lookup away. The
 // answer is unwrapped because it is going to the script, not to a slot.
-func zeroInSlot(t reflect.Type) Value {
-	if st := storeOwnerOf(t); st != nil {
+//
+// It is a method because the struct it builds must be this interpreter's
+// (structIn); zeroInSlotAs is the form for a caller holding the struct
+// type already.
+//
+// The bare-struct case -- every map miss on a map[K]P -- reads the owner
+// table once and resolves it directly, rather than going through
+// slotStruct and zeroInSlotAs, which would read it twice.
+func (in *Interp) zeroInSlot(t reflect.Type) Value {
+	if owner := storeOwnerOf(t); owner != nil {
+		return in.structIn(owner).newZero()
+	}
+	return zeroInSlotAs(t, in.slotStruct(t))
+}
+
+// zeroInSlotAs is zeroInSlot with the struct type supplied: st, when it is
+// stored in t's struct slots, is the type their zeros are built as (see
+// zeroStore). A nil st falls back to the storage type's registered owner.
+func zeroInSlotAs(t reflect.Type, st *StructType) Value {
+	if owner := storeOwnerOf(t); owner != nil {
+		if st == nil || st.storeT != t {
+			st = owner
+		}
 		return st.newZero()
 	}
 	// An array of structs misses to an array of zero structs.
-	return zeroStore(t).Interface()
+	return zeroStore(t, st).Interface()
 }
 
 // decodeMintedKey reads one map KEY as the script must see it: it

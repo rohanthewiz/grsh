@@ -180,7 +180,7 @@ func (d TypeDesc) Zero() Value {
 		return d.ST.newZero()
 	case d.RT.Kind() == reflect.Array:
 		// An array of structs zeroes to real structs (array.go).
-		return zeroStore(d.RT).Interface()
+		return zeroStore(d.RT, d.ST).Interface()
 	}
 	return reflect.Zero(d.RT).Interface()
 }

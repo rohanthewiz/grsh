@@ -130,7 +130,7 @@ func (in *Interp) arrayComposite(env *Env, d TypeDesc, n *ast.CompositeLit) (Val
 	out := reflect.New(d.RT).Elem()
 	// Start from the type's zero rather than reflect's: an unmentioned
 	// struct element must be a struct, not a nil (see zeroStore).
-	out.Set(zeroStore(d.RT))
+	out.Set(zeroStore(d.RT, d.ST))
 	elem := d.Elem()
 	pos := 0
 	seen := make(map[int]bool, len(n.Elts))
@@ -229,8 +229,20 @@ func copyArray(rv reflect.Value) reflect.Value {
 // It answers in STORAGE form -- a struct as its minted slot type -- so
 // the result can be Set into a container slot; TypeDesc.Zero and
 // zeroInSlot turn a bare struct back into the *StructVal a script holds.
-func zeroStore(t reflect.Type) reflect.Value {
-	if st := storeOwnerOf(t); st != nil {
+//
+// st is the struct type the zeros are built as, and it is what keeps a
+// second interpreter in one process from building the FIRST one's struct
+// (N-050; see structIn). Callers holding a TypeDesc pass its ST, which
+// typeOf resolved in the current interpreter; callers holding only a
+// storage type pass in.slotStruct(t). It is used only where it is stored
+// in the slot's own minted type -- anything else, nil included, falls
+// back to the type's registered owner, which is what zeroStore built
+// before st existed.
+func zeroStore(t reflect.Type, st *StructType) reflect.Value {
+	if owner := storeOwnerOf(t); owner != nil {
+		if st == nil || st.storeT != t {
+			st = owner
+		}
 		return intoStore(st.newZero(), t)
 	}
 	if t.Kind() != reflect.Array || !arrayHoldsStructs(t) {
@@ -238,7 +250,7 @@ func zeroStore(t reflect.Type) reflect.Value {
 	}
 	out := reflect.New(t).Elem()
 	for i := 0; i < t.Len(); i++ {
-		out.Index(i).Set(zeroStore(t.Elem()))
+		out.Index(i).Set(zeroStore(t.Elem(), st))
 	}
 	return out
 }

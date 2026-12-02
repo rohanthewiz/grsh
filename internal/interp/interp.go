@@ -9,6 +9,7 @@ import (
 	"go/token"
 	"reflect"
 	"strings"
+	"sync/atomic"
 
 	"github.com/rohanthewiz/grsh/internal/shellexec"
 	"github.com/rohanthewiz/grsh/internal/shellparse"
@@ -95,6 +96,16 @@ type Interp struct {
 	// in a session's world, and two sessions sharing a *StructType would
 	// tie together state that has no business being shared.
 	structBySig map[string]*StructType
+	// id tells this interpreter's StructTypes from another's (see
+	// StructType.home and structIn). A number rather than a pointer
+	// back to the Interp, because the process-wide owner tables in
+	// store.go keep the first StructType of every shape alive forever,
+	// and a pointer there would keep its whole interpreter alive too.
+	id uint64
+	// foreignOwner -> foreignLocal is structIn's one-entry cache: the last
+	// storage owner from ANOTHER interpreter that resolved to this one's
+	// struct of the same shape.
+	foreignOwner, foreignLocal *StructType
 	// declaring is the struct type whose fields are being resolved right
 	// now, if any, so a field of type *Name (or []*Name, map[K]*Name)
 	// can point at the struct it is a field of -- `type Node struct {
@@ -360,8 +371,13 @@ func New(sh *shellexec.State, stdio shellexec.Stdio, builtinFns map[string]any) 
 	for k, v := range builtinFns {
 		g.Define(k, v)
 	}
-	return &Interp{sh: sh, stdio: stdio, globals: g}
+	return &Interp{sh: sh, stdio: stdio, globals: g, id: interpIDs.Add(1)}
 }
+
+// interpIDs numbers interpreters from 1, so the zero StructType.home --
+// a StructType built outside buildStructType, as some tests do -- never
+// matches a live interpreter and always takes structIn's lookup.
+var interpIDs atomic.Uint64
 
 // AddTab appends shell fragments to the side table, returning the base
 // index they were registered at (transform emits absolute indices).

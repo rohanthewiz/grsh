@@ -65,6 +65,13 @@ type StructType struct {
 	storeT reflect.Type
 	keyT   reflect.Type
 
+	// home is the id of the interpreter that built this type. Minted
+	// storage types are process-wide but StructTypes are per interpreter,
+	// so a storage type's registered owner (storeOwnerOf) may belong to
+	// another interpreter in the same process; structIn uses home to
+	// tell, with one compare in the common case of one interpreter.
+	home uint64
+
 	// noCmp names the field that makes this type incomparable, or is nil
 	// when == is allowed. Go decides comparability from the STATIC field
 	// types, and so does this: the verdict is computed once at
@@ -1625,7 +1632,7 @@ func (in *Interp) declareType(env *Env, ts *ast.TypeSpec) error {
 // for a declaration (declareType) and an anonymous struct type alike
 // (anonStruct). Everything but binding the name is here.
 func (in *Interp) buildStructType(env *Env, name string, st *ast.StructType) (*StructType, error) {
-	t := &StructType{Name: name, Index: map[string]int{}}
+	t := &StructType{Name: name, Index: map[string]int{}, home: in.id}
 	// While the fields resolve, *Name means this struct (see typeOf). The
 	// previous value is restored, not cleared: a field may be an
 	// anonymous struct, which builds a type of its own in the middle of
