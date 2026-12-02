@@ -587,6 +587,11 @@ an argument, an operand, a condition. A function whose parameters take
 the error explicitly, `must(readFile(p))` for `func must(s string, err
 error)`, receives it instead (see Functions).
 
+Only a result the function *declares* as `error` is dropped. `x :=
+pair()` for `func pair() (int, *P)` is refused as Go refuses it,
+`assignment mismatch: 1 variable but pair returns 2 values`, even when
+the `*P` is nil. Count mismatches use Go's wording throughout.
+
 The exception is `$(...)` capture — see next section.
 
 ---

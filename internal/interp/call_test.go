@@ -29,10 +29,10 @@ fmt.Println(add(1, 2, 3))`, "6\n")
 func TestClosureWithNoReturnHasNoValue(t *testing.T) {
 	wantOut(t, `f := func() { fmt.Println("side effect") }
 f()`, "side effect\n")
-	// The assignment path reports it as a value-count mismatch...
+	// The assignment path reports it in Go's words (N-055)...
 	wantErr(t, `f := func() { }
 x := f()
-_ = x`, "assignment mismatch: 1 variables but 0 values")
+_ = x`, "f() (no value) used as value")
 	// ...and an expression context as an absent value.
 	wantErr(t, `f := func() { }
 fmt.Println(f())`, "expression has no value")

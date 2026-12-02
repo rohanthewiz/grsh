@@ -837,7 +837,7 @@ func (in *Interp) assign(env *Env, as *ast.AssignStmt) error {
 		return err
 	}
 	if len(vals) != len(as.Lhs) {
-		return in.errAt(as, fmt.Sprintf("assignment mismatch: %d variables but %d values", len(as.Lhs), len(vals)))
+		return in.assignMismatch(as, len(vals))
 	}
 	for i, lhs := range as.Lhs {
 		if as.Tok == token.DEFINE {
@@ -889,8 +889,10 @@ func (in *Interp) assignRHS(env *Env, as *ast.AssignStmt) ([]Value, error) {
 	rhs := as.Rhs[0]
 
 	// Single-target type assertion: failure is an error, and the ok value
-	// must not leak into the assignment.
-	if _, isAssert := rhs.(*ast.TypeAssertExpr); isAssert && len(as.Lhs) == 1 {
+	// must not leak into the assignment. Unparen'd because evalExpr sees
+	// through parentheses: `x := (v.(int))` used to reach the general
+	// path below as two values and fail as a count mismatch.
+	if _, isAssert := ast.Unparen(rhs).(*ast.TypeAssertExpr); isAssert && len(as.Lhs) == 1 {
 		v, err := in.eval1(env, rhs)
 		if err != nil {
 			return nil, err
@@ -934,19 +936,87 @@ func (in *Interp) assignRHS(env *Env, as *ast.AssignStmt) ([]Value, error) {
 		return vals, nil
 	}
 	if len(vals) == len(as.Lhs)+1 {
-		last := vals[len(vals)-1]
 		if isCaptureCall(rhs) {
 			// $(...) in single-value context never aborts; check status().
 			return vals[:len(vals)-1], nil
 		}
-		if lastErr, ok := last.(error); ok || last == nil {
-			if ok && lastErr != nil {
-				return nil, in.wrapAt(rhs, lastErr)
+		// One value too many is the error-return convention's shape only
+		// when the call DECLARES its last result `error` (N-055). This
+		// used to be read off the value -- an error or a nil -- and a nil
+		// error and a nil *P arrive as the same untyped nil, so `x :=
+		// pair()` for `func pair() (int, *P)` bound 7 and silently dropped
+		// the pointer where Go refuses. g's signature says which it is;
+		// see Interp.lastSig.
+		//
+		// Read straight after evaluating rhs: the next call to return
+		// replaces it. Only a call can be here -- a type assertion, the
+		// one other multi-valued kind, yields 2 values and is answered
+		// above for one target -- and every call with 2+ results apart
+		// from $(...) records its signature, so a fresh sig is always in
+		// hand. There is deliberately no fall-back to judging the value:
+		// that would let `x := g()` and `upper(g())` (singleOf, which
+		// reads the same field) disagree about the same g.
+		if in.lastSig.errLast() {
+			last := vals[len(vals)-1]
+			// A typed nil that implements error is a live error here, as
+			// it is to the statement-position abort; see isNil.
+			if lastErr, ok := last.(error); ok || last == nil {
+				if ok && lastErr != nil {
+					return nil, in.wrapAt(rhs, lastErr)
+				}
+				return vals[:len(vals)-1], nil
 			}
-			return vals[:len(vals)-1], nil
 		}
 	}
+	// Any other count is the caller's mismatch (assignMismatch).
 	return vals, nil
+}
+
+// assignMismatch reports n values that do not fit as's targets, in Go's
+// words, so the message a script gets is the one `go build` gives:
+//
+//	x := pair()        assignment mismatch: 1 variable but pair returns 2 values
+//	a, b := 1, 2, 3    assignment mismatch: 2 variables but 3 values
+//	x := none()        none() (no value) used as value
+//
+// Go names the callee without its parentheses in the first form, and the
+// whole call in the third; both are kept. It is placed at the right side,
+// as Go places it: the targets are not what is wrong.
+func (in *Interp) assignMismatch(as *ast.AssignStmt, n int) error {
+	vars := countOf(len(as.Lhs), "variable")
+	if len(as.Rhs) == 1 {
+		if c, ok := ast.Unparen(as.Rhs[0]).(*ast.CallExpr); ok {
+			if n == 0 {
+				return in.errAt(c, callText(c)+" (no value) used as value")
+			}
+			return in.errAt(as.Rhs[0], fmt.Sprintf("assignment mismatch: %s but %s returns %s",
+				vars, calleeText(c), countOf(n, "value")))
+		}
+	}
+	return in.errAt(as.Rhs[0], fmt.Sprintf("assignment mismatch: %s but %s", vars, countOf(n, "value")))
+}
+
+// calleeText names a call's function for assignMismatch. The rewrites the
+// source went through before parsing are spelled back as the script wrote
+// them: `$(...)` reaches the AST as `__capture(...)`. A function literal
+// is named as one -- exprText has no rendering for it, and Go's own,
+// `func() (int, *P) {…}`, would need the type printer exprText avoids.
+func calleeText(c *ast.CallExpr) string {
+	if isCaptureCall(c) {
+		return "$(...)"
+	}
+	if _, ok := c.Fun.(*ast.FuncLit); ok {
+		return "func literal"
+	}
+	return exprText(c.Fun)
+}
+
+// countOf is "1 variable", "2 variables": Go's measure().
+func countOf(n int, unit string) string {
+	if n != 1 {
+		unit += "s"
+	}
+	return fmt.Sprintf("%d %s", n, unit)
 }
 
 func isCaptureCall(e ast.Expr) bool {

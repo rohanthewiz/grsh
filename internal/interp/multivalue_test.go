@@ -220,3 +220,86 @@ func TestThreeResultsWithAnErrorAreRefused(t *testing.T) {
 	mvErr(t, `three := func() (int, string, error) { return 1, "x", nil }
 fmt.Println(three())`, "multiple-value three() (value of type (int, string, error)) in single-value context")
 }
+
+// ---- assignment: the same declared-results question (N-055) ----
+
+// `x := g()` drops g's last result only when g DECLARES it error. A nil
+// *P is not a nil error, though the two arrive as the same untyped nil:
+// Go refuses, in these words, and so does grsh -- for a script function,
+// a method, and a registry function alike. It used to bind 7.
+func TestAssignReadsTheDeclaredResultsNotTheValues(t *testing.T) {
+	mvErr(t, `type P struct{ N int }
+pair := func() (int, *P) { return 7, nil }
+x := pair()
+fmt.Println(x)`, "assignment mismatch: 1 variable but pair returns 2 values")
+	// A method, spelled as the transform spells `func (T) pair()`.
+	mvErr(t, `type P struct{ N int }
+type T struct{}
+__m_T_pair := func(T) (int, *P) { return 7, nil }
+var t T
+x := t.pair()
+fmt.Println(x)`, "assignment mismatch: 1 variable but t.pair returns 2 values")
+	// A registry (T, bool): the bool is no error either, nil or not.
+	mvErr(t, `x := strings.CutPrefix("ab", "a")
+fmt.Println(x)`, "assignment mismatch: 1 variable but strings.CutPrefix returns 2 values")
+	// `=` is held to it as `:=` is.
+	mvErr(t, `type P struct{ N int }
+pair := func() (int, *P) { return 7, nil }
+x := 0
+x = pair()`, "assignment mismatch: 1 variable but pair returns 2 values")
+}
+
+// The convention itself is unchanged: a declared error is dropped when
+// nil and aborts when not, for one target and for several, from a script
+// function and a registry one.
+func TestAssignStillAppliesTheErrorConvention(t *testing.T) {
+	mvOut(t, `x := mayFail(false)
+get := func() (int, string, error) { return 1, "a", nil }
+a, b := get()
+fmt.Println(x, a, b)`, "ok 1 a\n")
+	mvErr(t, `x := mayFail(true)
+fmt.Println("still here")`, "it failed")
+	mvErr(t, `get := func() (int, string, error) { return 0, "", errFor("script failed") }
+a, b := get()
+fmt.Println("still here")`, "script failed")
+}
+
+// The signature read is g's own, not that of a (T, error) call g made on
+// the way -- including a deferred one, which returns after g's return
+// statement ran. Had that been read, pair() would have passed as a
+// (T, error) with a nil error and bound 7.
+func TestAssignIsNotFooledByCallsInsideG(t *testing.T) {
+	mvErr(t, `type P struct{ N int }
+pair := func() (int, *P) {
+	defer func() { _, _ = strconv.Atoi("1") }()
+	_ = mayFail(false)
+	return 7, nil
+}
+x := pair()`, "assignment mismatch: 1 variable but pair returns 2 values")
+}
+
+// Every mismatch in Go's words: the call form, the list form, a call with
+// no result, and a function literal, which exprText cannot spell. The
+// $(...) spelling needs the transform, so it is pinned in the runner's
+// TestErrorPositions instead.
+func TestAssignMismatchIsGosMessage(t *testing.T) {
+	mvErr(t, `one := func() int { return 1 }
+a, b := one()`, "assignment mismatch: 2 variables but one returns 1 value")
+	mvErr(t, `a, b := 1, 2, 3`, "assignment mismatch: 2 variables but 3 values")
+	mvErr(t, `a, b := 1`, "assignment mismatch: 2 variables but 1 value")
+	mvErr(t, `none := func() {}
+a, b := none()`, "none() (no value) used as value")
+	mvErr(t, `type P struct{ N int }
+x := func() (int, *P) { return 1, nil }()`, "assignment mismatch: 1 variable but func literal returns 2 values")
+}
+
+// A parenthesised type assertion is the single-target assertion it
+// wraps: its ok value does not leak into the count, and a failure is the
+// assertion's error. It used to fail as `1 variables but 2 values`.
+func TestAssignParenthesisedTypeAssertion(t *testing.T) {
+	mvOut(t, `var v any = 3
+x := (v.(int))
+fmt.Println(x)`, "3\n")
+	mvErr(t, `var v any = "s"
+x := (v.(int))`, "type assertion failed")
+}

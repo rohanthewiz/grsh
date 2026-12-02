@@ -59,6 +59,21 @@ func TestErrorPositions(t *testing.T) {
 			"echo one\nwriteFile(\"no-such-dir/f.txt\", \"x\")\nfmt.Println(\"never reached\")\n",
 			"err.grsh:2", "no such file or directory",
 		},
+		{
+			// A trailing nil that is not a DECLARED error is not dropped
+			// (N-055): Go's message, at Go's column -- the right side,
+			// not the targets -- for a real method declaration.
+			"assignment count from a declared non-error result",
+			"type P struct{ N int }\ntype T struct{}\nfunc (r T) pair() (int, *P) { return 7, nil }\nvar t T\nx := t.pair()\nfmt.Println(x)\n",
+			"err.grsh:5:6", "assignment mismatch: 1 variable but t.pair returns 2 values",
+		},
+		{
+			// $(...) is named as the script wrote it, not as the
+			// transform's __capture(n).
+			"assignment count from a capture",
+			"a, b, c := $(true)\n",
+			"err.grsh:1", "assignment mismatch: 3 variables but $(...) returns 2 values",
+		},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
