@@ -412,7 +412,12 @@ captures buffer output.
   label that is not on an enclosing statement, are errors.
 - Functions: `func name(...)` at top level (hoisted — forward references
   and recursion work), closures via `f := func(...)`, variadic parameters,
-  multiple returns
+  multiple returns, and named results (`func f() (n int, err error)`):
+  a bare `return` returns them, and a deferred closure can change them
+  after a `return` -- so `defer func() { if e := recover(); e != nil {
+  err = ... } }()` works as in Go. A call's several results do not
+  spread into another call's arguments yet: write `a, b := f()` first,
+  not `g(f())`.
 - Builtin functions: `len`, `cap`, `append`, `make`, `delete`, `copy`
   (including Go's `copy(bytes, "string")`),
   `min`, `max`, `clear`, `print`/`println` (to stderr, as in Go)

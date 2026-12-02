@@ -406,22 +406,45 @@ func (c *Classifier) trackGoLine(text string) {
 				break
 			}
 		case token.FUNC:
-			// `func name(` → add name; add all idents in the param list
-			// (over-approx: includes type names, harmless for rule 6a).
+			// `func name(` → add name; then every ident inside EVERY
+			// parenthesised group of the header -- receiver, parameters
+			// and results -- up to the body's `{` (over-approx: includes
+			// type names, harmless for rule 6a).
+			//
+			// Only the first group used to be read, which missed two
+			// kinds of name a body assigns to: a method's parameters (its
+			// first group is the receiver), so `f = f * 2` inside
+			// `func (p *P) Scale(f int)` ran as the shell command `f`;
+			// and named results, `func f() (n int, err error)`, so `err =
+			// e` did the same (N-051).
+			//
+			// Idents OUTSIDE the parens are not added: after a receiver
+			// that is the method's name, and after the parameters a bare
+			// result type (`int`, `error`). A method name is no Go
+			// variable, and adding it would let it shadow a shell command
+			// of the same name at the start of a line.
 			b := k + 1
 			if b < len(toks) && toks[b].tok == token.IDENT {
 				c.scope.Add(toks[b].lit)
 				b++
 			}
-			if b < len(toks) && toks[b].tok == token.LPAREN {
-				depth := 1
-				for b++; b < len(toks) && depth > 0; b++ {
-					switch toks[b].tok {
-					case token.LPAREN:
-						depth++
-					case token.RPAREN:
-						depth--
-					case token.IDENT:
+			depth := 0
+		header:
+			for ; b < len(toks); b++ {
+				switch toks[b].tok {
+				case token.LPAREN:
+					depth++
+				case token.RPAREN:
+					depth--
+				case token.LBRACE:
+					// The body opens at paren depth 0; a `{` inside the
+					// parens is a struct or interface type in a parameter
+					// and is stepped over like any other type token.
+					if depth == 0 {
+						break header
+					}
+				case token.IDENT:
+					if depth > 0 {
 						c.scope.Add(toks[b].lit)
 					}
 				}

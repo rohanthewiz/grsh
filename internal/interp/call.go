@@ -489,8 +489,24 @@ func (in *Interp) callClosure(call ast.Node, cl *Closure, args []Value) ([]Value
 		}()
 	}
 
+	// Named results are variables of the function's own scope, at their
+	// zero values, before the body runs (N-051). nil for every function
+	// whose results are unnamed, which then pays this one check.
+	var results *namedResults
+	if ni := cl.namedResultList(); ni != nil {
+		results = in.bindResults(cl, ni, scope)
+	}
+
 	in.pushFrame()
 	ctl, err := in.evalStmt(scope, cl.Fn.Body)
+	// `return a, b` ASSIGNS the named results, and does so before the
+	// deferred calls run -- which is what lets a deferred closure read
+	// and change what the function returns.
+	if results != nil && err == nil && ctl.kind == ctlReturn && len(ctl.vals) > 0 {
+		if aerr := results.assign(ctl.vals); aerr != nil {
+			err = in.wrapAt(in.lastReturn, aerr)
+		}
+	}
 	recovered, err := in.popFrame(err)
 	if err != nil {
 		// Attach the script-level call chain ONCE, instead of having every
@@ -529,13 +545,22 @@ func (in *Interp) callClosure(call ast.Node, cl *Closure, args []Value) ([]Value
 		}
 		return nil, err
 	}
+	// With named results the function returns whatever they hold NOW --
+	// after the deferred calls, so a deferred `err = ...` (Go's
+	// recover-into-err idiom) is what the caller gets. That holds for a
+	// bare `return`, a `return a, b` (assigned above), a recovered panic,
+	// and a body that ends without a return.
+	if results != nil {
+		return results.read(), nil
+	}
 	if ctl.kind == ctlReturn {
 		return ctl.vals, nil
 	}
 	// A function whose panic was recovered returns its results' zero
-	// values, as Go's does (grsh has no named results to have been set
-	// before the panic). Without this `x := f()` after a recovered panic
-	// in f fails with "expression has no value".
+	// values, as Go's does. (A function with NAMED results returned
+	// above, with whatever they had been set to before the panic.)
+	// Without this `x := f()` after a recovered panic in f fails with
+	// "expression has no value".
 	if recovered {
 		return in.zeroResults(cl), nil
 	}
@@ -570,30 +595,114 @@ func (in *Interp) paramTypes(cl *Closure) []param {
 			continue
 		}
 		d, err := in.typeOf(cl.Env, ps[i].texpr)
-		if err != nil || d.RT == nil {
+		if err != nil {
 			continue
 		}
-		if d.IsStruct() {
-			ps[i].typ = d.ST.desc
-			continue
-		}
-		// A pointer parameter is checked and never converted (see
-		// coercePointer), so typing it costs none of the aliasing a
-		// container conversion would: f(&q) into a *P parameter is
-		// refused, and the callee shares the caller's variable as Go's
-		// does. It is also what types a method's pointer receiver.
-		if d.RT == pointerType {
-			ps[i].typ = &d
-			continue
-		}
-		switch d.RT.Kind() {
-		case reflect.Interface, reflect.Slice, reflect.Map, reflect.Array,
-			reflect.Func, reflect.Chan, reflect.Pointer, reflect.Struct:
-			continue
-		}
-		ps[i].typ = &d
+		ps[i].typ = bindingType(d)
 	}
 	return ps
+}
+
+// bindingType is the declared type a parameter -- or a named result --
+// binding keeps, given what its type expression resolved to; nil leaves
+// the binding dynamically typed. The rule is paramTypes' and is shared so
+// a result is held to exactly what a parameter of the same type would be.
+func bindingType(d TypeDesc) *TypeDesc {
+	if d.RT == nil {
+		return nil
+	}
+	if d.IsStruct() {
+		return d.ST.desc
+	}
+	// A pointer parameter is checked and never converted (see
+	// coercePointer), so typing it costs none of the aliasing a
+	// container conversion would: f(&q) into a *P parameter is
+	// refused, and the callee shares the caller's variable as Go's
+	// does. It is also what types a method's pointer receiver.
+	if d.RT == pointerType {
+		return &d
+	}
+	switch d.RT.Kind() {
+	case reflect.Interface, reflect.Slice, reflect.Map, reflect.Array,
+		reflect.Func, reflect.Chan, reflect.Pointer, reflect.Struct:
+		return nil
+	}
+	return &d
+}
+
+// namedResults is one call's named result variables: the scope they are
+// bound in, and a value per slot for the blank ones (`_`), which have no
+// binding to hold them.
+type namedResults struct {
+	params []param
+	scope  *Env
+	blanks []Value // indexed like params; set only at `_` slots
+}
+
+// bindResults defines cl's named results in scope at fresh zero values of
+// their declared types and returns the call's handle on them.
+//
+// The binding is TYPED by the same rule as a parameter (bindingType), so
+// `n = "s"` into an `(n int)` result is refused, as Go refuses it. The
+// zero is built per call -- a struct result must not be shared between
+// calls -- from the full descriptor, which is resolved once per closure
+// and kept, as paramTypes keeps a parameter's. A result type that does
+// not resolve leaves that result untyped and nil.
+func (in *Interp) bindResults(cl *Closure, ni *namedInfo, scope *Env) *namedResults {
+	rs := ni.params
+	if ni.descs == nil {
+		ni.descs = make([]TypeDesc, len(rs))
+		for i := range rs {
+			if d, err := in.typeOf(cl.Env, rs[i].texpr); err == nil {
+				ni.descs[i] = d
+			}
+		}
+	}
+	nr := &namedResults{params: rs, scope: scope}
+	for i := range rs {
+		d := ni.descs[i]
+		zero := d.Zero()
+		if rs[i].name == "_" {
+			if nr.blanks == nil {
+				nr.blanks = make([]Value, len(rs))
+			}
+			nr.blanks[i] = zero
+			continue
+		}
+		scope.DefineTyped(rs[i].name, zero, bindingType(d))
+	}
+	return nr
+}
+
+// assign stores a `return`'s values into the named results, through each
+// binding's declared type.
+func (nr *namedResults) assign(vals []Value) error {
+	if len(vals) != len(nr.params) {
+		return serr.New(fmt.Sprintf("wrong number of return values (have %d, want %d)", len(vals), len(nr.params)))
+	}
+	for i, p := range nr.params {
+		if p.name == "_" {
+			nr.blanks[i] = vals[i]
+			continue
+		}
+		if _, err := nr.scope.Assign(p.name, vals[i]); err != nil {
+			return serr.Wrap(err, "result", p.name)
+		}
+	}
+	return nil
+}
+
+// read returns the named results' current values, in order.
+func (nr *namedResults) read() []Value {
+	out := make([]Value, len(nr.params))
+	for i, p := range nr.params {
+		if p.name == "_" {
+			out[i] = nr.blanks[i]
+			continue
+		}
+		out[i], _ = nr.scope.Get(p.name)
+	}
+	return out
 }
 
 // zeroResults returns one zero value per declared result of cl, or nil

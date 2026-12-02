@@ -106,6 +106,11 @@ type Interp struct {
 	// storage owner from ANOTHER interpreter that resolved to this one's
 	// struct of the same shape.
 	foreignOwner, foreignLocal *StructType
+	// lastReturn is the return statement that most recently ran, so an
+	// error assigning its values to named results (N-051) is positioned
+	// at the return rather than nowhere. One store per return; read only
+	// on that error path.
+	lastReturn *ast.ReturnStmt
 	// declaring is the struct type whose fields are being resolved right
 	// now, if any, so a field of type *Name (or []*Name, map[K]*Name)
 	// can point at the struct it is a field of -- `type Node struct {
@@ -289,6 +294,25 @@ type Closure struct {
 	params      []param
 	paramsReady bool
 	typesReady  bool // params[i].typ resolved; see Interp.paramTypes
+
+	resultsReady bool // named set; see namedResultList
+
+	// named is Fn's NAMED results (Go names all or none), built on the
+	// first call; nil when they are unnamed or absent, which is what
+	// lets callClosure skip the named-result work with one nil check.
+	// One pointer rather than the two slices inline, because a closure
+	// is allocated per evaluation of its literal: inline they took
+	// Closure from the 80-byte size class to 128, +48 B on every
+	// `func(...){...}` a loop body builds.
+	named *namedInfo
+}
+
+// namedInfo is a closure's named results: the flattened slots, and each
+// slot's full declared type, resolved on the first call for building
+// that call's zero values (see Interp.bindResults).
+type namedInfo struct {
+	params []param
+	descs  []TypeDesc
 }
 
 // paramList returns the closure's flattened parameters, building them on
@@ -300,6 +324,18 @@ func (c *Closure) paramList() []param {
 		c.paramsReady = true
 	}
 	return c.params
+}
+
+// namedResultList returns the closure's named results, or nil when they
+// are unnamed or absent. Built on first use.
+func (c *Closure) namedResultList() *namedInfo {
+	if !c.resultsReady {
+		c.resultsReady = true
+		if res := c.Fn.Type.Results; res != nil && len(res.List) > 0 && len(res.List[0].Names) > 0 {
+			c.named = &namedInfo{params: flattenParams(res)}
+		}
+	}
+	return c.named
 }
 
 // enter makes s the source positions are resolved against, returning the
@@ -739,6 +775,10 @@ func (in *Interp) evalStmt(env *Env, st ast.Stmt) (control, error) {
 				vals = append(vals, v)
 			}
 		}
+		// Recorded AFTER the results are evaluated, so a call inside
+		// them (`return g()`) cannot leave its own return here. Read only
+		// by callClosure, to position a failed named-result assignment.
+		in.lastReturn = n
 		return control{kind: ctlReturn, vals: vals}, nil
 
 	case *ast.DeclStmt:

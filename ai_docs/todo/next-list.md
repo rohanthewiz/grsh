@@ -32,7 +32,7 @@ Earlier closures live in the session docs.
   performance, **[ux]** usability — so the list reads by concern as well
   as by ID.
 
-**Next ID: N-054**
+**Next ID: N-055**
 
 ## Open
 
@@ -80,19 +80,6 @@ Earlier closures live in the session docs.
   either, and each is a storage change across every container or key
   site.
 
-- **N-051** · raised `2026-1202-1311-n048-n050-iface-struct-keys-second-session-zeros` · value medium · **[rel]** **[ux]**
-  **Named results do not work.** `func f() (r int) { r = 3; return }`
-  fails twice over: `r = 3` classifies as a shell command (`r: command
-  not found`) and the bare `return` then reports `expression has no
-  value`; a closure assigning `r` (`defer func() { r = 2 }()`) says
-  `undefined: r (use := to declare)`. So Go's recover-into-err idiom,
-  `defer func() { if e := recover(); e != nil { err = ... } }()`, cannot
-  be written. LANGUAGE.md's "Not supported yet" does not list them, and
-  `callClosure`'s recover path assumes "grsh has no named results".
-  Needs: result names bound in the function's scope (and known to the
-  classifier as Go names), a bare `return` returning them, and a
-  deferred closure's writes reaching the returned values. Found in N-048.
-
 - **N-052** · raised `2026-1202-1311-n048-n050-iface-struct-keys-second-session-zeros` · value medium · **[rel]**
   **Assigning to a field of a map entry silently does nothing.** `m :=
   map[string]In{}; m["x"].X = 1` (and `m["x"].X++`, and a pointer
@@ -110,6 +97,15 @@ Earlier closures live in the session docs.
   is fixed, `make([]P, 0, n)` must fill all `cap` slots with zero
   structs, not only `len` (call.go's fill loop stops at the length), or
   a reslice exposes nil structs. Found in N-050.
+
+- **N-054** · raised `SESSION-STEM` · value medium · **[rel]**
+  **A multi-value call does not spread into another call's arguments.**
+  `func two() (int, int)`; `fmt.Println(two())` prints `1` -- the
+  second result is silently dropped -- and `add(two())` into `func
+  add(a, b int)` fails `add expects 2 argument(s), got 1`. Go passes all
+  of g's results when `f(g())` is g's only argument. Both script and
+  registry callees need it. LANGUAGE.md (Functions) says to write `a, b
+  := f()` first until then. Found in N-051.
 
 ## Validate
 
@@ -186,6 +182,21 @@ Wanted, but not next.
 ## Closed
 
 Newest first. Earlier closures live in the session docs.
+
+- **N-051** · raised `2026-1202-1311-n048-n050-iface-struct-keys-second-session-zeros` · closed 2026-12-02, `SESSION-STEM`
+  **Named results work.** The classifier now records every ident in a
+  func header's parenthesised groups up to the body (receiver,
+  parameters, results) -- which also fixes a METHOD's parameters, whose
+  assignments (`f = f * 2`) ran as shell commands. `callClosure` binds
+  named results at fresh typed zeros (`bindResults`, parameters' typing
+  rule via `bindingType`), assigns a `return`'s values before the
+  deferred calls run, and returns what the results hold afterwards, so
+  a deferred `err = ...` after `recover()` reaches the caller. A wrong
+  type or count is positioned at the return. Checked by 13 programs
+  against `go run`, 3 error cases and 10 classifier cases (5 fail on
+  the old rule); two mutations fail them; FuzzClassifyFile and
+  FuzzSessionEvalGoOnly 30 s clean; call benchmarks within noise, bytes
+  and allocations unchanged.
 
 - **N-050** · raised `2026-1202-1158-n049-array-aliasing-pointer-keys` · closed 2026-12-02, `2026-1202-1311-n048-n050-iface-struct-keys-second-session-zeros`
   **A second interpreter builds container zeros as its own struct.**
