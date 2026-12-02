@@ -415,11 +415,21 @@ captures buffer output.
   multiple returns, and named results (`func f() (n int, err error)`):
   a bare `return` returns them, and a deferred closure can change them
   after a `return` -- so `defer func() { if e := recover(); e != nil {
-  err = ... } }()` works as in Go. As an argument, `g(f())`, a
-  multi-value `f()` passes only its FIRST result -- the
-  `lines(readFile(p))` idiom -- where Go passes them all, and a trailing
-  error there is not checked (unlike `x := f()`, below). Write `a, b :=
-  f()` to get every result. Which rule grsh should follow is open.
+  err = ... } }()` works as in Go. A multi-value `f()` as the only
+  argument, `g(f())`, passes all of f's results, as in Go
+  (`add(two())`, `fmt.Println(two())`), unless f's last result is an
+  `error` and g does not declare exactly f's results. Then g gets f's
+  value, and a non-nil error aborts, as `x := f()` does (below). That
+  keeps the `lines(readFile(p))` and `fmt.Println(json.Parse(...))`
+  idioms, where Go would refuse the first and print a trailing `<nil>`
+  in the second. A g that declares the error, such as `func must(s
+  string, err error) string`, gets it: `must(readFile(p))`.
+  Anywhere else one value is wanted (an operand, a condition, a builtin's
+  argument), a `(T, error)` call gives T or aborts, and any other
+  multi-value call is refused with Go's `multiple-value f() (value of
+  type (int, int)) in single-value context`. Builtins (`len`, `min`,
+  `println`, ...) never spread. Write `a, b := f()` to get every result
+  by name.
 - Builtin functions: `len`, `cap`, `append`, `make`, `delete`, `copy`
   (including Go's `copy(bytes, "string")`),
   `min`, `max`, `clear`, `print`/`println` (to stderr, as in Go)
@@ -568,7 +578,14 @@ Calls returning `(T, error)` follow Go-with-teeth rules:
 ```
 data := os.ReadFile("cfg.json")     // error non-nil → script aborts (with position)
 data, err := os.ReadFile("cfg.json") // you own the error
+ls := lines(readFile("cfg.json"))   // as an argument too: aborts on error
+os.ReadFile("cfg.json")             // and as a statement
 ```
+
+The convention holds wherever a `(T, error)` call stands for one value:
+an argument, an operand, a condition. A function whose parameters take
+the error explicitly, `must(readFile(p))` for `func must(s string, err
+error)`, receives it instead (see Functions).
 
 The exception is `$(...)` capture — see next section.
 

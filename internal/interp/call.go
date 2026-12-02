@@ -442,7 +442,8 @@ func (in *Interp) callValue(env *Env, call *ast.CallExpr, fn Value, name string)
 	if call.Ellipsis.IsValid() {
 		return nil, in.errAt(call, "spread calls (xs...) are not supported yet")
 	}
-	args, err := in.evalArgs(env, call)
+	// f(g()) passes all of g's results when f can take them (multivalue.go).
+	args, err := in.evalArgsFor(env, call, fn, 0, name)
 	if err != nil {
 		return nil, err
 	}
@@ -462,7 +463,13 @@ func (in *Interp) callClosure(call ast.Node, cl *Closure, args []Value) ([]Value
 	// field, and the backing array is reused across calls, so the happy
 	// path pays an append and nothing else.
 	in.callChain = append(in.callChain, nameOrFunc(cl))
-	defer func() { in.callChain = in.callChain[:len(in.callChain)-1] }()
+	defer func() {
+		in.callChain = in.callChain[:len(in.callChain)-1]
+		// Last thing the call does, so it outlasts every call made
+		// inside it -- the body's and the deferred ones' -- and is this
+		// function's own when the caller reads it (multivalue.go).
+		in.lastSig = resultSig{ft: cl.Fn.Type}
+	}()
 
 	scope := NewEnv(cl.Env)
 	params := in.paramTypes(cl)
@@ -878,6 +885,7 @@ func (in *Interp) callReflect(call ast.Node, fn Value, args []Value, name string
 		}
 	}()
 	outs := fv.Call(rargs)
+	in.lastSig = resultSig{rt: t} // see Interp.lastSig
 	vals = make([]Value, len(outs))
 	for i, o := range outs {
 		vals[i] = o.Interface()

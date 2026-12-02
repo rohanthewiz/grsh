@@ -111,6 +111,13 @@ type Interp struct {
 	// at the return rather than nowhere. One store per return; read only
 	// on that error path.
 	lastReturn *ast.ReturnStmt
+	// lastSig is the declared result list of the call that most recently
+	// returned, recorded by callClosure and callReflect. The multi-value
+	// rule (multivalue.go) reads it straight after evaluating a call that
+	// yielded 2+ values somewhere one is wanted, to learn whether the last
+	// result is DECLARED error -- which the values cannot say, since a nil
+	// error and a nil pointer are the same untyped nil. One store per call.
+	lastSig resultSig
 	// declaring is the struct type whose fields are being resolved right
 	// now, if any, so a field of type *Name (or []*Name, map[K]*Name)
 	// can point at the struct it is a field of -- `type Node struct {
@@ -797,7 +804,7 @@ func (in *Interp) evalStmt(env *Env, st ast.Stmt) (control, error) {
 		if err != nil {
 			return control{}, err
 		}
-		args, err := in.evalArgs(env, n.Call)
+		args, err := in.evalArgsFor(env, n.Call, fnV, 0, exprText(n.Call.Fun))
 		if err != nil {
 			return control{}, err
 		}

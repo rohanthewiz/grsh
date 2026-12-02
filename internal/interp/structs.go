@@ -2174,7 +2174,8 @@ func (in *Interp) callStructMethod(env *Env, call *ast.CallExpr, st *StructType,
 		}
 		self = sv.copyStruct()
 	}
-	args, err := in.evalArgs(env, call)
+	// skip 1: the receiver heads cl's parameters but is not an argument.
+	args, err := in.evalArgsFor(env, call, cl, 1, name)
 	if err != nil {
 		return nil, err
 	}

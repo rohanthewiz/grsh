@@ -1,0 +1,29 @@
+# f(g()): a multi-value call as an argument (N-054).
+
+# Go's spread, where g has no trailing error: all of g's results go to f.
+func two() (int, int) { return 3, 4 }
+func add(a, b int) int { return a + b }
+type Box struct{ N int }
+func (b Box) Scale(x, y int) int { return b.N * (x + y) }
+
+fmt.Println(two())
+fmt.Println(add(two()))
+fmt.Println(Box{N: 2}.Scale(two()))
+
+# (T, error) gives its value, and a non-nil error would abort, as
+# `v := g()` does. So the error is never silently dropped.
+writeFile("data.json", `{"ok": true}`)
+fmt.Println(json.Parse(readFile("data.json")))
+fmt.Println(len(lines(readFile("data.json"))))
+
+# A function that declares the error takes it.
+func must(s string, err error) string {
+    if err != nil {
+        return "handled: missing"
+    }
+    return s
+}
+fmt.Println(must(readFile("nope.txt")))
+
+# $(...) still never aborts: a failure is data, in status().
+fmt.Println(len(lines($(grep zzz data.json))), status())

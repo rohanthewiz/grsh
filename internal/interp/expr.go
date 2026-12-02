@@ -198,6 +198,15 @@ func (in *Interp) eval1(env *Env, e ast.Expr) (Value, error) {
 			return nil, in.errAt(ta, "type assertion failed")
 		}
 	}
+	// A call with more results than the one wanted here: its first value
+	// when it is (T, error) and the error is nil, an abort when it is not,
+	// and a refusal for any other shape (multivalue.go). This used to
+	// keep vals[0] whatever followed it, error included.
+	if len(vals) > 1 {
+		if c, ok := e.(*ast.CallExpr); ok {
+			return in.singleOf(c, vals, in.lastSig)
+		}
+	}
 	return vals[0], nil
 }
 

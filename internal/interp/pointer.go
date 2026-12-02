@@ -1340,7 +1340,22 @@ func exprText(n ast.Node) string {
 		}
 		return "[" + exprText(t.Len) + "]" + exprText(t.Elt)
 	case *ast.Ellipsis:
-		return "..."
+		// `[...]T`'s length has no element; a variadic `...T` does.
+		if t.Elt == nil {
+			return "..."
+		}
+		return "..." + exprText(t.Elt)
+	case *ast.MapType:
+		return "map[" + exprText(t.Key) + "]" + exprText(t.Value)
+	case *ast.InterfaceType:
+		// grsh's interfaces are any and error; a method set has nothing
+		// to say here that the bare word does not.
+		if t.Methods == nil || len(t.Methods.List) == 0 {
+			return "any"
+		}
+		return "interface{...}"
+	case *ast.FuncType:
+		return "func(...)"
 	}
 	return "expression"
 }
