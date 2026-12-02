@@ -32,7 +32,7 @@ Earlier closures live in the session docs.
   performance, **[ux]** usability — so the list reads by concern as well
   as by ID.
 
-**Next ID: N-055**
+**Next ID: N-056**
 
 ## Open
 
@@ -80,31 +80,19 @@ Earlier closures live in the session docs.
   either, and each is a storage change across every container or key
   site.
 
-- **N-054** · raised `2026-1202-1329-n051-n052-named-results-map-entry-stores` · value high · **[rel]**
-  **A multi-value call as an argument: Go's spread, or grsh's first
-  value? -- the user's call.** `fmt.Println(two())` prints `1` and
-  `add(two())` fails its argument count, where Go passes all of g's
-  results when `g()` is f's only argument. *Tried 2026-12-02 and
-  reverted:* spreading for script functions, methods, registry calls and
-  `defer` (builtins excepted) matched `go run` on 11 lines, but broke the
-  tour and two goldens, which teach first-value as an idiom --
-  `len(lines(readFile(p)))`, `lines($(grep ...))`,
-  `json.Parse(readFile(p))`. **Found on the way, and the sharper half:**
-  in argument position a trailing error is silently DROPPED. `x :=
-  readFile("nope")` aborts, as LANGUAGE.md's error-return convention
-  promises, but `lines(readFile("nope"))` runs on `""` and
-  `fmt.Println(strconv.Atoi("x"))` prints `0`. **Options:** (a) Go's
-  spread everywhere, rewriting the idiom out of the tour; (b) keep the
-  first value, but apply the convention in argument position too -- a
-  non-nil trailing error aborts -- and refuse extra non-error results
-  (`fmt.Println(two())`) with Go's `multiple-value two() in
-  single-value context` instead of dropping them; (c) (b), but spread
-  when g has no trailing error and f takes exactly g's results (or is
-  variadic), so `add(two())` and `fmt.Println(two())` work as in Go.
-  **Recommendation:** (c) -- it keeps the taught idiom, makes the
-  swallowed error loud, and matches Go wherever no error result is
-  involved. The reverted attempt (`evalCallArgs`, used by `callValue`,
-  `defer` and `callStructMethod`) is the spread half of (c).
+- **N-055** · raised `2026-1202-1403-n054-spread-and-loud-errors` · value low · **[rel]**
+  **`x := g()` still judges a trailing error by its value, not g's
+  declared results.** `func pair() (int, *P) { return 7, nil }; x :=
+  pair()` binds 7 and drops the nil `*P`, where Go refuses
+  (`assignment mismatch: 1 variable but pair() returns 2 values`):
+  assignRHS treats any nil last value as a nil error, because a nil
+  error and a nil pointer are the same untyped nil. N-054 added
+  `Interp.lastSig` (multivalue.go), which records each call's declared
+  result list for exactly this question; assignRHS can read
+  `in.lastSig.errLast()` for a non-`$(...)` call, a few lines. The
+  mismatch message could take Go's wording at the same time (`1
+  variable but pair() returns 2 values`, not `1 variables but 2
+  values`). Found in N-054.
 
 ## Validate
 
@@ -168,6 +156,26 @@ Wanted, but not next.
 ## Closed
 
 Newest first. Earlier closures live in the session docs.
+
+- **N-054** · raised `2026-1202-1329-n051-n052-named-results-map-entry-stores` · closed 2026-12-02, `2026-1202-1403-n054-spread-and-loud-errors`
+  **A multi-value call as an argument: Go's spread, the taught idiom
+  kept, and no error silently dropped.** The user chose (c) plus an
+  exact-arity rule. `f(g())` with g the only argument spreads as Go
+  does when g has no trailing error (`add(two())`, `fmt.Println(two())`,
+  methods, `defer`), with a count mismatch worded as Go's `too many` /
+  `not enough arguments in call to f: have (...), want (...)`. When g's
+  last result is `error`, it spreads only into an f that declares
+  exactly g's results (`must(readFile(p))`); otherwise f gets g's value
+  and a non-nil error aborts, as `x := g()` does, so `lines(readFile(p))`
+  and `fmt.Println(json.Parse(...))` keep working and
+  `lines(readFile("nope"))` no longer runs on `""`. The same rule covers
+  every other single-value context (operands, conditions, builtins'
+  arguments), where any other multi-value call is refused with Go's
+  `multiple-value g() (value of type (...)) in single-value context`.
+  `$(...)` stays exempt. Builtins never spread. "Trailing error" is read
+  from g's DECLARED results (`Interp.lastSig`, recorded by callClosure
+  and callReflect), so `(int, *P)` returning nil spreads and prints
+  `<nil>`, as in Go. multivalue.go.
 
 - **N-053** · raised `2026-1202-1311-n048-n050-iface-struct-keys-second-session-zeros` · closed 2026-12-02, `2026-1202-1342-n054-n031-n053-spread-question-browser-ci-reslice`
   **A slice expression is bounded by capacity, and `s[i:j:k]` works.**
