@@ -169,7 +169,7 @@ Wanted, but not next.
 
 Newest first. Earlier closures live in the session docs.
 
-- **N-053** · raised `2026-1202-1311-n048-n050-iface-struct-keys-second-session-zeros` · closed 2026-12-02, `SESSION-STEM`
+- **N-053** · raised `2026-1202-1311-n048-n050-iface-struct-keys-second-session-zeros` · closed 2026-12-02, `2026-1202-1342-n054-n031-n053-spread-question-browser-ci-reslice`
   **A slice expression is bounded by capacity, and `s[i:j:k]` works.**
   `evalSlice` checked the high index against the length, so `xs[:2]` on
   a `make([]int, 0, 4)` was refused; `sliceBoundsErr` now bounds a slice
@@ -183,7 +183,7 @@ Newest first. Earlier closures live in the session docs.
   Checked by 9 lines and 5 messages against `go run`; three mutations
   fail them; slicing benchmarks within noise.
 
-- **N-031** · raised `2026-0830-2003-a-process-per-visitor` · closed 2026-12-02, `SESSION-STEM`
+- **N-031** · raised `2026-0830-2003-a-process-per-visitor` · closed 2026-12-02, `2026-1202-1342-n054-n031-n053-spread-question-browser-ci-reslice`
   **The tour's browser test runs on a Linux CI image.** Checked in a
   Debian 13 container (`golang:1.26.1`, arm64) with no system Chrome and
   a Playwright 1.65 Chromium in `~/.cache/ms-playwright`: discovery found
