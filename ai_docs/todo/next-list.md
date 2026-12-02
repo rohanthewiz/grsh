@@ -64,17 +64,6 @@ Earlier closures live in the session docs.
   either, and each is a storage change across every container or key
   site.
 
-- **N-056** · raised `2026-1202-1415-n055-declared-error-in-assignment` · value medium · **[rel]**
-  **`var a, b = g()` is not supported.** `var n, err =
-  strconv.Atoi("12")` fails with `declaration needs a type or a value`:
-  evalDecl evaluates each name's value with eval1, so one call on the
-  right fills the first name (through the single-value rule) and leaves
-  the second with nothing. Go binds both. The fix is to send a
-  one-value, many-name spec through assignRHS's rules (count check,
-  declared-error drop, $(...)), then apply the spec's type to each name
-  as the per-name path does. `var x = pair()` already gives Go's
-  `multiple-value ... in single-value context`. Found in N-055.
-
 - **N-057** · raised `2026-1202-1415-n055-declared-error-in-assignment` · value low · **[ux]**
   **A method with an unnamed receiver does not parse.** `func (T)
   pair() ...`, legal Go, fails with `expected ';', found '{'`: the
@@ -170,6 +159,20 @@ Wanted, but not next.
 ## Closed
 
 Newest first. Earlier closures live in the session docs.
+
+- **N-056** · raised `2026-1202-1415-n055-declared-error-in-assignment` · closed 2026-12-02, `2026-1202-1448-n056-var-spec-multi-value`
+  **`var a, b = g()` binds every result, by `:=`'s rules.** evalDecl
+  sends a spec with values to the new declareValues. It first runs
+  Go's arity check (`missing init expr for c`, `extra init expr 3`).
+  One name keeps eval1's single-value rule. Many names go through
+  assignRHS, which now takes the target count and the right side, so
+  the count check, the declared-error drop, `$(...)` and comma-ok
+  apply as they do for `a, b := g()`. The spec's type converts every
+  name. Every value is evaluated, converted and typed before any name
+  is bound, which is Go's VarSpec scope, so `var x, y = y, x` swaps
+  from the outer pair. `var a, b, c int = 1, 2` and `var a, b = 1, 2,
+  3` were silently accepted before and are now refused. A one-name var
+  costs what `:=` costs per iteration.
 
 - **N-047** · raised `2026-1127-2004-n026-n023-n003-globstar-braces-completion-builtins` · closed 2026-12-02, `2026-1202-1435-n047-builtins-as-pipeline-stages`
   **Builtins are pipeline stages and background jobs, as recorded
