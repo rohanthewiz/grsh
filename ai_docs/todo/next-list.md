@@ -36,16 +36,6 @@ Earlier closures live in the session docs.
 
 ## Open
 
-- **N-027** · raised `2026-1118-1515-audit-reliability-performance-usability` · value medium · **[ux]**
-  **A script's exit status ignores the Go that ran last — needs a
-  decision.** `out, err := $(grep x f)` followed by Go code that handles
-  `err` still exits 1, because only shell pipelines write the status and
-  a mixed unit keeps its last pipeline's. bash would exit 0 (the handler
-  ran). `RunSource` documents this as deliberate for the *prompt*; for a
-  *script's exit code* it means "handled" failures leak. Options: leave
-  it; or let a `$()` whose error was bound to a variable not count.
-  **The user's call.**
-
 - **N-047** · raised `2026-1127-2004-n026-n023-n003-globstar-braces-completion-builtins` · value medium · **[ux]** **[perf]**
   **Builtins as pipeline stages.** Split from N-003. Every pipeline stage
   is an `exec.Cmd`, in all three runners (plain, job control, embedded),
@@ -191,6 +181,17 @@ Wanted, but not next.
 ## Closed
 
 Newest first. Earlier closures live in the session docs.
+
+- **N-027** · raised `2026-1118-1515-audit-reliability-performance-usability` · closed 2026-12-02, `2026-1202-1241-n027-exit-status-whatever-ran-last`
+  **A unit's status is whatever ran last.** User's call: bash's rule,
+  not "a bound-err `$()` doesn't count" (that fixed one of four leaking
+  shapes). The interpreter stamps `State.GoStmtSeq` with `StatusSeq` at
+  the start of every statement; `RunSource` reads equal as "Go ran
+  after the last command" and sets 0. A statement that ran shell inside
+  it (`x := $(false)`) counts as shell; a loop's post statement doesn't
+  count; a unit ending in a Go error is 1. Only the final status (exit
+  code, prompt `[n]`) changed: `status()`/`ok()`/`$?` inside a unit
+  still read the last pipeline. Loop benchmarks within noise.
 
 - **N-005** · raised `2026-0828-0113-script-struct-types-in-type-position` · closed 2026-12-02, `2026-1202-1054-n005-pointers-and-arrays`
   **Pointers and fixed-size arrays.** A pointer is a *place* -- a
