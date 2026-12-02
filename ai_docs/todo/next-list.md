@@ -88,14 +88,31 @@ Earlier closures live in the session docs.
   structs, not only `len` (call.go's fill loop stops at the length), or
   a reslice exposes nil structs. Found in N-050.
 
-- **N-054** · raised `2026-1202-1329-n051-n052-named-results-map-entry-stores` · value medium · **[rel]**
-  **A multi-value call does not spread into another call's arguments.**
-  `func two() (int, int)`; `fmt.Println(two())` prints `1` -- the
-  second result is silently dropped -- and `add(two())` into `func
-  add(a, b int)` fails `add expects 2 argument(s), got 1`. Go passes all
-  of g's results when `f(g())` is g's only argument. Both script and
-  registry callees need it. LANGUAGE.md (Functions) says to write `a, b
-  := f()` first until then. Found in N-051.
+- **N-054** · raised `2026-1202-1329-n051-n052-named-results-map-entry-stores` · value high · **[rel]**
+  **A multi-value call as an argument: Go's spread, or grsh's first
+  value? -- the user's call.** `fmt.Println(two())` prints `1` and
+  `add(two())` fails its argument count, where Go passes all of g's
+  results when `g()` is f's only argument. *Tried 2026-12-02 and
+  reverted:* spreading for script functions, methods, registry calls and
+  `defer` (builtins excepted) matched `go run` on 11 lines, but broke the
+  tour and two goldens, which teach first-value as an idiom --
+  `len(lines(readFile(p)))`, `lines($(grep ...))`,
+  `json.Parse(readFile(p))`. **Found on the way, and the sharper half:**
+  in argument position a trailing error is silently DROPPED. `x :=
+  readFile("nope")` aborts, as LANGUAGE.md's error-return convention
+  promises, but `lines(readFile("nope"))` runs on `""` and
+  `fmt.Println(strconv.Atoi("x"))` prints `0`. **Options:** (a) Go's
+  spread everywhere, rewriting the idiom out of the tour; (b) keep the
+  first value, but apply the convention in argument position too -- a
+  non-nil trailing error aborts -- and refuse extra non-error results
+  (`fmt.Println(two())`) with Go's `multiple-value two() in
+  single-value context` instead of dropping them; (c) (b), but spread
+  when g has no trailing error and f takes exactly g's results (or is
+  variadic), so `add(two())` and `fmt.Println(two())` work as in Go.
+  **Recommendation:** (c) -- it keeps the taught idiom, makes the
+  swallowed error loud, and matches Go wherever no error result is
+  involved. The reverted attempt (`evalCallArgs`, used by `callValue`,
+  `defer` and `callStructMethod`) is the spread half of (c).
 
 ## Validate
 

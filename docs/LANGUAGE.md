@@ -415,9 +415,11 @@ captures buffer output.
   multiple returns, and named results (`func f() (n int, err error)`):
   a bare `return` returns them, and a deferred closure can change them
   after a `return` -- so `defer func() { if e := recover(); e != nil {
-  err = ... } }()` works as in Go. A call's several results do not
-  spread into another call's arguments yet: write `a, b := f()` first,
-  not `g(f())`.
+  err = ... } }()` works as in Go. As an argument, `g(f())`, a
+  multi-value `f()` passes only its FIRST result -- the
+  `lines(readFile(p))` idiom -- where Go passes them all, and a trailing
+  error there is not checked (unlike `x := f()`, below). Write `a, b :=
+  f()` to get every result. Which rule grsh should follow is open.
 - Builtin functions: `len`, `cap`, `append`, `make`, `delete`, `copy`
   (including Go's `copy(bytes, "string")`),
   `min`, `max`, `clear`, `print`/`println` (to stderr, as in Go)
