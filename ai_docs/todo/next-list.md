@@ -75,6 +75,27 @@ Earlier closures live in the session docs.
   waited on from a goroutine while the evaluator reads the pipe. Go's
   `for _, l := range lines($(cmd))` covers the common `while read`
   loop today.
+  *Checked 2026-12-02:* today `read x` is not refused. On macOS it runs
+  `/usr/bin/read`, a `/bin/sh` wrapper whose builtin `read` takes a
+  line from stdin in a child and drops it, status 0. `printf
+  'first\nsecond\n' | grsh s.grsh` with `read x; cat` prints only
+  `second`, and a later `{x}` is `undefined: x`. (Its one working use
+  is a pause: `read -p "Enter to go on"`.) Whatever the answer below,
+  `read` stops reaching `$PATH`.
+  **Question for the user, before any build: where does `read x` put
+  the line?** (a) A Go string variable, as the text above assumes:
+  declared in the current scope when new, assigned under its declared
+  type when not. Needs a path from a shell command into the Go env,
+  and the classifier has to count `read x` as declaring x. (2) above
+  comes with it. (b) The environment, as `export` does (`read X; echo
+  $X`). No new path, but script input lands in every child's
+  environment. (c) No `read`: a Go function that reads a line from the
+  shell's stdin (e.g. `readLine(prompt string) (string, error)`) and
+  `read` refused with a hint naming it, as `local` and `set` are
+  (shellexec/bashhint.go). `cmd | read x` is already `x := $(cmd)`.
+  **Recommendation: (c).** It keeps LANGUAGE.md's one variable model
+  (Go plus the environment) and needs no classifier change or consumer
+  stage. (a) is the choice if bash's `read` habit matters more.
 
 ## Validate
 
