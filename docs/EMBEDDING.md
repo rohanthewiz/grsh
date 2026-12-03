@@ -68,7 +68,10 @@ call those can set `Options.MaxLoopIterations`, which fails any one
 
 **No terminal claims.** An embedded session never calls `tcsetpgrp`,
 and children — including `$()` substitutions — read EOF instead of the
-process stdin unless `Options.Stdin` is set. A raw-mode tty owned by
+process stdin unless `Options.Stdin` is set. The script's `readLine()`
+reads the same stdin. Given an `*os.File`, it waits in `select` and
+`Interrupt` ends the wait. Given any other `io.Reader`, it reads a byte
+per `Read`, and a `Read` that blocks cannot be interrupted. A raw-mode tty owned by
 the host (tcell, bubbletea) stays untouched. The flip side: full-screen
 interactive programs cannot run inside an embedded session; that
 requires a PTY, which is out of scope by design.

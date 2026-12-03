@@ -303,6 +303,11 @@ func builtinType(st *State, args []string, stdio Stdio) (int, error) {
 			fmt.Fprintf(stdio.Out, "%s is a shell builtin\n", name)
 		case st.GoName != nil && st.GoName(name):
 			fmt.Fprintf(stdio.Out, "%s is a Go function\n", name)
+		case isRefused(name):
+			// What `read` would do is refuse, so that is the answer,
+			// not the /usr/bin/read the lookup below would find.
+			fmt.Fprintf(stdio.Err, "grsh: type: %s: not a grsh command — %s\n", name, bashHints[name])
+			status = 1
 		default:
 			if p, err := exec.LookPath(name); err == nil {
 				fmt.Fprintf(stdio.Out, "%s is %s\n", name, p)

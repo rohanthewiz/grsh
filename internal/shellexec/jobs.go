@@ -381,11 +381,17 @@ func launchJob(st *State, ao *shellparse.AndOr, ev WordEvaluator, stdio Stdio) (
 			}
 			assigns, argv := splitAssignPrefix(argv)
 			argv = expandAlias(st, argv)
+			forced := false
 			if len(argv) > 1 && argv[0] == "command" {
-				argv = argv[1:]
+				argv, forced = argv[1:], true
 			}
 			if len(argv) == 0 {
 				return userErr(stdio, serr.New("empty command in background job"))
+			}
+			// Refused before the job exists, as in a pipeline. forced
+			// says `command` was stripped above: it reaches $PATH as ever.
+			if !forced && isRefused(argv[0]) {
+				return refuseCommand(stdio, argv[0])
 			}
 			// A builtin stage runs HERE, at launch, like every expansion:
 			// the job's goroutine may touch no shell or interpreter state,

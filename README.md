@@ -90,8 +90,8 @@ execution. v2 has begun with the interactive REPL.
   `time`, `regexp`, `json` (script-friendly `Parse`/`Marshal`), `sort`,
   `math`, `errors`, plus [serr](https://github.com/rohanthewiz/serr) and
   [logger](https://github.com/rohanthewiz/logger). Helper builtins:
-  `glob`, `lines`, `fields`, `trim`, `readFile`, `writeFile`, `exists`,
-  `env`, `setenv`, `cd`, `pwd`, `args`, `sh`, `capture`.
+  `glob`, `lines`, `fields`, `trim`, `readFile`, `readLine`, `writeFile`,
+  `exists`, `env`, `setenv`, `cd`, `pwd`, `args`, `sh`, `capture`.
 
 Errors report real `script.grsh:line` positions (a `//line` directive maps
 the transformed program back to your source).

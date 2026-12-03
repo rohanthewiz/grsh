@@ -36,39 +36,6 @@ Earlier closures live in the session docs.
 
 ## Open
 
-- **N-059** · raised `2026-1202-1435-n047-builtins-as-pipeline-stages` · value low · **[ux]**
-  **`read`.** It is the one builtin that a recorded stage (N-047,
-  stage.go) cannot be, because it reads stdin. It needs two decisions
-  first. (1) What it assigns: grsh's variables are Go, so `read x` has
-  to declare or set a Go variable from the shell leg, a path that does
-  not exist today. (2) As a pipeline's last stage (`cmd | read x`), a
-  consumer stage on the evaluator goroutine (bash's lastpipe, zsh's
-  default). It would sit beside the recorded stage: the processes are
-  waited on from a goroutine while the evaluator reads the pipe. Go's
-  `for _, l := range lines($(cmd))` covers the common `while read`
-  loop today.
-  *Checked 2026-12-02:* today `read x` is not refused. On macOS it runs
-  `/usr/bin/read`, a `/bin/sh` wrapper whose builtin `read` takes a
-  line from stdin in a child and drops it, status 0. `printf
-  'first\nsecond\n' | grsh s.grsh` with `read x; cat` prints only
-  `second`, and a later `{x}` is `undefined: x`. (Its one working use
-  is a pause: `read -p "Enter to go on"`.) Whatever the answer below,
-  `read` stops reaching `$PATH`.
-  **Question for the user, before any build: where does `read x` put
-  the line?** (a) A Go string variable, as the text above assumes:
-  declared in the current scope when new, assigned under its declared
-  type when not. Needs a path from a shell command into the Go env,
-  and the classifier has to count `read x` as declaring x. (2) above
-  comes with it. (b) The environment, as `export` does (`read X; echo
-  $X`). No new path, but script input lands in every child's
-  environment. (c) No `read`: a Go function that reads a line from the
-  shell's stdin (e.g. `readLine(prompt string) (string, error)`) and
-  `read` refused with a hint naming it, as `local` and `set` are
-  (shellexec/bashhint.go). `cmd | read x` is already `x := $(cmd)`.
-  **Recommendation: (c).** It keeps LANGUAGE.md's one variable model
-  (Go plus the environment) and needs no classifier change or consumer
-  stage. (a) is the choice if bash's `read` habit matters more.
-
 ## Validate
 
 Items whose remaining work is purely testing — run, measure, or write or
@@ -165,6 +132,23 @@ Wanted, but not next.
 ## Closed
 
 Newest first. Earlier closures live in the session docs.
+
+- **N-059** · raised `2026-1202-1435-n047-builtins-as-pipeline-stages` · closed 2026-12-02, `2026-1202-1927-n059-readline-and-read-refused`
+  **`read` is Go: `readLine()`, and `read` is refused with its
+  spellings.** The user chose (c). `readLine(prompt...) (string,
+  error)` returns one line of the session's stdin
+  (shellexec/linein.go). It takes exactly one line, so a later `cat`
+  gets the rest: a regular file is read a chunk at a time and seeked
+  back, and a pipe or tty a byte per read. A fd waits in select(2)
+  (macOS poll does not take devices). Ctrl+C ends the wait and is left
+  pending, so even `line, _ := readLine()` abandons the unit. The prompt
+  goes to stderr on a tty only, and the end follows bufio.Scanner.
+  `read` is refused before the `$PATH` lookup (macOS `/usr/bin/read`
+  dropped the line), alone, in a pipeline and with `&`, status 127, and
+  `type read` says so. `command read` still runs the program. Checked
+  by `linein_test.go` (three stdin kinds), a runner test with a real
+  `cat` on a file and a pipe, `TestReadLineEndToEnd` on a pty (prompt,
+  typed line, Ctrl+C → `[130]`), and 13 mutations, all caught.
 
 - **N-049** · raised `2026-1202-1054-n005-pointers-and-arrays` · closed 2026-12-02, `2026-1202-1913-n049-split-to-roadmap-and-non-goals`
   **What pointers and arrays (N-005) left behind: three parts done,

@@ -67,6 +67,15 @@ func Make(st *shellexec.State, stdio shellexec.Stdio) map[string]any {
 			}
 			return string(b), nil
 		},
+		// readLine is grsh's `read` (N-059): one line of the session's
+		// stdin, as a Go value. The prompt is variadic so the common
+		// no-prompt call is readLine() rather than readLine(""); several
+		// arguments are joined, which no one needs but nothing breaks.
+		// Reading takes exactly one line, so a command after it sees the
+		// rest of stdin, and Ctrl+C ends the wait (shellexec/linein.go).
+		"readLine": func(prompt ...string) (string, error) {
+			return st.ReadLine(stdio, strings.Join(prompt, ""))
+		},
 		"writeFile": func(p, s string) error {
 			return os.WriteFile(p, []byte(s), 0644)
 		},

@@ -211,6 +211,7 @@ type the delimiter line.
 | `exec cmd ...` | Replaces grsh with `cmd` (same pid). Refused in an embedded session, and without a command (`exec >log` is not supported). |
 | `echo`, `true`, `false`, `pwd`, `:` | Run inside the shell — no fork — as a simple command, in a pipeline and in a background job alike. `echo` takes `-n`, `-e`, `-E` as bash's does, everywhere. `command echo` runs the platform's program. |
 | `printf format [args]` | bash's printf, inside the shell like `echo`: `%s %c %b %q %d %i %o %u %x %X %e %E %f %F %g %G %%`, flags `-+ 0#`, width and precision (`*` takes an argument), `\`-escapes in the format, and the format reused for extra arguments. Numbers read as bash reads them (`0x1f`, `010`, `"'A"` is 65); a bad one prints 0, says so, and makes the status 1. Width and precision count bytes, as bash's do. Not supported: `-v var` (use `x := fmt.Sprintf(...)`), `%(fmt)T`, `%a`. |
+| `read` | **Not a grsh command.** Reading a line is Go: `line, err := readLine("prompt: ")` (§5), and a command's output is `x := $(cmd)`. `read` is refused with those spellings, status 127, in every position (alone, `cmd \| read x`, `&`), even where a `read` program is on `$PATH`: macOS's `/usr/bin/read` reads the line into a child shell and drops it. `command read` still runs the program. |
 | `test expr`, `[ expr ]` | bash's test, inside the shell: the file tests (`-e -f -d -s -r -w -x -L -h -p -S -b -c -u -g -k -O -G -N`, `-nt -ot -ef`), `-t fd`, strings (`-z -n = == != < >`), integers (`-eq -ne -lt -le -gt -ge`), `!`, `-a`, `-o` and `( )` (quoted, as in bash). Status 2 and bash's message for a malformed expression. `-v`, `-R` and `-o option` are refused: variables are Go, and so are the options. Go's `if` does the same job in Go code: `if exists("f") { ... }`. |
 
 #### Builtins in a pipeline
@@ -701,6 +702,7 @@ Pre-declared in every script:
 | `fields(s) []string` | Split on any whitespace |
 | `trim(s) string` | `strings.TrimSpace` |
 | `readFile(p) (string, error)` | Whole file as a string |
+| `readLine(prompt...) (string, error)` | One line of the script's stdin, without its `\n` or `\r\n` — grsh's `read`. The prompt goes to stderr, and only when stdin is a terminal (bash's `read -p` rule). It takes exactly one line, so a command after it reads the rest: `first, _ := readLine()` then `cat`. A last line with no newline still comes back; after that the result is `""` and an error, `readLine: end of input`. Ctrl+C while it waits stops the script, even with the error discarded (`line, _ := readLine()`). From a pipe it reads a byte per system call, so for bulk input use `lines(readFile(p))` or `lines($(cmd))`. |
 | `writeFile(p, s) error` / `appendFile(p, s) error` | Write/append a string |
 | `exists(p) bool` | Path exists |
 | `env(k) string` / `setenv(k, v)` | Environment access |
@@ -896,6 +898,7 @@ typing, before you press Enter.
 | `$'a\nb'` | rejected with hint: `{"a\nb"}` | Go string literals have the same escapes |
 | `if …; then`, `for … in …; do`, `case … in` | Go's `if`, `for`, `switch`; the parse error names them | one control-flow syntax |
 | `local`, `function`, `eval`, `trap`, `set`, `exec` | `command not found` plus the grsh spelling | variables and functions are Go; `defer` is the cleanup |
+| `read x`, `cmd \| read x`, `while read l` | `x, err := readLine()`, `x := $(cmd)`, `for _, l := range lines($(cmd))`; `read` is refused with these spellings | variables are Go, and a command cannot set one |
 | brace expansion `{a,b}` | supported when the braces hold a top-level comma or a range; otherwise `{...}` is Go | a Go expression never has a top-level comma |
 | `FOO=bar` shell variable | rejected with hint | one variable model: Go (`:=`) + environment (`export`) |
 | `${VAR:-default}` etc. | rejected with hint | silent empty expansion is the worst outcome; `iff(...)` covers it |

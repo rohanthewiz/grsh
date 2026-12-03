@@ -199,6 +199,29 @@ func (p *ptyShell) waitFor(want string) {
 	p.t.Fatalf("timeout waiting for %q; pending output:\n%s", want, got)
 }
 
+// waitPast is waitFor that also returns the output it skipped on the way
+// to want, for a check that something did NOT appear in between.
+func (p *ptyShell) waitPast(want string) string {
+	p.t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for time.Now().Before(deadline) {
+		p.mu.Lock()
+		if i := strings.Index(p.out.String(), want); i >= 0 {
+			skipped := string(p.out.Next(i))
+			p.out.Next(len(want))
+			p.mu.Unlock()
+			return skipped
+		}
+		p.mu.Unlock()
+		time.Sleep(20 * time.Millisecond)
+	}
+	p.mu.Lock()
+	got := p.out.String()
+	p.mu.Unlock()
+	p.t.Fatalf("timeout waiting for %q; pending output:\n%s", want, got)
+	return ""
+}
+
 // TestReefEditorEndToEnd drives the default (reeflective) editor through
 // the behaviors the editor swap must preserve: eval, multiline units with
 // classifier-driven acceptance, ^C recovery, ^Z inertness at the prompt,
@@ -552,6 +575,41 @@ func TestCtrlCStopsEvaluationEndToEnd(t *testing.T) {
 	p.waitFor("[130]")
 	p.send("fmt.Println(\"not\" + \"-cancelled\")\r")
 	p.waitFor("not-cancelled")
+}
+
+// TestReadLineEndToEnd drives readLine (N-059) on a real terminal, the
+// one place its prompt is shown and the place Ctrl+C matters. The editor
+// has handed the terminal back in cooked mode by the time Go code runs,
+// so the typed line echoes and arrives whole at Enter. Ctrl+C at the
+// prompt must end the wait (select, not a blocked read) and abandon the
+// rest of the unit, and the shell must read its next line normally.
+func TestReadLineEndToEnd(t *testing.T) {
+	if testing.Short() {
+		t.Skip("builds a binary and drives a pty")
+	}
+	p := startShell(t)
+	p.waitFor("grsh ")
+
+	// Markers are concatenated so the echo of the typed source never
+	// matches a waitFor meant for evaluated output.
+	p.send("name, err := readLine(\"Who\" + \"? \")\r")
+	p.waitFor("Who? ")
+	p.send("bob\r")
+	p.waitFor("grsh ")
+	p.send("fmt.Println(\"hi-\" + name, err)\r")
+	p.waitFor("hi-bob <nil>")
+	p.waitFor("grsh ")
+
+	p.send("x, _ := readLine(\"Wait\" + \"ing: \"); fmt.Println(\"after\" + \"-read\")\r")
+	p.waitFor("Waiting: ")
+	time.Sleep(200 * time.Millisecond) // the wait is now in select
+	p.send("\x03")
+	if between := p.waitPast("[130]"); strings.Contains(between, "after-read") {
+		t.Errorf("the unit carried on after Ctrl+C at readLine:\n%s", between)
+	}
+
+	p.send("fmt.Println(\"still\" + \"-here\")\r")
+	p.waitFor("still-here")
 }
 
 // TestReefExplainHintEndToEnd covers the wiring the unit tests cannot: that

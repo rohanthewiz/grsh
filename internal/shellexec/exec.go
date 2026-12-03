@@ -139,6 +139,10 @@ func runSimple(st *State, cmd *shellparse.Command, ev WordEvaluator, stdio Stdio
 	if fn := inProcess[argv[0]]; !force && fn != nil {
 		return fn(argv[1:], sio)
 	}
+	// `read` and any other name that must not reach $PATH (bashhint.go).
+	if !force && isRefused(argv[0]) {
+		return refuseCommand(sio, argv[0])
+	}
 
 	c := exec.Command(argv[0], argv[1:]...)
 	c.Stdin, c.Stdout, c.Stderr = sio.In, sio.Out, sio.Err
@@ -219,6 +223,10 @@ func runPipes(st *State, cmds []*shellparse.Command, ev WordEvaluator, stdio Std
 		switch {
 		case argv[0] == "command" && len(argv) > 1:
 			argv = argv[1:]
+		case isRefused(argv[0]):
+			// `cmd | read x` is the commonest form of the habit. Refused
+			// here, before any stage starts, so nothing runs half-wired.
+			return refuseCommand(stdio, argv[0])
 		case stageBuiltin(argv[0], argv[1:]):
 			// Prefix assignments are dropped, as for a simple builtin
 			// (see splitAssignPrefix).
