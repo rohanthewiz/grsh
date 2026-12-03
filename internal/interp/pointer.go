@@ -108,7 +108,8 @@ const (
 	// costs nothing, where an element place reads back through reflect on
 	// every access. What it does not follow is the slot being given a new
 	// struct later -- `items[i] = P{}` -- which only matters to a method
-	// that keeps its receiver; see N-049.
+	// that keeps its receiver; declined as N-063 (Next list, Non-goals),
+	// because a slot place here costs every element method call.
 	plStruct
 )
 

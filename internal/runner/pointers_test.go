@@ -640,8 +640,9 @@ fmt.Println(el, fl, cs[1].N, w.In.N)`, "[8 9] [8 9] 1 1\n"},
 	}
 }
 
-// N-049 (6), pinned divergence: a pointer method called on an ELEMENT
-// gets the struct the element holds, not the slot (pointer.go, plStruct).
+// N-049 (6), declined as N-063 -- a pinned divergence: a pointer method
+// called on an ELEMENT gets the struct the element holds, not the slot
+// (pointer.go, plStruct).
 // So a receiver the method keeps is not == &xs[1], keys a map apart from
 // it, and does not follow `xs[1] = C{9}`. Go prints "true\n9\n1\n"
 // here. A method called on a VARIABLE gets the variable's own pointer and

@@ -1376,6 +1376,7 @@ func (in *Interp) typeOf(env *Env, e ast.Expr) (TypeDesc, error) {
 		// held as struct POINTERS here, which a map would hash by
 		// identity: every lookup with a freshly built key would miss.
 		// Refused rather than silently wrong, as a struct key once was.
+		// Lifting it is Roadmap N-062: an [N]keyOf(P) storage type.
 		if k.RT.Kind() == reflect.Array && arrayHoldsStructs(k.RT) {
 			return TypeDesc{}, in.errAt(t.Key, "an array of structs cannot be a map key yet",
 				"hint", "key by a struct holding the fields instead")

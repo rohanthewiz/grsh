@@ -32,37 +32,9 @@ Earlier closures live in the session docs.
   performance, **[ux]** usability — so the list reads by concern as well
   as by ID.
 
-**Next ID: N-061**
+**Next ID: N-064**
 
 ## Open
-
-- **N-049** · raised `2026-1202-1054-n005-pointers-and-arrays` · value low · **[rel]**
-  **What pointers and arrays (N-005) left behind.** *Done 2026-12-02:*
-  (5) a struct clause variable is per-iteration, implicit `&` included
-  (`2026-1202-1114-n049-struct-clause-vars-per-iteration`). (1) a slice
-  of an array ALIASES it: slicing gives the array's location an owned
-  box (array.go, "Owned boxes"), which a store copies, a reader copies
-  out of, and a write -- element or whole -- lands in, so
-  `sort.Ints(a[:])` sorts `a` (it silently sorted a copy). `copy(buf[:],
-  "s")` came with it. (4) a pointer keys a map by its location:
-  `seen[&nodes[i]]`, `&s.F`, `&arr[i]`, and pointers inside struct or
-  array keys, made canonical where the key crosses into the map
-  (pointer.go, `keyFor`, a weak table). Residue of (1), documented and
-  pinned: a call's result, an impure operand (`get().Arr[:]`) and a
-  `[1]*T`-shaped array still slice a copy. **Left, and why:** (2) a
-  container of pointers does not check their targets (`[]*P` takes a
-  `*Q`) -- needs a minted storage type per pointer target, touching
-  every pointer container; (3) an array of structs cannot be a map key
-  (refused) -- needs an `[N]keyOf(P)` storage type and a decode at every
-  place a key comes back out; (6) a pointer method on `xs[i]` gets the
-  struct in hand, so a KEPT receiver is not `==` `&xs[i]` and does not
-  follow `xs[i] = P{}` -- N-005's +69% to +24% trade, now in
-  LANGUAGE.md and pinned (`TestAnElementReceiverIsTheStructInHand`).
-  **Recommendation, the user's call:** decline (6) -- only a method
-  that keeps its receiver can see it, and closing it re-costs every
-  element method call; move (2) and (3) to Roadmap -- nothing has hit
-  either, and each is a storage change across every container or key
-  site.
 
 - **N-059** · raised `2026-1202-1435-n047-builtins-as-pipeline-stages` · value low · **[ux]**
   **`read`.** It is the one builtin that a recorded stage (N-047,
@@ -133,6 +105,28 @@ Wanted, but not next.
   clear errors today (`missing redirection target`, `missing heredoc
   delimiter`); README lists `<(...)` as not supported yet.
 
+- **N-061** · raised `2026-1202-1913-n049-split-to-roadmap-and-non-goals` · value low
+  **A container of pointers checks what they point at.** Split from
+  N-049 (2). Every pointer is stored as `*Pointer`, so `[]*P` is
+  `[]*Pointer`: it takes a `*Q`, and `v.([]*P)` cannot tell it from a
+  `[]*Q`. A declared `*P` variable, parameter or field does check
+  (`coercePointer`). The fix is the one struct elements got (store.go):
+  a storage type minted per pointer target, built where `storeRT` builds
+  every slice, array and map element type, wrapped by `convertTo` and
+  unwrapped by `fromStore`. It touches every pointer container. In
+  LANGUAGE.md's semantics notes.
+
+- **N-062** · raised `2026-1202-1913-n049-split-to-roadmap-and-non-goals` · value low
+  **An array of structs is a map key.** Split from N-049 (3).
+  `map[[2]P]int` is refused today (`an array of structs cannot be a map
+  key yet`, typeOf in call.go), because the array holds its structs by
+  pointer and a map would hash their identities. It needs an
+  `[N]keyOf(P)` storage type, plus a decode everywhere a key comes back
+  out (expr.go's `decodeMintedKey` callers: range ordering and
+  `decodeIfaceKeys`). A struct with an array-of-structs field is refused
+  as a key for the same reason (structs.go, `cannot be part of a map key
+  yet`).
+
 ## Non-goals
 
 - **N-038** · declined `2026-0826-1558-round6-every-pin-closed` — `absorb`
@@ -156,9 +150,36 @@ Wanted, but not next.
 - **N-040** · declined `2026-0828-0436-struct-equality-field-wise` — an
   `Equal` method is not consulted by `==`. Go does not either.
 
+- **N-063** · declined `2026-1202-1913-n049-split-to-roadmap-and-non-goals` —
+  split from N-049 (6). A pointer method called on an element or field
+  (`xs[i].M()`) gets the struct the slot holds (`plStruct`), not the
+  slot. A receiver the method KEEPS is not `==` `&xs[i]`, keys a map
+  apart from it, and does not follow a later `xs[i] = P{}`. Everything
+  the method does inside itself lands as in Go. Only a method that keeps
+  its receiver can see the difference. Closing it means a slot place
+  per element receiver, read back through reflect on every field
+  access. That is N-005's +69% to +24% trade undone on every element
+  method call. Documented in LANGUAGE.md and pinned by
+  `TestAnElementReceiverIsTheStructInHand`.
+
 ## Closed
 
 Newest first. Earlier closures live in the session docs.
+
+- **N-049** · raised `2026-1202-1054-n005-pointers-and-arrays` · closed 2026-12-02, `2026-1202-1913-n049-split-to-roadmap-and-non-goals`
+  **What pointers and arrays (N-005) left behind: three parts done,
+  three split off.** Done: (5) a struct clause variable is
+  per-iteration, implicit `&` included
+  (`2026-1202-1114-n049-struct-clause-vars-per-iteration`). (1) a slice
+  of an array aliases it, through owned boxes (array.go), so
+  `sort.Ints(a[:])` sorts `a`, with `copy(buf[:], "s")` alongside. (4) a
+  pointer keys a map by its location (pointer.go, `keyFor`). Both are in
+  `2026-1202-1158-n049-array-aliasing-pointer-keys`. (1)'s residue (a
+  call's result, `get().Arr[:]`, `[1]*T`) is documented and pinned. The
+  user took the item's recommendation for the rest: (2) pointer
+  containers check targets → Roadmap as N-061; (3) an array of structs
+  as a map key → Roadmap as N-062; (6) an element receiver is the
+  struct in hand → Non-goals as N-063.
 
 - **N-060** · raised `2026-1202-1453-n057-unnamed-method-receiver` · closed 2026-12-02, `2026-1202-1858-n060-unnamed-method-params`
   **A method's unnamed parameters are named `_`.** The all-named form,

@@ -456,7 +456,8 @@ func keyValue(v Value) (Value, error) {
 	if t.Kind() == reflect.Array {
 		// An array of structs is comparable to Go only as the pointers it
 		// holds them by -- the identity comparison this encoding exists
-		// to avoid. Refused, as typeOf refuses one as a whole key.
+		// to avoid. Refused, as typeOf refuses one as a whole key
+		// (Roadmap N-062).
 		if arrayHoldsStructs(t) {
 			return nil, serr.New("an array of structs cannot be part of a map key yet")
 		}
