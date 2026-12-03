@@ -1,8 +1,9 @@
 # Where bash habits break
 
-Five places grsh deliberately refuses to do what bash does. Each refusal
-is loud, and each one is the point of this chapter — you are asked to
-**trigger** two of these errors and read what they say.
+The places grsh deliberately refuses to do what bash does. Each refusal
+is loud and names the grsh spelling, and each one is the point of this
+chapter — you are asked to **trigger** two of these errors and read what
+they say.
 
 ## step: spacey
 The playground has a directory whose name contains a space:
@@ -71,3 +72,19 @@ verify: output-exact fallback
 hint: `env("NOPE")` is the empty string when unset.
 hint: `fmt.Println(iff(env("NOPE") == "", "fallback", env("NOPE")))`
 solution: fmt.Println(iff(env("NOPE") == "", "fallback", env("NOPE")))
+
+## step: arith
+The rest of bash's computing syntax is refused the same way, each
+message naming its replacement: arithmetic `$((1+2))` is `{1+2}`,
+backticks are `$(...)`, and `read x` is the Go call
+`line, err := readLine("prompt: ")`. Computation is Go, and a
+half-supported second syntax for it is what grsh exists not to have.
+
+Print the number of seconds in a day with `echo`, computing it in the
+command line rather than typing the answer.
+---
+verify: used-construct \{[^}]*\*
+verify: output-exact 86400
+hint: `{expr}` splices any Go expression, arithmetic included.
+hint: `echo {24 * 60 * 60}`
+solution: echo {24 * 60 * 60}

@@ -7,8 +7,9 @@ differ from bash on purpose, and the prose says which.
 A trailing `&` runs the whole and-or chain as a job — `build && notify
 done &` is one job, not two. Expansion happens **eagerly, at launch**:
 there is no subshell, so `$VAR`, `{expr}`, aliases and redirect targets
-are resolved before the job leaves. (For the same reason, builtins
-cannot be backgrounded.)
+are resolved before the job leaves. (For the same reason, a builtin
+that changes the shell — `cd`, `export` — is refused with `&`: it would
+change only a copy. One that only reports, like `echo`, runs at launch.)
 
 Start a long-running `sleep 30` in the background.
 ---
@@ -21,6 +22,9 @@ solution: sleep 30 &
 Jobs run in their **own process group**, so Ctrl+C at the prompt never
 reaches them, and their stdin is `/dev/null` — a background job can
 never steal your typing.
+
+`jobs` only reports, so it also works as a pipeline stage, as `echo`,
+`printf`, `history` and `type` do: `jobs | grep sleep`.
 
 List the job table.
 ---
@@ -35,7 +39,8 @@ solution: jobs
 last two mean "the newest job", which is what you want when you have
 one.
 
-There is no `$!`: use `wait %N` and `status()` instead.
+`$!` holds the newest job's pid, as in bash, but a job spec reaches
+the whole process group, which is usually what you mean to signal.
 
 Kill the job you started, without naming its number.
 ---

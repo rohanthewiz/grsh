@@ -69,8 +69,8 @@ hint: `wc -l {glob("*.go")}`
 solution: wc -l {glob("*.go")}
 
 ## step: fail
-There is no `$?`. A failing command still prints its own stderr, sets
-the status, and lets the session carry on — like bash without `set -e`.
+A failing command prints its own stderr, sets the status, and lets the
+session carry on — like bash without `set -e`.
 
 Run something that fails: list a file that isn't there.
 ---
@@ -81,8 +81,12 @@ solution: ls nosuchfile
 
 ## step: read-status
 Read that status from the Go side. `status()` returns the `int`;
-`ok()` returns the `bool`. Both are pre-declared, and both are
-greppable in a way `$?` never was.
+`ok()` returns the `bool`. Both are pre-declared. (`$?` still expands
+to the same number in a shell word, as bash's does.)
+
+All three read the last **command's** status, so Go statements in
+between do not reset it: `x := 1` is not a command, and the check need
+not sit right under the line it tests.
 
 Print the status of the command you just ran.
 ---

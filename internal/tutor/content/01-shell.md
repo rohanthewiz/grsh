@@ -38,6 +38,19 @@ hint: `ls *.go` lists them; `wc -l` counts lines.
 hint: `ls *.go | wc -l`
 solution: ls *.go | wc -l
 
+## step: globstar
+Globs are the ones you know, bash's `**` included: a path segment that
+is exactly `**` matches any number of directories, none included.
+
+`notes/` holds markdown files, one of them a level further down in
+`archive/`. Count every `.md` file under `notes/`, at any depth.
+---
+verify: used-construct \*\*
+verify: output-regexp (?m)^\s*3\s*$
+hint: `notes/**/*.md` matches at every depth, the top level too.
+hint: `ls notes/**/*.md | wc -l`
+solution: ls notes/**/*.md | wc -l
+
 ## step: redirect
 Redirection too.
 
@@ -48,6 +61,22 @@ verify: file errs.txt contains=500
 hint: `>` sends stdout to a file, truncating it.
 hint: `grep 500 access.log > errs.txt`
 solution: grep 500 access.log > errs.txt
+
+## step: brace-backup
+Brace lists expand too — `a{b,c}d` is `abd acd` — so the old idiom for
+a quick backup works: an empty first alternative repeats the word as
+it is.
+
+(A `{...}` is a list when it has a comma at its top level, as in bash.
+Chapter 4 shows what grsh does with braces otherwise.)
+
+Copy `access.log` to `access.log.bak` without typing the name twice.
+---
+verify: used-construct \{,
+verify: file access.log.bak contains=500
+hint: `FILE{,.bak}` expands to `FILE FILE.bak`.
+hint: `cp access.log{,.bak}`
+solution: cp access.log{,.bak}
 
 ## step: andand
 `&&` and `||` short-circuit the way you expect.

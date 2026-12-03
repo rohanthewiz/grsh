@@ -11,10 +11,11 @@ signature, reflected from the registry itself so it can never go stale.
 
 ## step: glob-helper
 `glob(pat) []string` is filename expansion from the Go side, with the
-same patterns the shell uses.
+same matcher the shell uses, `**` included.
 
 The `notes/` directory holds markdown files (and an `archive/`
-subdirectory). Print how many `.md` files are directly inside it.
+subdirectory). Print how many `.md` files are directly inside it —
+not the archive's, so no `**` this time.
 ---
 verify: used-construct glob\(
 verify: output-regexp (?m)^2$

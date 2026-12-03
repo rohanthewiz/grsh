@@ -646,7 +646,7 @@ func TestReefExplainHintEndToEnd(t *testing.T) {
 // pty — the proof that the interceptor seam, the output tee, the
 // verifiers and the embedded content work together at an actual prompt
 // rather than only in unit tests. It walks chapter 1 whole: a miss (which
-// must NOT advance), then all six correct answers, then the completion
+// must NOT advance), then all eight correct answers, then the completion
 // banner and a clean exit without the user typing anything to leave.
 func TestTutorEndToEnd(t *testing.T) {
 	if testing.Short() {
@@ -676,9 +676,21 @@ func TestTutorEndToEnd(t *testing.T) {
 
 	p.send("ls *.go | wc -l\r")
 	p.waitFor("nice")
+	p.waitFor("at any depth")
+
+	// ** walks notes/ and notes/archive/ alike: 3 files, not the 2 a
+	// single-level star would find.
+	p.send("ls notes/**/*.md | wc -l\r")
+	p.waitFor("nice")
 	p.waitFor("errs.txt")
 
 	p.send("grep 500 access.log > errs.txt\r")
+	p.waitFor("nice")
+	p.waitFor("typing the name twice")
+
+	// The brace list is graded by the file it made, so the expansion has
+	// to have really happened before cp ran.
+	p.send("cp access.log{,.bak}\r")
 	p.waitFor("nice")
 	p.waitFor("short-circuit")
 
