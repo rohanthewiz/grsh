@@ -76,18 +76,6 @@ Earlier closures live in the session docs.
   `for _, l := range lines($(cmd))` covers the common `while read`
   loop today.
 
-- **N-060** · raised `2026-1202-1453-n057-unnamed-method-receiver` · value low · **[ux]**
-  **A method whose own parameters are unnamed does not parse.** `func
-  (t T) f(int) int`, legal Go, hoists to `__m_T_f := func(t T, int)`,
-  which mixes named and unnamed parameters, so go/parser refuses it
-  (`missing parameter type`). The same holds for an unnamed receiver,
-  emitted as `_ T` since N-057. The refusal is loud and at the
-  declaration, and a plain `func f(int)` works. A fix has to read the
-  method's parameter list, which can span lines, and pick one form:
-  all unnamed (`func(T, int)`, possible only when the receiver is
-  unnamed too) or all named (`func(t T, _ int)`, a second edit inside
-  the list and a second ColEdit).
-
 ## Validate
 
 Items whose remaining work is purely testing — run, measure, or write or
@@ -150,6 +138,14 @@ Wanted, but not next.
 ## Closed
 
 Newest first. Earlier closures live in the session docs.
+
+- **N-060** · raised `2026-1202-1453-n057-unnamed-method-receiver` · closed 2026-12-02, `2026-1202-1858-n060-unnamed-method-params`
+  **A method's unnamed parameters are named `_`.** The all-named form,
+  for both receiver spellings: `func (t T) f(int)` emits `func(t T, _
+  int)`. go/scanner finds the list's closing paren across lines, past
+  strings and comments. go/parser decides named versus unnamed, so
+  `(P, P)` counts as two types. Each `_ ` is its own ColEdit
+  (transform/params.go).
 
 - **N-058** · raised `2026-1202-1435-n047-builtins-as-pipeline-stages` · closed 2026-12-02, `2026-1202-1840-n058-printf-test-builtins`
   **`printf`, `test` and `[` run inside the shell.** Three `inProcess`
