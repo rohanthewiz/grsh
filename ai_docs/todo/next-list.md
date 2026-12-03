@@ -64,18 +64,6 @@ Earlier closures live in the session docs.
   either, and each is a storage change across every container or key
   site.
 
-- **N-058** · raised `2026-1202-1435-n047-builtins-as-pipeline-stages` · value low · **[ux]** **[perf]**
-  **`printf` and `test`/`[` inside the shell.** N-047 unblocked them:
-  an entry in the `inProcess` table (builtins_more.go) now runs in
-  every position, simple command, pipeline stage and background job, so
-  each is a pure function to write. `printf`: bash's conversions
-  (`%s %d %i %x %X %o %c %b %q %%`, width and precision, the format
-  reused for extra arguments, `\`-escapes in the format). `test`/`[`:
-  the unary file and string tests, `= != -eq -ne -lt -le -gt -ge`, `!`,
-  `-a`/`-o` and parentheses, and `[`'s closing `]`. The forks they
-  save are in `[ -f x ] && ...` chains and `printf ... | cmd`; Go's
-  `if` and `fmt` already cover most scripts.
-
 - **N-059** · raised `2026-1202-1435-n047-builtins-as-pipeline-stages` · value low · **[ux]**
   **`read`.** It is the one builtin that a recorded stage (N-047,
   stage.go) cannot be, because it reads stdin. It needs two decisions
@@ -162,6 +150,18 @@ Wanted, but not next.
 ## Closed
 
 Newest first. Earlier closures live in the session docs.
+
+- **N-058** · raised `2026-1202-1435-n047-builtins-as-pipeline-stages` · closed 2026-12-02, `2026-1202-1840-n058-printf-test-builtins`
+  **`printf`, `test` and `[` run inside the shell.** Three `inProcess`
+  entries, so no fork in any position. `printf` (printf.go) follows
+  bash 5's printf.def: every conversion the item listed plus `%u` and
+  the float ones, `-+ 0#` flags, `*` width/precision, C's number
+  parsing (`0x`, `010`, `'A`), bytes-counted width, POSIX's carry-on
+  on a bad number. `test`/`[` (testcmd.go) ports test.c, argument-count
+  rules and grammar both, with bash's status-2 messages. `-v`, `%(fmt)T`,
+  `%a`, and test's `-v`/`-R`/`-o OPT` are refused by name. Matches
+  `/bin/bash` over ~190 differential cases; 600 `[ ] && printf` lines
+  go from 1.29 s to 0.03 s.
 
 - **N-057** · raised `2026-1202-1415-n055-declared-error-in-assignment` · closed 2026-12-02, `2026-1202-1453-n057-unnamed-method-receiver`
   **`func (T) f()` parses: the method hoist takes an unnamed
