@@ -210,18 +210,22 @@ type the delimiter line.
 | `history [n]` | The session's input units, numbered (the last `n`). Empty in a script. |
 | `exec cmd ...` | Replaces grsh with `cmd` (same pid). Refused in an embedded session, and without a command (`exec >log` is not supported). |
 | `echo`, `true`, `false`, `pwd`, `:` | Run inside the shell — no fork — as a simple command, in a pipeline and in a background job alike. `echo` takes `-n`, `-e`, `-E` as bash's does, everywhere. `command echo` runs the platform's program. |
+| `printf format [args]` | bash's printf, inside the shell like `echo`: `%s %c %b %q %d %i %o %u %x %X %e %E %f %F %g %G %%`, flags `-+ 0#`, width and precision (`*` takes an argument), `\`-escapes in the format, and the format reused for extra arguments. Numbers read as bash reads them (`0x1f`, `010`, `"'A"` is 65); a bad one prints 0, says so, and makes the status 1. Width and precision count bytes, as bash's do. Not supported: `-v var` (use `x := fmt.Sprintf(...)`), `%(fmt)T`, `%a`. |
+| `test expr`, `[ expr ]` | bash's test, inside the shell: the file tests (`-e -f -d -s -r -w -x -L -h -p -S -b -c -u -g -k -O -G -N`, `-nt -ot -ef`), `-t fd`, strings (`-z -n = == != < >`), integers (`-eq -ne -lt -le -gt -ge`), `!`, `-a`, `-o` and `( )` (quoted, as in bash). Status 2 and bash's message for a malformed expression. `-v`, `-R` and `-o option` are refused: variables are Go, and so are the options. Go's `if` does the same job in Go code: `if exists("f") { ... }`. |
 
 #### Builtins in a pipeline
 
-A builtin that only reports — `echo`, `true`, `false`, `pwd`, `:`,
-`jobs`, `history`, `type`, `alias` (listing or asking, not defining),
-`dirs` (not `-c`) — can be a pipeline stage or run in the background:
+A builtin that only reports — `echo`, `printf`, `test`, `[`, `true`,
+`false`, `pwd`, `:`, `jobs`, `history`, `type`, `alias` (listing or
+asking, not defining), `dirs` (not `-c`) — can be a pipeline stage or
+run in the background:
 
 ```
 history | grep git
 alias | grep ll
 jobs | wc -l
 echo -e 'a\tb' | cat
+printf '%s\n' c a b | sort
 ```
 
 It runs inside the shell when the pipeline is set up (the moment bash

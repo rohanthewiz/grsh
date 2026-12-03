@@ -30,11 +30,18 @@ import (
 // inProcess are the commands run inside the shell in every position: as
 // a simple command directly, and as a pipeline or background stage
 // through a recording. `command NAME` runs the program of the same name.
+//
+// printf, test and [ joined in N-058 (printf.go, testcmd.go). They save
+// the fork in the shapes scripts repeat: `[ -f x ] && ...` chains and
+// `printf ... | cmd`.
 var inProcess = map[string]func(args []string, stdio Stdio) (int, error){
-	"true":  func([]string, Stdio) (int, error) { return 0, nil },
-	":":     func([]string, Stdio) (int, error) { return 0, nil },
-	"false": func([]string, Stdio) (int, error) { return 1, nil },
-	"echo":  builtinEcho,
+	"true":   func([]string, Stdio) (int, error) { return 0, nil },
+	":":      func([]string, Stdio) (int, error) { return 0, nil },
+	"false":  func([]string, Stdio) (int, error) { return 1, nil },
+	"echo":   builtinEcho,
+	"printf": builtinPrintf,
+	"test":   builtinTest,
+	"[":      builtinBracket,
 	"pwd": func(_ []string, stdio Stdio) (int, error) {
 		dir, err := os.Getwd()
 		if err != nil {

@@ -19,10 +19,10 @@ package shellexec
 //	reads stdin       yes                 yes                   no
 //
 // The recorded stage wins because of one fact about the builtins that can
-// sensibly be a stage: NONE of them reads its stdin. echo, pwd,
-// true/false, jobs, history, type, a listing alias or dirs (and printf or
-// test, were they added) -- each one's output is a function of its
-// arguments and the shell's state, nothing else. So the stage can run to completion at the moment the
+// sensibly be a stage: NONE of them reads its stdin. echo, printf, test,
+// pwd, true/false, jobs, history, type, a listing alias or dirs -- each
+// one's output is a function of its arguments and the shell's state,
+// nothing else. So the stage can run to completion at the moment the
 // pipeline is set up (the moment bash would fork its subshell), on the
 // evaluator's own goroutine, before any process exists:
 //
