@@ -421,7 +421,8 @@ captures buffer output.
   at any depth (`grid[1][:]`, `s.Cells[:]`, `p[:]` through a pointer).
 - **Struct methods**: top-level `func (p Point) Norm() float64 {...}`
   and `func (p *Point) Scale(f float64) {...}`; the receiver may be
-  unnamed, as in Go (`func (Point) Kind() string`). Go semantics: a value
+  unnamed, as in Go (`func (Point) Kind() string`), and so may the
+  method's own parameters (`func (p Point) At(int) float64`). Go semantics: a value
   receiver sees a copy, a pointer receiver gets the instance's address —
   it can mutate it, replace it whole (`*p = Point{}`), or keep it. A
   pointer method called on a nil `*T` runs with a nil receiver when the

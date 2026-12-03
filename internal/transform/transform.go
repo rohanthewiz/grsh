@@ -55,6 +55,17 @@ type ColEdit struct {
 	NewStart, NewEnd   int
 }
 
+// growth is how many bytes longer than the script's the edits leave a
+// line: the emitted offset of anything to the right of all of them is its
+// script offset plus this.
+func growth(edits []ColEdit) int {
+	g := 0
+	for _, e := range edits {
+		g += (e.NewEnd - e.NewStart) - (e.OrigEnd - e.OrigStart)
+	}
+	return g
+}
+
 // OrigCol maps a 1-based column of the EMITTED program back to the
 // 1-based column of the script, for the given script line.
 //
@@ -189,15 +200,19 @@ func rewriteGoChunk(name string, ch classify.Chunk, lines []string, addTab func(
 	}
 
 	// Top-level `func name(` → `name := func(` (same line, positions keep).
-	// hoist is the one rewrite that can precede a line's captures: the
-	// func/method hoist at the start of a chunk's first line. It is kept
-	// aside so the capture edits found afterwards -- which are measured on
-	// the already-hoisted line -- can be shifted back into script columns.
-	var hoist *ColEdit
+	//
+	// pre holds, per chunk line index, the rewrites that precede that
+	// line's captures: the func/method hoist at the start of the chunk's
+	// first line, and the `_ ` a method's unnamed parameters are given
+	// (unnamedParamSites), which may sit on any line the parameter list
+	// spans. They are kept aside, left to right, so the capture edits
+	// found afterwards -- measured on the already-rewritten line -- can be
+	// shifted back into script columns.
+	var pre map[int][]ColEdit
 	if ch.Depth == 0 {
 		if m := topFuncRe.FindStringSubmatch(lines[0]); m != nil {
 			repl := m[1] + m[2] + " := func("
-			hoist = &ColEdit{OrigStart: len(m[1]), OrigEnd: len(m[0]), NewStart: len(m[1]), NewEnd: len(repl)}
+			pre = map[int][]ColEdit{0: {{OrigStart: len(m[1]), OrigEnd: len(m[0]), NewStart: len(m[1]), NewEnd: len(repl)}}}
 			lines[0] = repl + lines[0][len(m[0]):]
 		}
 		// Method `func (p Point) Dist(` → `__m_Point_Dist := func(p Point, `
@@ -210,13 +225,17 @@ func rewriteGoChunk(name string, ch classify.Chunk, lines []string, addTab func(
 			// method's own parameters are named: `func(T, k int)` is
 			// T and k, both int, which parses and silently misbinds. `_`
 			// keeps the receiver a type, matching what a named receiver
-			// emits. Both forms therefore need the method's own
-			// parameters to be named: `func (T) f(int)` emits
-			// `func(_ T, int)`, which mixes named and unnamed parameters
-			// and go/parser refuses it, loudly, at the declaration.
+			// emits. Either way the receiver is a NAMED parameter, so the
+			// method's own parameters must be named too: `func (T) f(int)`
+			// would emit `func(_ T, int)`, which go/parser refuses
+			// (`missing parameter type`). Unnamed ones are named `_` just
+			// below (N-060).
 			if recvName == "" {
 				recvName = "_"
 			}
+			// Read the parameter list BEFORE the hoist rewrites line 0, so
+			// the sites are in script columns. m[0] ends at the list's "(".
+			sites := unnamedParamSites(lines, len(m[0])-1)
 			rest := lines[0][len(m[0]):]
 			head := indent + MethodPrefix + recvType + "_" + name +
 				" := func(" + recvName + " " + star + recvType
@@ -227,8 +246,22 @@ func rewriteGoChunk(name string, ch classify.Chunk, lines []string, addTab func(
 			// swap -- the receiver moves into the parameter list -- but
 			// it is still one contiguous replacement of the declaration's
 			// opening, which is all a ColEdit describes.
-			hoist = &ColEdit{OrigStart: len(indent), OrigEnd: len(m[0]), NewStart: len(indent), NewEnd: len(head)}
+			pre = map[int][]ColEdit{0: {{OrigStart: len(indent), OrigEnd: len(m[0]), NewStart: len(indent), NewEnd: len(head)}}}
 			lines[0] = head + rest
+
+			// `_ ` before each unnamed parameter's type. Each insertion
+			// is its own ColEdit with an empty original range, so OrigCol
+			// sends a column on the `_ ` to the type it precedes and
+			// shifts everything after it back by two. Sites come in list
+			// order, so on any one line they are left to right, and the
+			// emitted offset is the script offset plus what has already
+			// grown on that line: the hoist's growth on line 0, two bytes
+			// per earlier insertion.
+			for _, s := range sites {
+				at := s.off + growth(pre[s.line])
+				lines[s.line] = lines[s.line][:at] + "_ " + lines[s.line][at:]
+				pre[s.line] = append(pre[s.line], ColEdit{OrigStart: s.off, OrigEnd: s.off, NewStart: at, NewEnd: at + 2})
+			}
 		}
 	}
 
@@ -241,16 +274,17 @@ func rewriteGoChunk(name string, ch classify.Chunk, lines []string, addTab func(
 		lines[i] = rewritten
 
 		// Column bookkeeping for this line. rewriteCaptures reports its
-		// edits against the line it was GIVEN; on the first line that may
-		// already be the hoisted one, so its "original" offsets are
-		// hoisted-line offsets and sit `grow` bytes right of the script's.
-		// A capture cannot start inside the hoisted prefix (that prefix
-		// ends at the opening paren of the parameter list), so every
-		// capture edit lies wholly after it and one subtraction suffices.
+		// edits against the line it was GIVEN, which may already carry
+		// the hoist (line 0) or a parameter's `_ ` (any line of the
+		// list), so its "original" offsets sit `grow` bytes right of the
+		// script's. Every capture lies wholly after those rewrites: the
+		// hoisted prefix ends at the opening paren of the parameter list,
+		// and a list with a `$(` in it is never given `_ ` (the scanner
+		// refuses the "$"), so one subtraction suffices.
 		var edits []ColEdit
-		if i == 0 && hoist != nil {
-			edits = append(edits, *hoist)
-			grow := (hoist.NewEnd - hoist.NewStart) - (hoist.OrigEnd - hoist.OrigStart)
+		if p := pre[i]; len(p) > 0 {
+			edits = append(edits, p...)
+			grow := growth(p)
 			for k := range caps {
 				caps[k].OrigStart -= grow
 				caps[k].OrigEnd -= grow

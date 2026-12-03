@@ -47,6 +47,21 @@ func (*Unit) Times(k int) int { return k * 10 }
 var u Unit
 fmt.Println(u.Name(), u.Times(3))
 
+# Unnamed parameters too, with either receiver, and a list across lines.
+func (r Rect) Scaled(float64) float64 { return r.Area() * 2 }
+
+func (Unit) Join(string, ...string) string { return "joined" }
+
+func (r *Rect) Grow(
+	float64,
+	int,
+) float64 {
+	r.W++
+	return r.W
+}
+
+fmt.Println(r.Scaled(9), u.Join("a", "b", "c"), r.Grow(1, 2))
+
 # iff: the lazy ternary. Only the taken branch evaluates.
 var xs []string
 fmt.Println(iff(len(xs) > 0, xs[0], "empty"))

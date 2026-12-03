@@ -195,6 +195,11 @@ func TestEachRewriteKeepsPositions(t *testing.T) {
 		{"method with no params", "type P struct{ X int }\nfunc (p *P) Bump() { p.X++ }\n"},
 		{"method with an unnamed receiver", "type P struct{ X int }\nfunc (P) Get(k int) int { return k + tail }\n"},
 		{"pointer method with an unnamed receiver", "type P struct{ X int }\nfunc ( *P ) Bump() { tail++ }\n"},
+		// N-060: each `_ ` is a 2-byte insertion after the hoist, so
+		// `tail` and the capture after it are off by hoist + 2 + 2
+		// unless every edit on the line is accounted for.
+		{"method with unnamed params then a capture", "type P struct{ X int }\nfunc (P) Get(int, string) string { return $(echo hi) + tail }\n"},
+		{"method with unnamed params across lines", "type P struct{ X int }\nfunc (p *P) Grow(\n\tint, []string,\n\t...float64,\n) int { return p.X + tail }\n"},
 		{"shell chunk keeps the line", "echo one\nx := 1\nls -l |\n  wc -l\ny := x + 2\n"},
 		{"import block", "import (\n\t\"strings\"\n\tm \"math\"\n)\nz := strings.ToUpper(\"q\")\n"},
 		{"capture inside a string is not one", "s := \"$(echo no)\" + `$(nor this)` // $(or this)\nk := s\n"},
@@ -218,7 +223,9 @@ func TestEachRewriteKeepsPositions(t *testing.T) {
 // unnamed receiver (N-057) used to go unmatched, leaving `func (T) f()`
 // in a function body, where go/parser refused it. It is bound to `_`: a
 // bare `T` would be read as a parameter name when the method's own
-// parameters are named (`func(T, k int)` is two ints).
+// parameters are named (`func(T, k int)` is two ints). Since the receiver
+// is then always named, unnamed method parameters are named `_` (N-060):
+// `func(t T, int)` mixes the two forms, which go/parser refuses.
 func TestMethodHoistForEveryReceiverSpelling(t *testing.T) {
 	for _, c := range []struct{ decl, want string }{
 		{"func (p P) Get(k int) int { return k }", "__m_P_Get := func(p P, k int) int { return k }"},
@@ -227,6 +234,23 @@ func TestMethodHoistForEveryReceiverSpelling(t *testing.T) {
 		{"func (*P) Get(k int) int { return k }", "__m_P_Get := func(_ *P, k int) int { return k }"},
 		{"func ( * P ) Get() int { return 1 }", "__m_P_Get := func(_ *P) int { return 1 }"},
 		{"func (P) Get() int { return 1 }", "__m_P_Get := func(_ P) int { return 1 }"},
+
+		// N-060: the method's own parameters unnamed. The receiver is
+		// always a named parameter, so each of them is named `_`.
+		{"func (p P) Get(int) int { return 1 }", "__m_P_Get := func(p P, _ int) int { return 1 }"},
+		{"func (P) Get(int, string) int { return 1 }", "__m_P_Get := func(_ P, _ int, _ string) int { return 1 }"},
+		{"func (*P) Get(...int) int { return 1 }", "__m_P_Get := func(_ *P, _ ...int) int { return 1 }"},
+		{"func (p P) Get( int ) int { return 1 }", "__m_P_Get := func(p P,  _ int ) int { return 1 }"},
+		// Only the list's own fields: the func type's (int) stays as is.
+		{"func (p P) Get(func(int) int, []string) int { return 1 }", "__m_P_Get := func(p P, _ func(int) int, _ []string) int { return 1 }"},
+		// (P, P) is two unnamed types, decided by go/parser: a text
+		// sniff could take them for two names awaiting a type.
+		{"func (p P) Get(P, P) int { return 1 }", "__m_P_Get := func(p P, _ P, _ P) int { return 1 }"},
+		// A ")" in a comment does not end the list.
+		{"func (p P) Get(int /* ) */, string) int { return 1 }", "__m_P_Get := func(p P, _ int /* ) */, _ string) int { return 1 }"},
+		// Named parameters, grouped or not, are left alone.
+		{"func (p P) Get(a, b int) int { return a }", "__m_P_Get := func(p P, a, b int) int { return a }"},
+		{"func (P) Get(a int, s string) int { return a }", "__m_P_Get := func(_ P, a int, s string) int { return a }"},
 	} {
 		res := emit(t, "m.grsh", "type P struct{ X int }\n"+c.decl+"\n")
 		if body := emittedBody(t, res); len(body) < 2 || body[1] != c.want {
@@ -235,6 +259,28 @@ func TestMethodHoistForEveryReceiverSpelling(t *testing.T) {
 		if _, err := parser.ParseFile(token.NewFileSet(), "m.go", res.GoSrc, 0); err != nil {
 			t.Errorf("%s: emitted Go does not parse: %v\n%s", c.decl, err, res.GoSrc)
 		}
+	}
+}
+
+// A parameter list across lines gets its `_ ` on the line each parameter
+// is on, and keeps the line count. A list with a capture in it is not
+// a Go parameter list; it is left for go/parser to refuse, not guessed at.
+func TestMethodHoistNamesUnnamedParamsAcrossLines(t *testing.T) {
+	src := "type P struct{ X int }\nfunc (p *P) Grow(\n\tint, []string,\n\t...float64,\n) int { return 1 }\n"
+	want := []string{
+		"__m_P_Grow := func(p *P, ",
+		"\t_ int, _ []string,",
+		"\t_ ...float64,",
+		") int { return 1 }",
+	}
+	body := emittedBody(t, emit(t, "ml.grsh", src))
+	if len(body) < 5 || strings.Join(body[1:5], "\n") != strings.Join(want, "\n") {
+		t.Errorf("emitted\n%s\nwant\n%s", strings.Join(body, "\n"), strings.Join(want, "\n"))
+	}
+
+	body = emittedBody(t, emit(t, "cap.grsh", "type P struct{ X int }\nfunc (p P) Get($(echo int)) int { return 1 }\n"))
+	if len(body) < 2 || strings.Contains(body[1], "_ ") {
+		t.Errorf("a list holding a capture was given `_ `: %q", body)
 	}
 }
 
