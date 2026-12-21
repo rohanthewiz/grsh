@@ -157,8 +157,16 @@ var loopShapes = []struct {
 		// keeps it, so Go places it on the stack; evalArgs' slice escapes.
 		// What is left: the parameter scope and its bindings, the frame,
 		// the return's []Value, and the boxed ints.
-		allocs:     6,
-		walkAllocs: 9,
+		//
+		// 3 (N-064): the call is one allocation, and the other two are
+		// the boxed ints (i++ and a + 1). The frame is a value in a reused
+		// slice, and the scope, its bindings and a return slot for the
+		// one result are one block (newCallScope). Walked, 7: the frame
+		// and the separate bindings array go, while the walker's return
+		// still builds its own slice. TestCallAllocations prices a call
+		// alone, layout by layout.
+		allocs:     3,
+		walkAllocs: 7,
 	},
 	{
 		// The priced case for Go 1.22 clause variables: a func literal
@@ -175,8 +183,12 @@ var loopShapes = []struct {
 		},
 		// Compiled, 10: the closure's body scope. The loop body declares
 		// f, so its scope stays.
-		allocs:     10,
-		walkAllocs: 11,
+		//
+		// 8 (N-064): the call's frame, and its return slice, which now
+		// shares the parameter scope's block. f has no parameters, so
+		// there was no bindings array to merge. Walked, 10: the frame only.
+		allocs:     8,
+		walkAllocs: 10,
 	},
 }
 
@@ -259,6 +271,12 @@ func perIterationAllocs(t *testing.T, body func(n int) string) float64 {
 // And 2 / 2 / 4 / 6 / 10 compiled (N-036), against the walker's 3 / 4 /
 // 5 / 9 / 11, which still hold under GRSH_INTERP=walk. Each mode is held
 // to its own counts, so a change to either evaluator shows up.
+//
+// Then 2 / 2 / 4 / 3 / 8 compiled and 3 / 4 / 5 / 7 / 10 walked, once a
+// call's frame stopped being allocated and its scope, bindings and return
+// slot became one block (N-064). Only the two shapes that call tripped.
+// scope_test.go passed unchanged: the scope is the same Env with the same
+// bindings, only where its memory comes from moved.
 func TestLoopAllocationShape(t *testing.T) {
 	for _, shape := range loopShapes {
 		t.Run(shape.name, func(t *testing.T) {

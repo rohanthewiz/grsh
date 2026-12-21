@@ -222,6 +222,119 @@ func (e *Env) reserve(n int) {
 	}
 }
 
+// newCallScope makes a function call's parameter scope, with room for n
+// bindings and, when ret, a one-value return slot (see Interp.retBuf),
+// all in ONE allocation.
+//
+// The scope used to be two allocations, the Env and the backing array
+// reserve gave it, and a function's one-value `return x` allocated a
+// third, the []Value carrying x back. All three live exactly as long as
+// the call does (or as long as something keeps the scope, such as a
+// closure made in the body, or a caller holding the returned slice), so
+// they are one block:
+//
+//	┌──────────────── one allocation ────────────────┐
+//	│ Env{parent, vars, ...} │ [n]binding │ [1]Value │
+//	└────────────┬───────────┴─────▲──────┴────▲─────┘
+//	             └─ vars = [:0:n] ─┘           └─ the return slot
+//
+// It is not a byte saving. Each block lands in the size class the parts
+// summed to, e.g. 48+40+16 = 104 -> 112 against 48 + 48 + 16. What it
+// saves is the allocator's per-object work, twice per call.
+//
+// The bindings array is a fixed size, so a shape is spelled out for each
+// n up to four, which covers nearly every script function. Past that, or
+// when the slot is not wanted, it falls back to the old two allocations,
+// with no slot (a nil slot makes the return allocate, as before). n is
+// exact (callClosure counts the parameters and named results the scope
+// will receive), so vars never outgrows the array. If it ever did,
+// append would move it to the heap, which is correct, just not cheaper.
+//
+// The slot is only wanted by a function with exactly one unnamed result.
+// Every other function would carry 16 dead bytes, which for most n moves
+// the block up a size class, so those get the shapes without one.
+func newCallScope(parent *Env, n int, ret bool) (*Env, *[1]Value) {
+	if ret {
+		switch n {
+		case 0:
+			b := new(struct {
+				env Env
+				ret [1]Value
+			})
+			b.env.parent = parent
+			return &b.env, &b.ret
+		case 1:
+			b := new(struct {
+				env  Env
+				vars [1]binding
+				ret  [1]Value
+			})
+			b.env.parent, b.env.vars = parent, b.vars[:0]
+			return &b.env, &b.ret
+		case 2:
+			b := new(struct {
+				env  Env
+				vars [2]binding
+				ret  [1]Value
+			})
+			b.env.parent, b.env.vars = parent, b.vars[:0]
+			return &b.env, &b.ret
+		case 3:
+			b := new(struct {
+				env  Env
+				vars [3]binding
+				ret  [1]Value
+			})
+			b.env.parent, b.env.vars = parent, b.vars[:0]
+			return &b.env, &b.ret
+		case 4:
+			b := new(struct {
+				env  Env
+				vars [4]binding
+				ret  [1]Value
+			})
+			b.env.parent, b.env.vars = parent, b.vars[:0]
+			return &b.env, &b.ret
+		}
+	} else {
+		switch n {
+		case 1:
+			b := new(struct {
+				env  Env
+				vars [1]binding
+			})
+			b.env.parent, b.env.vars = parent, b.vars[:0]
+			return &b.env, nil
+		case 2:
+			b := new(struct {
+				env  Env
+				vars [2]binding
+			})
+			b.env.parent, b.env.vars = parent, b.vars[:0]
+			return &b.env, nil
+		case 3:
+			b := new(struct {
+				env  Env
+				vars [3]binding
+			})
+			b.env.parent, b.env.vars = parent, b.vars[:0]
+			return &b.env, nil
+		case 4:
+			b := new(struct {
+				env  Env
+				vars [4]binding
+			})
+			b.env.parent, b.env.vars = parent, b.vars[:0]
+			return &b.env, nil
+		}
+	}
+	// n == 0 without a slot: a bare Env, as NewEnv makes; reserve does
+	// nothing for 0. n > 4: two allocations, and no slot.
+	e := NewEnv(parent)
+	e.reserve(n)
+	return e, nil
+}
+
 // typeOfBinding returns the declared type of the nearest binding of name,
 // or nil when it is unbound or dynamically typed.
 func (e *Env) typeOfBinding(name string) *TypeDesc {

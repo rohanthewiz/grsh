@@ -471,9 +471,21 @@ func (in *Interp) callClosure(call ast.Node, cl *Closure, args []Value) ([]Value
 		in.lastSig = resultSig{ft: cl.Fn.Type}
 	}()
 
-	scope := NewEnv(cl.Env)
 	params := in.paramTypes(cl)
-	scope.reserve(len(params))
+	// The scope is made for exactly the bindings it will receive: one per
+	// parameter, then one per named result (bindResults, below). A blank
+	// `_` result binds nothing and over-counts by one, which is harmless.
+	// Asking for the named results here, before the argument check, has
+	// no effect beyond building them on the first call, which the check
+	// failing would only have postponed.
+	nb := len(params)
+	ni := cl.namedResultList()
+	if ni != nil {
+		nb += len(ni.params)
+	}
+	// One allocation for the scope, its bindings and the return slot
+	// (newCallScope). ret is nil unless this call can use the slot.
+	scope, ret := newCallScope(cl.Env, nb, in.wantsRetSlot(cl))
 	variadic := len(params) > 0 && params[len(params)-1].variadic
 
 	fixed := len(params)
@@ -530,12 +542,24 @@ func (in *Interp) callClosure(call ast.Node, cl *Closure, args []Value) ([]Value
 	// zero values, before the body runs (N-051). nil for every function
 	// whose results are unnamed, which then pays this one check.
 	var results *namedResults
-	if ni := cl.namedResultList(); ni != nil {
+	if ni != nil {
 		results = in.bindResults(cl, ni, scope)
 	}
 
 	in.pushFrame()
+	// The body's `return x` writes into this call's slot (returnStmt). The
+	// caller's slot is saved and put back right after the body, BEFORE
+	// popFrame: each deferred call sets its own, and the caller's must be
+	// in place when control returns to it, which may still be partway
+	// through its own `return f(...) + 1`.
+	//
+	// If a Go panic skips the restore, a slot is left behind that is either
+	// already taken (nil) or one nothing has written yet. In either case
+	// no live slice points at it, since the slot is taken at most once.
+	savedRet := in.retBuf
+	in.retBuf = ret
 	ctl, err := in.runBody(cl, scope)
+	in.retBuf = savedRet
 	// `return a, b` ASSIGNS the named results, and does so before the
 	// deferred calls run -- which is what lets a deferred closure read
 	// and change what the function returns.

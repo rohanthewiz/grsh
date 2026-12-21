@@ -158,7 +158,20 @@ type Interp struct {
 	stdio   shellexec.Stdio
 	tab     []*shellparse.CmdList
 	globals *Env
-	frames  []*frame
+
+	// frames is the stack of live function calls' frames, held by value
+	// so that pushing one is an append into storage the previous calls
+	// already grew, with no allocation (see pushFrame).
+	frames []frame
+
+	// retBuf is the one-value return slot of the call whose body is
+	// running, or nil when that call has none (see callScope): a compiled
+	// `return x` writes x there instead of allocating a []Value to carry
+	// it. callClosure sets it around the body, saving the caller's, and
+	// returnStmt TAKES it -- reads it and clears it -- so each slot is
+	// written once, and the slice handed back over it is never written
+	// again.
+	retBuf *[1]Value
 
 	// callChain is the live stack of script-level function names, one
 	// entry per active closure call -- so its length IS the call depth,
@@ -189,11 +202,18 @@ type Interp struct {
 
 // frame holds per-function-call state (deferred calls).
 //
-// The panic/recover state is deliberately NOT here. Every call allocates a
+// The panic/recover state is deliberately NOT here. Every call pushes a
 // frame, and widening it from one slice to four fields for the sake of
 // the rare call that panics cost ~30ns on every script function call
 // (BenchmarkLoop/closure-call). It lives on Interp.panics instead, which
 // is touched only while a recoverable error runs a frame's defers.
+//
+// A frame is a value in Interp.frames, not a pointer to one. It used to
+// be allocated per call (`&frame{}`), one of the four allocations every
+// script function call made, though most calls never defer anything and
+// leave the frame empty. As a value, a call that defers nothing costs
+// an append into a slice whose storage outer calls already grew; a call
+// that does defer pays for its defers slice, as it did before.
 type frame struct {
 	defers []deferredCall
 }
@@ -235,10 +255,14 @@ func (in *Interp) strayBranch(at ast.Node, ctl control) error {
 	return nil
 }
 
-func (in *Interp) pushFrame() *frame {
-	f := &frame{}
-	in.frames = append(in.frames, f)
-	return f
+// pushFrame opens the frame of a call about to run its body.
+//
+// It returns nothing, deliberately: a pointer into in.frames is valid
+// only until the next push, which may move the slice, and every call the
+// body makes pushes. The one writer, the defer statement, takes the top
+// frame's address after evaluating its arguments and uses it at once.
+func (in *Interp) pushFrame() {
+	in.frames = append(in.frames, frame{})
 }
 
 // popFrame runs the frame's deferred calls in LIFO order. The first defer
@@ -258,8 +282,17 @@ func (in *Interp) pushFrame() *frame {
 //	                 return recovered=true, nil
 //	                 (callClosure then hands back zero results)
 func (in *Interp) popFrame(bodyErr error) (recovered bool, err error) {
-	f := in.frames[len(in.frames)-1]
-	in.frames = in.frames[:len(in.frames)-1]
+	// The frame is COPIED out and its slot cleared before any deferred
+	// call runs. Each deferred call pushes a frame of its own into that
+	// same slot, so the slot cannot still be the list being run. f's copy
+	// of the defers slice is the only reference left, and clearing the
+	// slot also drops the deferred closures and their arguments once they
+	// have run, instead of keeping them alive past the top of the stack
+	// until some later call happens to reuse the slot.
+	top := len(in.frames) - 1
+	f := in.frames[top]
+	in.frames[top] = frame{}
+	in.frames = in.frames[:top]
 	err = bodyErr
 	var pc *panicCtx
 	if bodyErr != nil && len(f.defers) > 0 && recoverable(bodyErr) {
@@ -883,7 +916,10 @@ func (in *Interp) evalStmt(env *Env, st ast.Stmt) (control, error) {
 		if len(in.frames) == 0 {
 			return control{}, in.errAt(n, "internal: defer outside a frame")
 		}
-		f := in.frames[len(in.frames)-1]
+		// Addressed only now, after the callee and arguments are
+		// evaluated. Those may call functions, and each call's push can
+		// move in.frames (frames are values; see frame).
+		f := &in.frames[len(in.frames)-1]
 		f.defers = append(f.defers, deferredCall{node: n.Call, fn: fnV, args: args})
 		return control{}, nil
 

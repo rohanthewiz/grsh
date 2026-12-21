@@ -376,6 +376,76 @@ for i := 0; i < 3; i++ {
 	s = g(s)
 }
 fmt.Println(s)`, want: "3\n"},
+
+	// ---- a call's return slot and value frames (N-064) ----
+
+	// f's slot is taken only after a(x) and b(x) have each set and
+	// restored the slot around their own bodies; if either left its own in
+	// place, f would write into a slot a caller already holds.
+	{name: "a return slot outlives the calls its value makes", src: `a := func(x int) int { return x * 10 }
+b := func(x int) int { return x + 1 }
+f := func(x int) int { return a(x) + b(x) }
+fmt.Println(f(2), f(3), f(2)+f(3))`, want: "23 34 57\n"},
+
+	// The deferred closure runs after f's return has taken f's slot, and
+	// it has a result of its own, so it has a slot of its own. g then
+	// takes ITS slot after f has returned.
+	{name: "a deferred call's return does not replace the function's", src: `f := func() int {
+	defer func() int { return 99 }()
+	return 1
+}
+g := func() int { return f() + 10 }
+fmt.Println(f(), g())`, want: "1 11\n"},
+
+	// `return inner(x)` passes inner's slice on, so the outer call returns
+	// a slice over inner's slot, and its own slot goes unused. Each
+	// element appended has to be its own value.
+	{name: "a return passes a callee's slot on", src: `inner := func(x int) int { return x * 2 }
+outer := func(x int) int { return inner(x) }
+xs := []int{}
+for i := 0; i < 4; i++ {
+	xs = append(xs, outer(i))
+}
+fmt.Println(xs)`, want: "[0 2 4 6]\n"},
+
+	// Named results never return through the slot. The deferred n++ has to
+	// reach what the caller gets.
+	{name: "a named result still sees its defers", src: `f := func(a int) (n int) {
+	defer func() { n++ }()
+	return a * 2
+}
+fmt.Println(f(5))`, want: "11\n"},
+
+	// A defer's arguments are evaluated before the defer is recorded, and
+	// here they recurse 40 calls deep, each pushing a frame, which grows
+	// and moves in.frames. The defer must land on f's frame as it is AFTER
+	// that growth, not on a stale copy of the slice.
+	{name: "a defer's arguments may grow the frame stack", src: `depth := 0
+rec := func(n int) int {
+	defer func() { depth++ }()
+	if n == 0 {
+		return 0
+	}
+	return rec(n-1) + 1
+}
+f := func() {
+	defer fmt.Println("deferred", rec(40))
+	fmt.Println("body")
+}
+f()
+fmt.Println(depth)`, want: "body\ndeferred 40\n41\n"},
+
+	// A deferred call defers too. popFrame has cleared the slot it is
+	// running from, so the inner defer lands in a frame of its own.
+	{name: "a deferred call's own defers run", src: `f := func() {
+	defer func() {
+		defer fmt.Println("inner")
+		fmt.Println("outer")
+	}()
+	defer fmt.Println("second")
+	fmt.Println("body")
+}
+f()`, want: "body\nsecond\nouter\ninner\n"},
 }
 
 // TestCompiledMatchesWalker is the differential check: same script, both

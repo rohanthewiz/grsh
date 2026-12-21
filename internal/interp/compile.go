@@ -142,6 +142,27 @@ func (in *Interp) runBody(cl *Closure, scope *Env) (control, error) {
 	return fc.body(in, scope)
 }
 
+// wantsRetSlot reports whether a call of cl should get a one-value return
+// slot (newCallScope, Interp.retBuf). That requires two things:
+//
+//   - The body runs compiled, with runBody's test. Only the compiled
+//     `return x` writes the slot; the walker's builds its own slice.
+//   - cl declares exactly one result, unnamed: `func(...) T`. With no
+//     result there is nothing to carry. Several go in a slice of their
+//     own length. Named ones are read back from their bindings after the
+//     defers (namedResults.read), so the slot would never be what returns.
+//
+// Asked per call, from fields already in cache. The answer does not
+// change for a given closure, but caching it would add a field to
+// Closure, which is at the top of its size class (see Closure.code).
+func (in *Interp) wantsRetSlot(cl *Closure) bool {
+	if in.walkOnly || cl.code == nil {
+		return false
+	}
+	res := cl.Fn.Type.Results
+	return res != nil && len(res.List) == 1 && len(res.List[0].Names) == 0
+}
+
 // loopCode returns the compiled core of a for or range loop the walker
 // has reached, compiling it on first use. "Core" because evalStmt has
 // already run the statement prologue (stmtStart) when it gets here.
@@ -1395,17 +1416,52 @@ func (c *compiler) returnStmt(n *ast.ReturnStmt) execFn {
 			return control{kind: ctlReturn}, nil
 		}
 	case 1:
-		m := c.multi(n.Results[0])
+		// A call or a type assertion may yield several values, and the
+		// return passes them all on: multi, as the walker's evalExpr.
+		switch ast.Unparen(n.Results[0]).(type) {
+		case *ast.CallExpr, *ast.TypeAssertExpr:
+			m := c.multi(n.Results[0])
+			return func(in *Interp, env *Env) (control, error) {
+				if err := stmtStart(in); err != nil {
+					return control{}, err
+				}
+				vals, err := m(in, env)
+				if err != nil {
+					return control{}, err
+				}
+				in.lastReturn = n
+				return control{kind: ctlReturn, vals: vals}, nil
+			}
+		}
+		// Any other expression is exactly one value, the case multi
+		// would wrap in a fresh []Value{v}. That slice was one of the four
+		// allocations of every script function call, so the value goes
+		// into the call's return slot instead (Interp.retBuf), when it has
+		// one, which a `func(...) T` called from compiled code does.
+		//
+		// The slot is TAKEN: read, then cleared, so that it is written
+		// once and the slice returned over it belongs to whoever receives
+		// it. That is what makes it safe for callers to hold a returned
+		// slice, as they may (evalArgsFor). The slot is part of this call's
+		// own scope allocation, nothing else refers to it, and no later
+		// return can find it. The take comes after x has run, because the
+		// calls x makes each set and restore the slot around their bodies.
+		x := c.expr(n.Results[0])
 		return func(in *Interp, env *Env) (control, error) {
 			if err := stmtStart(in); err != nil {
 				return control{}, err
 			}
-			vals, err := m(in, env)
+			v, err := x(in, env)
 			if err != nil {
 				return control{}, err
 			}
 			in.lastReturn = n
-			return control{kind: ctlReturn, vals: vals}, nil
+			if b := in.retBuf; b != nil {
+				in.retBuf = nil
+				b[0] = v
+				return control{kind: ctlReturn, vals: b[:]}, nil
+			}
+			return control{kind: ctlReturn, vals: []Value{v}}, nil
 		}
 	}
 	results := make([]evalFn, len(n.Results))
