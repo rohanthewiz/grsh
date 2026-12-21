@@ -1,6 +1,12 @@
-// Package interp is grsh's tree-walking evaluator for the Go subset.
-// It executes the __main body produced by the transform stage; shell
-// fragments surface as __shell(n)/__capture(n) calls into shellexec.
+// Package interp is grsh's evaluator for the Go subset. It executes the
+// __main body produced by the transform stage; shell fragments surface as
+// __shell(n)/__capture(n) calls into shellexec.
+//
+// Two evaluators share the work. The tree-walker (evalStmt, eval1) is
+// the definition of the language. compile.go turns the AST into Go
+// closures that mirror the walker's cases one for one, and runs those for
+// every statement it covers, handing the rest back to the walker.
+// GRSH_INTERP=walk runs the walker alone.
 package interp
 
 import (
@@ -56,6 +62,16 @@ type source struct {
 	// first use.
 	text  string
 	lines []string
+
+	// funcs and loops are the unit's compiled code (compile.go), keyed by
+	// the AST node it was built from, on the source for the reason lits
+	// is: the code lives exactly as long as some closure still needs the
+	// unit's nodes. funcs holds one *funcCode per function literal, shared
+	// by every Closure made from it; loops holds the for and range loops
+	// the walker reached and handed over. Both are bounded by
+	// codeCacheMax, as lits is by litCacheMax.
+	funcs map[*ast.FuncLit]*funcCode
+	loops map[ast.Stmt]execFn
 }
 
 // line returns 1-based script line n of the unit, or "" when the text is
@@ -163,6 +179,12 @@ type Interp struct {
 	// that a recover() may stop; see panicCtx. Empty except while a
 	// recoverable error is running some frame's defers.
 	panics []*panicCtx
+
+	// walkOnly turns the compiled evaluator off (compile.go), leaving
+	// every node to the tree-walker. It exists to check the compiler
+	// against the walker it replaces: GRSH_INTERP=walk runs any test or
+	// script both ways, and TestCompiledMatchesWalker does so in-process.
+	walkOnly bool
 }
 
 // frame holds per-function-call state (deferred calls).
@@ -290,9 +312,21 @@ type Closure struct {
 	Fn   *ast.FuncLit
 	Env  *Env
 
-	// src is the parse Fn belongs to; nil for a closure built outside a
-	// Run (tests), which then evaluates under whatever is current.
-	src *source
+	// code is what Fn's body runs as, shared by every Closure made from
+	// the same literal in the same unit: the parse Fn belongs to (src,
+	// which used to be a field here) and the body compiled on the first
+	// call (compile.go).
+	//
+	// It REPLACED src rather than joining it. A Closure is 80 bytes, the
+	// top of its size class, and is allocated on every evaluation of a
+	// `func(...){...}`; one more pointer would have moved each of those
+	// into the 96-byte class. src is a property of the literal, not of
+	// the instance, so it moved into the shared holder at no cost.
+	//
+	// nil for a Closure built by hand outside the evaluator (none are,
+	// today): it then has no source, as a nil src had, and its body is
+	// walked.
+	code *funcCode
 
 	// params is Fn's parameter list flattened to names, computed on the
 	// first call and kept. It depends only on Fn, which never changes,
@@ -359,6 +393,15 @@ func (in *Interp) enter(s *source) (prev *source) {
 	return prev
 }
 
+// source is the parse c's body belongs to, or nil when unknown, in which
+// case the body evaluates under whatever unit is current.
+func (c *Closure) source() *source {
+	if c.code == nil {
+		return nil
+	}
+	return c.code.src
+}
+
 func (c *Closure) String() string {
 	if c.Name != "" {
 		return "func " + c.Name
@@ -414,7 +457,7 @@ func New(sh *shellexec.State, stdio shellexec.Stdio, builtinFns map[string]any) 
 	for k, v := range builtinFns {
 		g.Define(k, v)
 	}
-	return &Interp{sh: sh, stdio: stdio, globals: g, id: interpIDs.Add(1)}
+	return &Interp{sh: sh, stdio: stdio, globals: g, id: interpIDs.Add(1), walkOnly: walkByDefault}
 }
 
 // interpIDs numbers interpreters from 1, so the zero StructType.home --
@@ -495,11 +538,22 @@ func (in *Interp) RunUnitSource(fset *token.FileSet, f *ast.File, colFix func(li
 	}
 	for _, st := range body.List {
 		if name, fl, ok := topFuncAssign(st); ok {
-			in.globals.Define(name, &Closure{Name: name, Fn: fl, Env: in.globals, src: in.src})
+			in.globals.Define(name, &Closure{Name: name, Fn: fl, Env: in.globals, code: in.funcCodeFor(fl)})
 		}
 	}
 	in.pushFrame()
 	var runErr error
+	// The top-level statements are compiled too (compile.go), one at a
+	// time as they are reached. Each runs once, so compiling saves them
+	// nothing, but it costs about what one walk does. What it buys is
+	// that every statement of every script, test and REPL input goes
+	// through ONE evaluator. Otherwise the tests that drive the
+	// interpreter, nearly all of them top-level code, would exercise the
+	// walker while the loops and functions of real scripts ran compiled.
+	var c *compiler
+	if !in.walkOnly {
+		c = &compiler{src: unit}
+	}
 	for _, st := range body.List {
 		if _, _, ok := topFuncAssign(st); ok {
 			// Hoisted above, so nothing runs here. Its place in the unit
@@ -509,7 +563,13 @@ func (in *Interp) RunUnitSource(fset *token.FileSet, f *ast.File, colFix func(li
 			in.sh.GoStmtSeq = in.sh.StatusSeq
 			continue
 		}
-		ctl, err := in.evalStmt(in.globals, st)
+		var ctl control
+		var err error
+		if c != nil {
+			ctl, err = c.stmt(st)(in, in.globals)
+		} else {
+			ctl, err = in.evalStmt(in.globals, st)
+		}
 		if err != nil {
 			runErr = err
 			break
@@ -726,10 +786,22 @@ func (in *Interp) evalStmt(env *Env, st ast.Stmt) (control, error) {
 		}
 		return control{}, nil
 
+	// A loop the walker reaches is handed to the compiled evaluator: a
+	// loop is where a statement runs many times, so it is where compiling
+	// pays for itself (compile.go). The prologue above has already run, so
+	// the loop's compiled core starts at what evalFor/evalRange do first.
+	// evalFor and evalRange stay as the walker's own versions, which
+	// GRSH_INTERP=walk still runs, for checking the compiled ones.
 	case *ast.ForStmt:
+		if !in.walkOnly {
+			return in.loopCode(n)(in, env)
+		}
 		return in.evalFor(env, n)
 
 	case *ast.RangeStmt:
+		if !in.walkOnly {
+			return in.loopCode(n)(in, env)
+		}
 		return in.evalRange(env, n)
 
 	case *ast.LabeledStmt:

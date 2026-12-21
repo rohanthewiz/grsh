@@ -884,6 +884,11 @@ function call trail. `--explain` prints every line's classification; at an inter
 prompt it also puts that verdict in the hint line for the line you are
 typing, before you press Enter.
 
+`GRSH_INTERP=walk` runs Go code on grsh's original tree-walking
+evaluator instead of the compiled one. They are meant to agree on every
+script, output and errors alike. A script that behaves differently under
+the two is a grsh bug worth reporting with both outputs.
+
 ## 8. Deliberate differences from bash — summary
 
 | bash | grsh | Why |

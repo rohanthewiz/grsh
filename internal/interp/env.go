@@ -187,23 +187,30 @@ func (e *Env) Assign(name string, v Value) (found bool, err error) {
 		if i < 0 {
 			continue
 		}
-		b := &sc.vars[i]
-		if b.typ != nil {
-			if v, err = coerceField(*b.typ, v); err != nil {
-				return true, err
-			}
-		}
-		// An array a slice aliases is overwritten in place, as Go's is,
-		// so the slice sees the new contents (array.go, "Owned boxes").
-		// The count is read here rather than inside storeIntoOwned so
-		// that every other assignment pays one load and no call.
-		if ownedArrays.n.Load() != 0 && storeIntoOwned(b.val, v) {
-			return true, nil
-		}
-		b.val = v
-		return true, nil
+		return true, sc.vars[i].store(v)
 	}
 	return false, nil
+}
+
+// store is a script assignment's write into one binding, once the
+// binding has been found: Assign finds it by walking the chain, the
+// compiled evaluator by its slot cache (compile.go). Both write through
+// here, so the rule a typed variable is held to cannot drift between them.
+func (b *binding) store(v Value) (err error) {
+	if b.typ != nil {
+		if v, err = coerceField(*b.typ, v); err != nil {
+			return err
+		}
+	}
+	// An array a slice aliases is overwritten in place, as Go's is,
+	// so the slice sees the new contents (array.go, "Owned boxes").
+	// The count is read here rather than inside storeIntoOwned so
+	// that every other assignment pays one load and no call.
+	if ownedArrays.n.Load() != 0 && storeIntoOwned(b.val, v) {
+		return nil
+	}
+	b.val = v
+	return nil
 }
 
 // reserve sizes an empty scope's bindings for n names, so a scope whose

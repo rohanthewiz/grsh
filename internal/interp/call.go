@@ -311,7 +311,7 @@ func (in *Interp) evalCall(env *Env, call *ast.CallExpr) ([]Value, error) {
 		return in.callValue(env, call, m.Interface(), fn.Sel.Name)
 
 	case *ast.FuncLit:
-		return in.callValue(env, call, &Closure{Fn: fn, Env: env, src: in.src}, "func literal")
+		return in.callValue(env, call, &Closure{Fn: fn, Env: env, code: in.funcCodeFor(fn)}, "func literal")
 
 	default:
 		return nil, in.errAt(call, fmt.Sprintf("cannot call %T", call.Fun))
@@ -517,8 +517,8 @@ func (in *Interp) callClosure(call ast.Node, cl *Closure, args []Value) ([]Value
 	// the caller. It is undone by defer so the frame's own deferred calls,
 	// which popFrame runs below and which are also the callee's AST, still
 	// see the callee's source.
-	if cl.src != nil && cl.src != in.src {
-		prev, prevCache := in.enter(cl.src), in.exprCache
+	if src := cl.source(); src != nil && src != in.src {
+		prev, prevCache := in.enter(src), in.exprCache
 		in.exprCache = nil // its entries hold positions in the caller's fileset
 		defer func() {
 			in.enter(prev)
@@ -535,7 +535,7 @@ func (in *Interp) callClosure(call ast.Node, cl *Closure, args []Value) ([]Value
 	}
 
 	in.pushFrame()
-	ctl, err := in.evalStmt(scope, cl.Fn.Body)
+	ctl, err := in.runBody(cl, scope)
 	// `return a, b` ASSIGNS the named results, and does so before the
 	// deferred calls run -- which is what lets a deferred closure read
 	// and change what the function returns.

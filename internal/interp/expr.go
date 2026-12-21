@@ -3,6 +3,7 @@ package interp
 import (
 	"bytes"
 	"cmp"
+	"errors"
 	"fmt"
 	"github.com/rohanthewiz/grsh/internal/stdlibreg"
 	"go/ast"
@@ -176,7 +177,7 @@ func (in *Interp) eval1(env *Env, e ast.Expr) (Value, error) {
 		return in.evalComposite(env, n)
 
 	case *ast.FuncLit:
-		return &Closure{Fn: n, Env: env, src: in.src}, nil
+		return &Closure{Fn: n, Env: env, code: in.funcCodeFor(n)}, nil
 
 	case *ast.CallExpr, *ast.TypeAssertExpr:
 		// Multi-valued kinds: evaluated below, first value kept.
@@ -268,33 +269,55 @@ func (in *Interp) literal(n *ast.BasicLit) (Value, error) {
 }
 
 func (in *Interp) basicLit(n *ast.BasicLit) (Value, error) {
+	v, err := litValue(n)
+	switch {
+	case err == nil:
+		return v, nil
+	case err == errUnsupportedLit:
+		return nil, in.errAt(n, "unsupported literal "+n.Value)
+	}
+	return nil, in.wrapAt(n, err)
+}
+
+// errUnsupportedLit is litValue's answer for a literal kind grsh has no
+// value for (an imaginary number); basicLit turns it into its message.
+var errUnsupportedLit = errors.New("unsupported literal")
+
+// litValue is a literal's value with its error left unpositioned.
+//
+// It is basicLit without the Interp, so the compiler (compile.go) can
+// fold a literal to a constant while it builds the closure tree, when no
+// unit may be entered yet to place an error against. A literal that
+// fails here is not folded: the compiled code calls Interp.literal at run
+// time instead, which reports it exactly as the walker always has.
+func litValue(n *ast.BasicLit) (Value, error) {
 	switch n.Kind {
 	case token.INT:
 		i, err := strconv.ParseInt(n.Value, 0, 64)
 		if err != nil {
-			return nil, in.wrapAt(n, err)
+			return nil, err
 		}
 		return int(i), nil
 	case token.FLOAT:
 		f, err := strconv.ParseFloat(n.Value, 64)
 		if err != nil {
-			return nil, in.wrapAt(n, err)
+			return nil, err
 		}
 		return f, nil
 	case token.STRING:
 		s, err := strconv.Unquote(n.Value)
 		if err != nil {
-			return nil, in.wrapAt(n, err)
+			return nil, err
 		}
 		return s, nil
 	case token.CHAR:
 		s, err := strconv.Unquote(n.Value)
 		if err != nil {
-			return nil, in.wrapAt(n, err)
+			return nil, err
 		}
 		return []rune(s)[0], nil
 	}
-	return nil, in.errAt(n, "unsupported literal "+n.Value)
+	return nil, errUnsupportedLit
 }
 
 // evalBinary evaluates a binary expression to its one value. (It returned
@@ -938,6 +961,13 @@ func (in *Interp) assignRHS(env *Env, nLhs int, rhs []ast.Expr) ([]Value, error)
 	if err != nil {
 		return nil, err
 	}
+	return in.fitRHS(e, nLhs, vals)
+}
+
+// fitRHS applies the multi-value rules to vals, what the single source e
+// yielded, for nLhs targets: assignRHS's second half, shared with the
+// compiled assignment (compile.go), which evaluates e itself.
+func (in *Interp) fitRHS(e ast.Expr, nLhs int, vals []Value) ([]Value, error) {
 	if len(vals) == nLhs {
 		return vals, nil
 	}

@@ -63,7 +63,12 @@ var loopShapes = []struct {
 	// It is a whole number by construction -- see perIterationAllocs --
 	// so the tolerance below only absorbs measurement noise, not fixed
 	// setup cost.
-	allocs float64
+	//
+	// allocs is the compiled evaluator's count (compile.go), which is
+	// what runs; walkAllocs is the walker's, which GRSH_INTERP=walk
+	// still runs and which every comment below this one was written
+	// against. Each shape says what its compiled count dropped.
+	allocs, walkAllocs float64
 }{
 	{
 		// The floor case: one scope per iteration, opened by the
@@ -77,9 +82,14 @@ var loopShapes = []struct {
 		// slices that evalExpr built to return a single value, and one
 		// was the loop bound's literal being re-parsed and re-boxed every
 		// time round. See eval1 and Interp.literal.
-		name:   "plain",
-		body:   func(n int) string { return fmt.Sprintf("s := 0\nfor i := 0; i < %d; i++ {\n\ts = s + i\n}", n) },
-		allocs: 3,
+		//
+		// Compiled, the scope is gone too: a block that declares nothing
+		// runs in its parent's scope (compiler.block), which leaves the
+		// two boxed ints.
+		name:       "plain",
+		body:       func(n int) string { return fmt.Sprintf("s := 0\nfor i := 0; i < %d; i++ {\n\ts = s + i\n}", n) },
+		allocs:     2,
+		walkAllocs: 3,
 	},
 	{
 		// A nested if now costs only its own body scope. Before the
@@ -90,7 +100,10 @@ var loopShapes = []struct {
 		body: func(n int) string {
 			return fmt.Sprintf("s := 0\nfor i := 0; i < %d; i++ {\n\tif i > 0 {\n\t\ts = s + i\n\t}\n}", n)
 		},
-		allocs: 4,
+		// Compiled, neither the loop body nor the if body declares, so
+		// both scopes go, and the shape costs what plain does.
+		allocs:     2,
+		walkAllocs: 4,
 	},
 	{
 		// range keeps its per-iteration scope: `:= v` declares into it,
@@ -109,7 +122,10 @@ var loopShapes = []struct {
 		body: func(n int) string {
 			return fmt.Sprintf("xs := make([]int, %d)\ns := 0\nfor _, v := range xs {\n\ts = s + v\n}", n)
 		},
-		allocs: 5,
+		// Compiled: the body block's scope goes; the per-iteration
+		// scope holding v stays, as it must.
+		allocs:     4,
+		walkAllocs: 5,
 	},
 	{
 		// A closure call adds a call scope for the parameters, a frame,
@@ -134,7 +150,15 @@ var loopShapes = []struct {
 		//
 		// 11 became 9 when the parameter scope's map and cell became one
 		// slice (see Env).
-		allocs: 9,
+		//
+		// Compiled, 6: the loop body's scope, the function body's scope
+		// (its parameters' scope serves), and the argument slice. The
+		// compiled call builds that slice at its exact length and nothing
+		// keeps it, so Go places it on the stack; evalArgs' slice escapes.
+		// What is left: the parameter scope and its bindings, the frame,
+		// the return's []Value, and the boxed ints.
+		allocs:     6,
+		walkAllocs: 9,
 	},
 	{
 		// The priced case for Go 1.22 clause variables: a func literal
@@ -149,7 +173,10 @@ var loopShapes = []struct {
 		body: func(n int) string {
 			return fmt.Sprintf("s := 0\nfor i := 0; i < %d; i++ {\n\tf := func() int { return i + 1 }\n\ts = f()\n}", n)
 		},
-		allocs: 11,
+		// Compiled, 10: the closure's body scope. The loop body declares
+		// f, so its scope stays.
+		allocs:     10,
+		walkAllocs: 11,
 	},
 }
 
@@ -228,21 +255,29 @@ func perIterationAllocs(t *testing.T, body func(n int) string) float64 {
 // optimization actually moves.
 //
 // So: a failure here is not necessarily a bug. Read which side broke.
+//
+// And 2 / 2 / 4 / 6 / 10 compiled (N-036), against the walker's 3 / 4 /
+// 5 / 9 / 11, which still hold under GRSH_INTERP=walk. Each mode is held
+// to its own counts, so a change to either evaluator shows up.
 func TestLoopAllocationShape(t *testing.T) {
 	for _, shape := range loopShapes {
 		t.Run(shape.name, func(t *testing.T) {
+			want := shape.allocs
+			if walkByDefault {
+				want = shape.walkAllocs
+			}
 			got := perIterationAllocs(t, shape.body)
-			if math.Abs(got-shape.allocs) <= allocTolerance {
+			if math.Abs(got-want) <= allocTolerance {
 				return
 			}
-			if got > shape.allocs {
+			if got > want {
 				t.Errorf("allocations per iteration rose to %.2f from %.0f -- a regression, "+
-					"or a scope was added", got, shape.allocs)
+					"or a scope was added", got, want)
 				return
 			}
 			t.Errorf("allocations per iteration fell to %.2f from %.0f -- if that was the intent, "+
 				"re-baseline the count here and confirm scope_test.go still passes unchanged",
-				got, shape.allocs)
+				got, want)
 		})
 	}
 }

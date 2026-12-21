@@ -77,7 +77,8 @@ execution. v2 has begun with the interactive REPL.
   (including `**`), brace lists (`a{b,c}`, `{1..5}`),
   command substitution, line continuations, builtins (`cd`, `export`,
   `unset`, `exit`, `alias`, `source`, `command`), shebang scripts, `-c`.
-- **Go engine** — a custom tree-walking interpreter over `go/parser`:
+- **Go engine** — a custom interpreter over `go/parser` that compiles the
+  AST to Go closures once and runs those (a tree-walker covers the rest):
   `:=`/`=`, all `for` forms, `if`/`else`, `switch`, `range`, closures
   (recursion, forward references, variadics, multi-returns), slices, maps,
   struct types, `defer`, type assertions, comma-ok.
@@ -227,7 +228,8 @@ err := sess.Eval(`ls | wc -l`)
   → classify    per logical line: SHELL or GO (scope-tracking)
   → shellparse  shell fragments → AST side table
   → transform   line-preserving rewrite → one valid Go file (//line mapped)
-  → go/parser   → interp (tree-walker) → shellexec (os/exec)
+  → go/parser   → interp (AST compiled to closures; tree-walker for the rest)
+                → shellexec (os/exec)
 ```
 
 Inspired by [goshell](https://github.com/ahmedakef/goshell); design notes
