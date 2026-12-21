@@ -32,9 +32,19 @@ Earlier closures live in the session docs.
   performance, **[ux]** usability — so the list reads by concern as well
   as by ID.
 
-**Next ID: N-066**
+**Next ID: N-067**
 
 ## Open
+
+- **N-066** · raised `2026-1221-0012-n064-one-allocation-per-call` · value low
+  **[perf] A multi-value return still allocates its slice.** `return v,
+  err`, the commonest Go return, builds `make([]Value, 2)` per call; only
+  the one-value return writes the call's slot (N-064). The slot could be
+  sized to the declared result count (a `[2]Value` layout for two
+  unnamed results covers `(T, error)`), with returnStmt's multi-result
+  case taking it the same way. Named results still allocate in
+  `namedResults.read`, and the walker's `return a, b` grows its slice by
+  append (TestCallAllocations shows 4 walked against 2 compiled).
 
 ## Validate
 
@@ -89,16 +99,6 @@ Wanted, but not next.
   as a key for the same reason (structs.go, `cannot be part of a map key
   yet`).
 
-- **N-064** · raised `2026-1220-2354-n036-compile-ast-to-closures` · value low
-  **A script function call still allocates four times.** Its frame
-  (pushFrame), its parameter scope and that scope's bindings, and the
-  `[]Value` its return carries. Measured on the compiled call shape
-  (`s = f(i)`, 6 allocations per iteration, 2 of them boxed ints). The
-  frame can come from a pool that popFrame refills once its defers have
-  run. A one-value return needs its own path through control and
-  callClosure, since callers may hold a returned slice today
-  (evalArgsFor says so).
-
 - **N-065** · raised `2026-1220-2354-n036-compile-ast-to-closures` · value low
   **Compile the node kinds still walked inside compiled code.** switch
   and type switch, `pkg.F(x)` and `v.M(x)`, element and field stores
@@ -145,6 +145,23 @@ Wanted, but not next.
 ## Closed
 
 Newest first. Earlier closures live in the session docs.
+
+- **N-064** · raised `2026-1220-2354-n036-compile-ast-to-closures` · closed 2026-12-21, `2026-1221-0012-n064-one-allocation-per-call`
+  **A script function call allocates once.** The frame is a value in a
+  reused `[]frame`, not a pool: a call that defers nothing pays an
+  append, and popFrame copies the frame out and clears its slot before
+  the defers run. The parameter scope, its bindings and a one-value
+  return slot are one block (`newCallScope`, spelled out for 0-4
+  bindings, with and without the slot). The compiled `return x` TAKES
+  the call's slot through `Interp.retBuf`, which callClosure sets and
+  restores around the body. Taken means read, then cleared, so each slot
+  is written once and a caller may hold the returned slice. The
+  closure-call shape went from 6 to 3 allocations per iteration (walked:
+  9 to 7) and from 174 to 136 ns/iter (−22%). fib(27) user CPU went from
+  0.09s to 0.07s. `TestCallAllocations` pins each layout in both modes.
+  `TestReturnSlotIsPerCall`, the frame-reuse tests and six new
+  differential cases are each confirmed to fail when their rule is
+  broken.
 
 - **N-036** · raised `2026-1118-1515-audit-reliability-performance-usability` · closed 2026-12-20, `2026-1220-2354-n036-compile-ast-to-closures`
   **The AST compiles to closures (internal/interp/compile.go).** Tiered,
