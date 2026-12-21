@@ -32,7 +32,7 @@ Earlier closures live in the session docs.
   performance, **[ux]** usability — so the list reads by concern as well
   as by ID.
 
-**Next ID: N-064**
+**Next ID: N-066**
 
 ## Open
 
@@ -62,11 +62,6 @@ Wanted, but not next.
   One blocking `ESC[6n` cursor probe per keystroke: interactive latency
   over ssh has a floor of one round trip per character.
 
-- **N-036** · raised `2026-1118-1515-audit-reliability-performance-usability` · value medium
-  **Compile the AST to closures** instead of re-walking it. N-021 and
-  N-022 take the cheap wins; this is the 5-10x one, and it is a rewrite
-  of the evaluator's core. Not before the language surface settles.
-
 - **N-037** · raised `2026-1118-1515-audit-reliability-performance-usability` · value low
   Process substitution `<(...)` and here-strings `<<<`. Both fail with
   clear errors today (`missing redirection target`, `missing heredoc
@@ -93,6 +88,24 @@ Wanted, but not next.
   `decodeIfaceKeys`). A struct with an array-of-structs field is refused
   as a key for the same reason (structs.go, `cannot be part of a map key
   yet`).
+
+- **N-064** · raised `2026-1220-2354-n036-compile-ast-to-closures` · value low
+  **A script function call still allocates four times.** Its frame
+  (pushFrame), its parameter scope and that scope's bindings, and the
+  `[]Value` its return carries. Measured on the compiled call shape
+  (`s = f(i)`, 6 allocations per iteration, 2 of them boxed ints). The
+  frame can come from a pool that popFrame refills once its defers have
+  run. A one-value return needs its own path through control and
+  callClosure, since callers may hold a returned slice today
+  (evalArgsFor says so).
+
+- **N-065** · raised `2026-1220-2354-n036-compile-ast-to-closures` · value low
+  **Compile the node kinds still walked inside compiled code.** switch
+  and type switch, `pkg.F(x)` and `v.M(x)`, element and field stores
+  (setLValue), composite literals, slice expressions, comma-ok, defer.
+  Each runs correctly at walker speed today. A loop inside a walked
+  switch clause is still compiled (loopCode). Each kind mirrors its
+  walker case and joins TestCompiledMatchesWalker's corpus.
 
 ## Non-goals
 
@@ -132,6 +145,32 @@ Wanted, but not next.
 ## Closed
 
 Newest first. Earlier closures live in the session docs.
+
+- **N-036** · raised `2026-1118-1515-audit-reliability-performance-usability` · closed 2026-12-20, `2026-1220-2354-n036-compile-ast-to-closures`
+  **The AST compiles to closures (internal/interp/compile.go).** Tiered,
+  not a rewrite: every statement of a unit, every function body and
+  every loop the walker reaches is built once into Go closures that
+  mirror the walker's cases one for one and call the same helpers, so
+  the rules cannot drift. A node kind the compiler does not cover goes
+  back to the walker, which stays the definition of the language. That
+  answers "not before the surface settles": new surface lands in the
+  walker and is compiled when it is worth it (N-065). Three wins:
+  dispatch paid once; names resolved through a slot that scans the
+  small inner scopes and caches the global position (exact, because
+  scopes are append-only; a nearer shadow is always seen); `int op int`
+  inline. A block that declares nothing runs in its parent's scope.
+  `Closure.src` moved into a shared per-literal holder, so a Closure is
+  still 80 bytes. **Measured 1.8-1.9x, not the 5-10x estimated.**
+  User CPU: fib(27) 0.16s → 0.09s, a 2M-iteration loop 0.25s → 0.13s.
+  Per-iteration allocations 3/4/5/9/11 → 2/2/4/6/10. The rest of the
+  cost is not dispatch: two boxed ints per iteration of the plain loop
+  (`Value = any`, ~17% of its profile) and a call's four allocations
+  (N-064). 5-10x needs unboxed, statically resolved slots, which is a
+  change of value representation, not of evaluator. `GRSH_INTERP=walk`
+  runs the walker alone; the whole suite passes both ways.
+  `TestCompiledMatchesWalker` (40 scripts, output and errors identical),
+  `TestCompiledCodeIsWhatRuns`, the slot tests and
+  `TestLoopAllocationShape` (per mode) check it.
 
 - **N-059** · raised `2026-1202-1435-n047-builtins-as-pipeline-stages` · closed 2026-12-02, `2026-1202-1927-n059-readline-and-read-refused`
   **`read` is Go: `readLine()`, and `read` is refused with its
