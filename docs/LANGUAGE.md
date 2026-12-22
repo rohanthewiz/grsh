@@ -777,7 +777,9 @@ shell sees 40
   `grsh init` generates a starter `~/.grshrc` from your zsh startup
   files: safe lines (aliases, exports, PATH edits, plain commands)
   come across active, zsh-specific lines are preserved as comments,
-  and functions get porting TODOs. An existing `~/.grshrc` is never
+  and functions get porting TODOs. A line stays active only if grsh
+  accepts it as a command; the TODO above one that it does not accept
+  says why, and often how to write it. An existing `~/.grshrc` is never
   overwritten (`~/.grshrc.new` is written instead).
 - **Prompt** — `grsh <cwd>> `; after a failing command it shows the
   status: `grsh <cwd> [1]> `. Set `$GRSH_PROMPT` to customize: `%d`

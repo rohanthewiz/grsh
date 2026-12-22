@@ -56,14 +56,6 @@ Earlier closures live in the session docs.
   file and declare its top-level names from there on, as if they had been
   written in place.
 
-- **N-078** · raised `2026-1222-1530-n072-n073-the-book-replayed` · value high
-  **[rel] One line can disable the file `grsh init` writes.** It keeps
-  any line it does not recognise as zsh's, such as
-  `export PAGER=${PAGER:-less}`, and grsh refuses a script it cannot
-  parse before running any of it. So nothing in `~/.grshrc` takes effect.
-  `[[ -f x ]] && source x` is kept too, and fails at each start. Every
-  active line should be one that grsh's own front end accepts.
-
 ## Validate
 
 Items whose remaining work is purely testing — run, measure, or write or
@@ -163,6 +155,18 @@ Wanted, but not next.
 ## Closed
 
 Newest first. Earlier closures live in the session docs.
+
+- **N-078** · raised `2026-1222-1530-n072-n073-the-book-replayed` · closed 2026-12-22, `2026-1222-1530-n072-n073-the-book-replayed`
+  **`grsh init` keeps only lines that grsh accepts.** `refusal`
+  (accept.go) puts each line through the classifier and the transform,
+  and looks in the resulting tree for what parses but means something
+  else: `[[`, `source` of a zsh script, `{x}` in double quotes, options to
+  `export` and `command`. A refused line becomes a comment under a TODO
+  with grsh's own message, which often gives the grsh spelling. Lines are
+  judged whole: an array or a string over several lines used to leave its
+  middle active, so the usual `plugins=( git ... )` ran `git` at every
+  start. TestTranslatedFileRuns runs the result in a session: no output,
+  and the good lines take effect.
 
 - **N-073** · raised `2026-1222-1037-the-grsh-book` · closed 2026-12-22, `2026-1222-1530-n072-n073-the-book-replayed`
   **The parts of the book that had not been run, run.** Chapter 3's

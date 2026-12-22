@@ -3,10 +3,21 @@
 //
 // The translation is deliberately conservative: a line is emitted ACTIVE
 // only when its grsh behavior is certain (comments, safe aliases,
-// exports, PATH edits). Everything zsh-specific — setopt, bindkey,
+// exports, PATH edits, plain commands), and only when grsh's own front end
+// accepts it (accept.go). Everything zsh-specific — setopt, bindkey,
 // completion setup, functions, plugin-manager sources — is preserved as
 // commented lines, with a note, so nothing silently changes meaning and
 // the user can port the leftovers by hand.
+//
+// What is judged is a LOGICAL line. A string, an array or a command that
+// runs over several physical lines is kept, or commented out, as a whole:
+// taken one at a time, the middle of
+//
+//	plugins=(
+//	  git
+//	)
+//
+// is the command `git`, run each time the shell starts.
 package zshimport
 
 import (
@@ -30,6 +41,12 @@ var zshOnlyWords = map[string]bool{
 	"autoload": true, "compinit": true, "zmodload": true, "typeset": true,
 	"local": true, "zle": true, "add-zsh-hook": true, "promptinit": true,
 	"compdef": true, "emulate": true, "unfunction": true,
+	"noglob": true, "nocorrect": true, "builtin": true, "whence": true,
+	"print": true, "disable": true, "enable": true, "rehash": true,
+	// These two change the shell's own process, so grsh would need them
+	// built in. macOS has programs by these names, which run, change only
+	// themselves, and report success.
+	"umask": true, "ulimit": true,
 }
 
 func isZshOnly(t string) bool { return zshOnlyWords[firstWord(t)] }
@@ -40,13 +57,31 @@ func Translate(src string) Result {
 	lines := strings.Split(src, "\n")
 
 	emit := func(s string) { b.WriteString(s + "\n") }
+	// A note may quote the line it is about, and is one comment line all the
+	// same: the rest of it would be a command.
+	oneLine := func(s string) string { return strings.Join(strings.Fields(s), " ") }
 	skip := func(line, why string) {
 		res.Skipped++
-		emit("# [zsh " + why + "] " + line)
+		why = oneLine(why)
+		for part := range strings.SplitSeq(line, "\n") {
+			emit("# [zsh " + why + "] " + part)
+		}
 	}
 	todo := func(why string) {
 		res.Todos++
-		emit("# TODO(grsh init): " + why)
+		emit("# TODO(grsh init): " + oneLine(why))
+	}
+	// active emits out, the grsh form of line, if grsh would take it. One
+	// line that it would not take disables the whole file, because a script
+	// is parsed before any of it runs (N-078).
+	active := func(line, out string) {
+		if why := refusal(out); why != "" {
+			todo(why)
+			skip(line, "not valid in grsh")
+			return
+		}
+		res.Active++
+		emit(out)
 	}
 
 	for i := 0; i < len(lines); i++ {
@@ -85,31 +120,37 @@ func Translate(src string) Result {
 			res.Skipped++
 			i = end
 			continue
+		}
 
+		// Functions and blocks found their own ends above. Everything else
+		// goes on for as long as something is open.
+		if end := logicalEnd(lines, i); end > i {
+			line = strings.Join(lines[i:end+1], "\n")
+			t = strings.TrimSpace(line)
+			i = end
+		}
+
+		switch {
 		case strings.HasPrefix(t, "alias "):
 			out, ok := translateAlias(t)
 			if ok {
-				res.Active++
-				emit(out)
+				active(line, out)
 			} else {
 				skip(line, "alias with redirection/pipe — grsh aliases are argv-only")
 			}
 			continue
 
 		case strings.HasPrefix(t, "export "):
-			if strings.ContainsAny(t, "`") || strings.Contains(t, "$(") {
+			if strings.Contains(t, "$(") && refusal(t) == "" {
 				// Command substitutions in exports usually invoke zsh-isms;
 				// grsh $() is close enough that we keep it, but flag it.
 				todo("verify this export's command substitution under grsh")
 			}
-			res.Active++
-			emit(t)
+			active(line, t)
 			continue
 
 		case isPathEdit(t):
-			out := translatePathEdit(t)
-			res.Active++
-			emit(out)
+			active(line, translatePathEdit(t))
 			continue
 
 		case strings.HasPrefix(t, "source ") || strings.HasPrefix(t, ". "):
@@ -128,15 +169,18 @@ func Translate(src string) Result {
 			continue
 
 		case isBareAssign(t):
-			name, _, _ := strings.Cut(t, "=")
+			name, val, _ := strings.Cut(t, "=")
+			if strings.HasPrefix(val, "(") {
+				skip(line, "array — use "+name+" := []string{...} in grsh")
+				continue
+			}
 			skip(line, "shell variable — use export "+t+" or "+name+" := ... in grsh")
 			continue
 		}
 
 		// Anything else is likely a plain command; commands are the one
 		// thing grsh runs the same way. Emit active.
-		res.Active++
-		emit(line)
+		active(line, line)
 	}
 
 	res.Output = b.String()

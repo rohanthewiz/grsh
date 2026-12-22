@@ -35,6 +35,13 @@ var bashHints = map[string]string{
 	"[[":       `use test or [ for file and string checks, or a Go condition: if exists("f") { ... }`,
 }
 
+// BashHint returns the grsh way of saying a bash builtin or keyword that
+// grsh does not have, and whether name is one.
+func BashHint(name string) (string, bool) {
+	h, ok := bashHints[name]
+	return h, ok
+}
+
 // notFoundText is the "command not found" message for name, with the
 // grsh spelling appended when name is a bash habit. name may be a whole
 // command line (the embedded runner passes the joined argv), so the
