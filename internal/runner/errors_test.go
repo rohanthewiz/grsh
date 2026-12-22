@@ -50,6 +50,12 @@ func TestErrorPositions(t *testing.T) {
 			"err.grsh:2", "",
 		},
 		{
+			// It used to read to the end of the script and blame that.
+			"unclosed capture",
+			"echo one\nx := $(echo hi\necho two\n",
+			"err.grsh:2", "unclosed $(...) capture (must be on one line)",
+		},
+		{
 			// A call in statement position aborts on a non-nil error and
 			// reports the CALL's position, not the script's end. Checked
 			// here rather than in a golden script because the golden

@@ -1,6 +1,7 @@
 package classify
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
@@ -19,6 +20,18 @@ func runBoth(t *testing.T, src string, i int) (gotText string, gotEnd int, gotEr
 	gotText, gotEnd, gotErr = newGoSrc(src).consumeGo(lines, i)
 	wantText, wantEnd, wantErr = consumeGoRef(lines, i)
 	return
+}
+
+// errKey is what has to match about an error: which one it is, and for an
+// unclosed capture the line it names. "" is no error.
+func errKey(err error) string {
+	if err == nil {
+		return ""
+	}
+	if open, ok := errors.AsType[openCaptureErr](err); ok {
+		return fmt.Sprintf("%v at line %d", err, open.line)
+	}
+	return err.Error()
 }
 
 // consumeGoCorpus is the shared corpus for the differential test and the
@@ -101,6 +114,12 @@ var consumeGoCorpus = []string{
 	"xs := []string{\n$(echo a//b),\n$(echo }),\n}",
 	"x := 1\n$(echo a//b)",
 	"x := $(echo a//b\n)",
+	// Not closed on their line: refused there, not joined (N-074).
+	"x := $(echo hi",
+	"x := $(echo 'hi)\ny := 2",
+	"x := f(1,\n$(echo hi,\n2)\n)",
+	"x := 1\ny := $(echo hi",
+	"x := f(`$(`,\n\"$(\", // $(\n$(echo hi",
 	"if $(ls .//d) != \"\" {\nls\n}",
 
 	// Trailing blank line, which strings.Split always produces for input
@@ -116,7 +135,7 @@ func TestConsumeGoMatchesRef(t *testing.T) {
 	for _, src := range consumeGoCorpus {
 		t.Run(fmt.Sprintf("%q", src), func(t *testing.T) {
 			gotText, gotEnd, gotErr, wantText, wantEnd, wantErr := runBoth(t, src, 0)
-			if (gotErr == nil) != (wantErr == nil) {
+			if errKey(gotErr) != errKey(wantErr) {
 				t.Fatalf("err: got %v, ref %v", gotErr, wantErr)
 			}
 			if gotEnd != wantEnd {
@@ -146,7 +165,7 @@ func TestConsumeGoMatchesRefAtOffset(t *testing.T) {
 			}
 			t.Run(fmt.Sprintf("%q@%d", src, i), func(t *testing.T) {
 				gotText, gotEnd, gotErr, wantText, wantEnd, wantErr := runBoth(t, src, i)
-				if (gotErr == nil) != (wantErr == nil) {
+				if errKey(gotErr) != errKey(wantErr) {
 					t.Fatalf("err: got %v, ref %v", gotErr, wantErr)
 				}
 				if gotEnd != wantEnd || gotText != wantText {
@@ -218,7 +237,7 @@ func FuzzConsumeGoMatchesRef(f *testing.F) {
 		}
 		gotText, gotEnd, gotErr := newGoSrc(src).consumeGo(lines, 0)
 		wantText, wantEnd, wantErr := consumeGoRef(lines, 0)
-		if (gotErr == nil) != (wantErr == nil) {
+		if errKey(gotErr) != errKey(wantErr) {
 			t.Fatalf("err mismatch on %q: got %v, ref %v", src, gotErr, wantErr)
 		}
 		if gotErr != nil {

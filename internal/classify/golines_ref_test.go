@@ -1,6 +1,7 @@
 package classify
 
 import (
+	"go/scanner"
 	"go/token"
 	"strings"
 )
@@ -77,11 +78,37 @@ func opensBlock(frag string, info goLineInfo) bool {
 	return false
 }
 
+// openCaptureRef returns the error of the first capture in frag that does not
+// close on its line, or nil. Such a line is refused rather than joined to the
+// next (N-074), a deliberate change made on both sides at once. Lines before
+// the last one of frag were asked on an earlier turn of consumeGoRef's loop.
+func openCaptureRef(frag string) error {
+	fset := token.NewFileSet()
+	f := fset.AddFile("", -1, len(frag))
+	b := []byte(frag)
+	var s scanner.Scanner
+	s.Init(f, b, func(token.Position, string) {}, 0)
+	for {
+		pos, tok, lit := s.Scan()
+		if tok == token.EOF {
+			return nil
+		}
+		if tok == token.ILLEGAL && lit == "$" {
+			if _, err := BlankCapture(b, frag, f.Offset(pos)); err != nil {
+				return err
+			}
+		}
+	}
+}
+
 // consumeGoRef joins physical lines from index i until the Go logical line
 // is complete, returning the verbatim text and the last line index.
 func consumeGoRef(lines []string, i int) (string, int, error) {
 	for j := i; j < len(lines); j++ {
 		frag := strings.Join(lines[i:j+1], "\n")
+		if err := openCaptureRef(frag); err != nil {
+			return "", 0, openCaptureErr{err: err, line: j}
+		}
 		info := analyzeGo(frag)
 		if info.parens > 0 || info.brackets > 0 {
 			continue

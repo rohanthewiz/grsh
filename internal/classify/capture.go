@@ -77,10 +77,9 @@ func ScanCapture(s string, open int) (string, int, error) {
 // and `)` and nothing between them. b must be a private byte copy of src.
 // It returns the index just past the ')'.
 //
-// It reports false, and changes nothing, when src[at] does not start a
-// `$(` or the capture does not close on its own line. The classifier then
-// lexes the text as it stands, as it always has, and the transform reports
-// the unclosed capture if the line gets that far.
+// It returns 0 and no error when src[at] does not start a `$(`, and
+// ScanCapture's error when the capture does not close on its own line.
+// Either way b is unchanged.
 //
 // # When to call it
 //
@@ -107,9 +106,9 @@ func ScanCapture(s string, open int) (string, int, error) {
 // read further ahead would be caught.
 //
 // Spaces rather than removal, for the same reason: offsets hold.
-func BlankCapture(b []byte, src string, at int) (int, bool) {
+func BlankCapture(b []byte, src string, at int) (int, error) {
 	if at+1 >= len(src) || src[at] != '$' || src[at+1] != '(' {
-		return 0, false
+		return 0, nil
 	}
 	line := src[at:]
 	if nl := strings.IndexByte(line, '\n'); nl >= 0 {
@@ -117,11 +116,30 @@ func BlankCapture(b []byte, src string, at int) (int, bool) {
 	}
 	_, n, err := ScanCapture(line, 1)
 	if err != nil {
-		return 0, false
+		return 0, err
 	}
 	end := at + n
 	for k := at + 2; k < end-1; k++ {
 		b[k] = ' '
 	}
-	return end, true
+	return end, nil
 }
+
+// openCaptureErr is a Go line holding a capture that does not close on the
+// line it opens on (N-074).
+//
+// It is an error of its own and deliberately not ErrIncomplete. Every other
+// open paren can be closed further down, so the classifier asks for another
+// line; this one cannot, whatever is typed next. Asking anyway left the
+// prompt on `...` with no way out but Ctrl+C, and in a script joined every
+// line below to this one and blamed the end of the file.
+//
+// The text is ScanCapture's, so a script reads the same words here as it
+// would from the transform.
+type openCaptureErr struct {
+	err  error
+	line int // index of the line the capture is on, not of the statement's first
+}
+
+func (e openCaptureErr) Error() string { return e.err.Error() }
+func (e openCaptureErr) Unwrap() error { return e.err }

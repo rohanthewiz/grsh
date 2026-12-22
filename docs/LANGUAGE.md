@@ -669,7 +669,9 @@ out, err := $(git branch --show-current) // err non-nil on nonzero exit
 - Everything between the parentheses is shell text, read by the shell's
   rules: `$(curl https://example.com/)` and `$(ls notes/*.md)` hold no Go
   comment, and an unquoted `it\'s` or `\(` is an escape.
-- The capture has to close on the line it opens on.
+- The capture has to close on the line it opens on. One that does not is
+  an error on that line, `unclosed $(...) capture (must be on one line)`,
+  and the prompt reports it rather than waiting for more.
 
 ### `{expr}` in shell context — interpolation
 

@@ -42,7 +42,8 @@ func tokensOf(frag string) []tokLit {
 	for {
 		pos, tok, lit := s.Scan()
 		if tok == token.ILLEGAL && lit == "$" {
-			BlankCapture(src, frag, f.Offset(pos))
+			// An unclosed one never gets here: consumeGo has refused the line.
+			_, _ = BlankCapture(src, frag, f.Offset(pos))
 		}
 		if tok == token.EOF {
 			return out
@@ -166,7 +167,7 @@ func (st *goLineState) add(tok token.Token) {
 // The source is lexed ONCE, forward, and completion is tested at each line
 // boundary against the state accumulated so far. The equivalence with the
 // original re-lex-per-prefix version is not argued, it is tested:
-// golines_ref_test.go keeps that version verbatim as an oracle and
+// golines_ref_test.go keeps that version as an oracle and
 // TestConsumeGoMatchesRef / FuzzConsumeGoMatchesRef require identical
 // (text, end, err) on every input.
 //
@@ -300,7 +301,9 @@ func (gs *goSrc) consumeGo(lines []string, i int) (string, int, error) {
 		// above, so only text that belongs to this logical line is ever
 		// blanked in gs.b, which the following lines are lexed from too.
 		if tok == token.ILLEGAL && lit == "$" {
-			BlankCapture(gs.b[start:], gs.src[start:], f.Offset(pos))
+			if _, err := BlankCapture(gs.b[start:], gs.src[start:], f.Offset(pos)); err != nil {
+				return "", 0, openCaptureErr{err: err, line: cur}
+			}
 		}
 		st.add(tok)
 	}

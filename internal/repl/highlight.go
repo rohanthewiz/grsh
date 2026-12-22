@@ -151,7 +151,7 @@ func (h *highlighter) highlightGo(frag string) string {
 		if off := file.Offset(pos); tok == token.ILLEGAL && strings.HasPrefix(frag[off:], "$(") {
 			// inner is [lo, hi): what sits between the parens.
 			lo, hi := off+2, 0
-			if end, closed := classify.BlankCapture(src, frag, off); closed {
+			if end, err := classify.BlankCapture(src, frag, off); err == nil {
 				hi = end - 1
 			} else {
 				// Not closed yet, which is every keystroke until the `)`

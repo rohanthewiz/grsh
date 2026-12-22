@@ -59,19 +59,6 @@ Earlier closures live in the session docs.
   the script's type (`fmt.Printf("%T", s)` prints `Service`), but the
   semantics note under §3 describes the old behaviour. Remove the note.
 
-- **N-074** · raised `2026-1222-1116-n067-captures-are-shell-to-the-classifier` · value medium
-  **[ux] An unclosed `$(...)` in Go reads on instead of failing.** A
-  capture has to close on its own line, so `x := $(echo hi` can never be
-  finished. The classifier still sees an open paren and joins: the prompt
-  waits on `...`, and a script swallows every line below and reports
-  `incomplete Go statement at end of script`. An unclosed quote inside one
-  (`$(echo 'hi)`) does the same. The transform has the right message
-  (`unclosed $(...) capture (must be on one line)`), but only a later `)`
-  lets the line reach it. BlankCapture already knows, since ScanCapture
-  returned an error. consumeGo could end the line there and leave the
-  report to the transform. consumeGoRef has to change with it, and
-  TestUnclosedCaptureIsLeftAlone pins today's answer.
-
 - **N-075** · raised `2026-1222-1409-n069-n068-n074-json-returns-captures` · value medium
   **[ux] Struct tags are parsed and ignored.** ``Name string
   `json:"name"` `` declares fine and `json.Marshal` still writes `Name`
@@ -207,6 +194,20 @@ Wanted, but not next.
 ## Closed
 
 Newest first. Earlier closures live in the session docs.
+
+- **N-074** · raised `2026-1222-1116-n067-captures-are-shell-to-the-classifier` · closed 2026-12-22, `2026-1222-1409-n069-n068-n074-json-returns-captures`
+  **An unclosed `$(...)` in Go is an error on its own line.** consumeGo
+  returns ScanCapture's message as `openCaptureErr`, which is not
+  ErrIncomplete, so the prompt reports it at once and a script names the
+  capture's line, not the end of the file. The item suggested ending the
+  line there and leaving the report to the transform. That would have
+  missed `f := func() string { return $(echo hi }`, whose open brace still
+  asks for more, and any later incomplete line would have hidden the
+  message. BlankCapture now returns the error rather than false. The
+  reference oracle changed with it, and the differential tests compare
+  which error and which line, not only that there was one. Checked by
+  TestUnclosedCaptureIsRefused, a TestErrorPositions case and 405k fuzz
+  runs.
 
 - **N-068** · raised `2026-1222-1037-the-grsh-book` · closed 2026-12-22, `2026-1222-1409-n069-n068-n074-json-returns-captures`
   **`return g()` fits the declared results.** `fitReturn` (multivalue.go)

@@ -127,10 +127,10 @@ func (c *Classifier) Predeclare(names ...string) {
 
 // File classifies a source chunk into contiguous classified chunks.
 //
-// On an ErrIncomplete failure (mid-statement Go, unterminated heredoc) the
-// chunks classified so far are still returned, capped with a best-effort
-// tail chunk covering the unfinished remainder — Preview highlights from
-// them while the user is mid-unit. Error-checking callers are unaffected:
+// On a failure (mid-statement Go, an unterminated heredoc, a capture that
+// does not close on its line) the chunks classified so far are still
+// returned, capped with a best-effort tail chunk covering the unfinished
+// remainder — Preview highlights from them while the user is mid-unit. Error-checking callers are unaffected:
 // they bail on err before touching chunks.
 func (c *Classifier) File(src string) ([]Chunk, error) {
 	// File advances scope, depth and the block stack as it goes, so any
@@ -199,11 +199,16 @@ func (c *Classifier) File(src string) ([]Chunk, error) {
 		if err != nil {
 			chunks = append(chunks, tailChunk(Go, lines, i, c.depth))
 			// lineno is the 1-based line the unfinished statement STARTS
-			// on. The classifier has no file name, so it is the runner that
+			// on, or the line of the capture that can never be finished.
+			// The classifier has no file name, so it is the runner that
 			// turns this into the `name:line` every other error carries
 			// (N-044); before, "incomplete Go statement at end of script"
 			// said neither where nor which.
-			return chunks, serr.Wrap(err, "line", strings.TrimSpace(lines[i]), "lineno", strconv.Itoa(i+1))
+			at := i
+			if open, ok := errors.AsType[openCaptureErr](err); ok {
+				at = open.line
+			}
+			return chunks, serr.Wrap(err, "line", strings.TrimSpace(lines[at]), "lineno", strconv.Itoa(at+1))
 		}
 		startDepth := c.depth
 		c.trackGoLine(text)

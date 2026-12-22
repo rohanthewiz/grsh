@@ -1,8 +1,11 @@
 package classify
 
 import (
+	"errors"
 	"strings"
 	"testing"
+
+	"github.com/rohanthewiz/serr"
 )
 
 // captureLines are complete one-line Go statements whose capture holds
@@ -112,25 +115,54 @@ func TestCaptureDeclaresNothing(t *testing.T) {
 	}
 }
 
-// TestUnclosedCaptureIsLeftAlone pins what BlankCapture does not change: a
-// capture that does not close on its line is still an unfinished line, and
-// `$(` in a string or a comment is no capture at all.
-func TestUnclosedCaptureIsLeftAlone(t *testing.T) {
+// TestUnclosedCaptureIsRefused: a capture has to close on its line, so one
+// that does not is an error at once, on its own line, and never a request
+// for more input (N-074). `$(` in a string or a comment is no capture.
+func TestUnclosedCaptureIsRefused(t *testing.T) {
+	const unclosed = "unclosed $(...) capture"
 	for _, tc := range []struct {
 		src  string
-		want bool // NeedsMore
+		msg  string // "" when the source is fine
+		line string // the lineno the error carries
 	}{
-		{`x := $(echo hi`, true},
-		{`x := $(curl https://example.com/`, true},
-		{`x := $(echo 'hi)`, true},
-		{`x := "$("`, false},
-		{"x := `$(`", false},
-		{`x := 1 // $(`, false},
-		{`x := 1 /* $( */`, false},
+		{`x := $(echo hi`, unclosed, "1"},
+		{`x := $(curl https://example.com/`, unclosed, "1"},
+		{`x := $(echo 'hi)`, "unterminated single quote", "1"},
+		{`x := $(echo "hi)`, "unterminated double quote", "1"},
+		// A later line that closes the paren, or the source, changes nothing.
+		{"x := $(echo hi\necho there)", unclosed, "1"},
+		// The line of the capture, not of the statement it is in.
+		{"x := f(1,\n\t$(echo hi,\n)", unclosed, "2"},
+		// The brace that opened before it does not ask for more either.
+		{`f := func() string { return $(echo hi }`, unclosed, "1"},
+		{"if x {\n\ty := $(echo hi", unclosed, "2"},
+		{`x := "$("`, "", ""},
+		{"x := `$(`", "", ""},
+		{`x := 1 // $(`, "", ""},
+		{`x := 1 /* $( */`, "", ""},
 	} {
-		if got := New(testPkgs).NeedsMore(tc.src); got != tc.want {
-			t.Errorf("NeedsMore(%q) = %v, want %v", tc.src, got, tc.want)
-		}
+		t.Run(tc.src, func(t *testing.T) {
+			c := New(testPkgs)
+			if c.NeedsMore(tc.src) {
+				t.Error("NeedsMore: the prompt would wait on `...`")
+			}
+			_, err := c.File(tc.src)
+			if tc.msg == "" {
+				if err != nil {
+					t.Error(err)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), tc.msg) {
+				t.Fatalf("error %v, want %q", err, tc.msg)
+			}
+			if errors.Is(err, ErrIncomplete) {
+				t.Error("the error is ErrIncomplete, which asks for another line")
+			}
+			if n, _ := serr.WrapAsSErr(err).GetAttribute("lineno"); n != tc.line {
+				t.Errorf("reported on line %v, want %s", n, tc.line)
+			}
+		})
 	}
 }
 
@@ -140,21 +172,21 @@ func TestBlankCapture(t *testing.T) {
 		at   int
 		want string // b afterwards
 		end  int
-		ok   bool
+		bad  bool // the capture does not close
 	}{
-		{`a $(b//c) d`, 2, `a $(    ) d`, 9, true},
-		{`$()`, 0, `$()`, 3, true},
-		{`$(é)`, 0, `$(  )`, 5, true}, // bytes, so offsets hold
-		{"$(a\n)", 0, "$(a\n)", 0, false},
-		{`$(a`, 0, `$(a`, 0, false},
+		{`a $(b//c) d`, 2, `a $(    ) d`, 9, false},
+		{`$()`, 0, `$()`, 3, false},
+		{`$(é)`, 0, `$(  )`, 5, false}, // bytes, so offsets hold
+		{"$(a\n)", 0, "$(a\n)", 0, true},
+		{`$(a`, 0, `$(a`, 0, true},
 		{`$x`, 0, `$x`, 0, false},
 		{`$`, 0, `$`, 0, false},
 	} {
 		b := []byte(tc.src)
-		end, ok := BlankCapture(b, tc.src, tc.at)
-		if string(b) != tc.want || end != tc.end || ok != tc.ok {
-			t.Errorf("BlankCapture(%q, %d) = %d, %v leaving %q; want %d, %v, %q",
-				tc.src, tc.at, end, ok, b, tc.end, tc.ok, tc.want)
+		end, err := BlankCapture(b, tc.src, tc.at)
+		if string(b) != tc.want || end != tc.end || (err != nil) != tc.bad {
+			t.Errorf("BlankCapture(%q, %d) = %d, %v leaving %q; want %d, error %v, %q",
+				tc.src, tc.at, end, err, b, tc.end, tc.bad, tc.want)
 		}
 	}
 }
