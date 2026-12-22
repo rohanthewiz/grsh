@@ -745,8 +745,8 @@ permission bits — script-friendly adaptations.
 ³ Adapted for scripting: `json.Parse(s) (any, error)` replaces
 `Unmarshal`; `json.Marshal`/`MarshalIndent` return `string`. A script
 struct is written as in Go: its fields in order, a pointer as what it
-points at, and a field with a lower-case name left out. Struct tags are
-not read yet, so a key is always the field's own name.
+points at, and a field with a lower-case name left out. `json:"..."` tags
+work as in Go too: the name, `-`, `omitempty`, `omitzero` and `string`.
 
 Unknown symbols fail with a positioned error. The surface is deliberately
 curated; ask for what you're missing.

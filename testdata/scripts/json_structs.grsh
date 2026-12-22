@@ -24,3 +24,12 @@ echo {line} | grep -c '"Num":22'
 db.Next = &api
 _, err := json.Marshal(api)
 fmt.Println(err)
+
+# Tags name the keys, as in Go (N-075).
+type Release struct {
+    Version string   `json:"version"`
+    Notes   string   `json:"notes,omitempty"`
+    Files   []string `json:"files"`
+    Token   string   `json:"-"`
+}
+fmt.Println(json.Marshal([]Release{{Version: "1.2", Files: []string{"a.tgz"}, Token: "secret"}}))

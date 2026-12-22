@@ -29,6 +29,12 @@ type StructType struct {
 	// []string, and P{In: {1}} needs to know In is an Inner.
 	FieldTypes []TypeDesc
 
+	// tags is each field's struct tag, unquoted, parallel to Fields, and
+	// nil when no field has one. json is what the `json:"..."` parts come
+	// to: the fields json.Marshal writes, in order (json.go).
+	tags []string
+	json []jsonField
+
 	// structFields records whether any Zero entry is itself a *StructVal.
 	// Zero is shared by every instance, so those entries have to be
 	// duplicated in newZero rather than aliased — and the flag keeps the
@@ -1672,8 +1678,19 @@ func (in *Interp) buildStructType(env *Env, name string, st *ast.StructType) (*S
 		if _, nested := zero.(*StructVal); nested || valueHoldsStructArray(zero) {
 			t.structFields = true
 		}
+		// The parser has already accepted the literal, so it unquotes.
+		tag := ""
+		if f.Tag != nil {
+			tag, _ = strconv.Unquote(f.Tag.Value)
+		}
 		for _, n := range f.Names {
 			t.Index[n.Name] = len(t.Fields)
+			if tag != "" {
+				if t.tags == nil {
+					t.tags = make([]string, st.Fields.NumFields())
+				}
+				t.tags[len(t.Fields)] = tag
+			}
 			t.Fields = append(t.Fields, n.Name)
 			t.Zero = append(t.Zero, zero)
 			t.FieldTypes = append(t.FieldTypes, d)
@@ -1718,6 +1735,7 @@ func (in *Interp) buildStructType(env *Env, name string, st *ast.StructType) (*S
 		return prev, nil
 	}
 
+	t.json = jsonFieldsOf(t)
 	t.keyArr = reflect.ArrayOf(len(t.Fields), anyType)
 	t.keyArrZero = mintKeyArrZero(t.keyArr)
 	t.desc = &TypeDesc{RT: structValType, ST: t}
@@ -1829,6 +1847,11 @@ func (in *Interp) anonStruct(env *Env, st *ast.StructType) (*StructType, error) 
 		b.WriteString(f)
 		b.WriteByte(' ')
 		b.WriteString(probe.FieldTypes[i].String())
+		// Tags are part of an anonymous struct's identity in Go too.
+		if probe.tags != nil && probe.tags[i] != "" {
+			b.WriteByte(' ')
+			b.WriteString(quoteTag(probe.tags[i]))
+		}
 	}
 	b.WriteByte('}')
 	name := b.String()
@@ -1847,6 +1870,15 @@ func (in *Interp) anonStruct(env *Env, st *ast.StructType) (*StructType, error) 
 	}
 	in.anonByNode[st] = t
 	return t, nil
+}
+
+// quoteTag spells a struct tag as a script would write it: in backquotes,
+// unless the tag has one in it.
+func quoteTag(tag string) string {
+	if strconv.CanBackquote(tag) {
+		return "`" + tag + "`"
+	}
+	return strconv.Quote(tag)
 }
 
 // newZero builds a fresh instance with every field at its zero, and its

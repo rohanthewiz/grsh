@@ -7,6 +7,7 @@ import (
 	"reflect"
 	"slices"
 	"strconv"
+	"strings"
 	"unicode"
 	"unicode/utf8"
 
@@ -126,13 +127,8 @@ func (e *jsonEncoder) append(b []byte, v Value) ([]byte, error) {
 	return nil, jsonUnsupported(valTypeName(v))
 }
 
-// appendStruct writes a script struct as an object, fields in declaration
-// order.
-//
-// Only fields whose names start with a capital are written, which is Go's
-// rule for json. A script has no packages for a lower-case field to be
-// private to, but Go code pasted into one should write the same JSON, and a
-// field kept out of the output on purpose should stay out.
+// appendStruct writes a script struct as an object: the fields jsonFieldsOf
+// chose, in declaration order.
 func (e *jsonEncoder) appendStruct(b []byte, sv *StructVal) ([]byte, error) {
 	if sv == nil {
 		return append(b, "null"...), nil
@@ -145,23 +141,197 @@ func (e *jsonEncoder) appendStruct(b []byte, sv *StructVal) ([]byte, error) {
 
 	b = append(b, '{')
 	first := true
-	for i, name := range sv.Type.Fields {
-		if r, _ := utf8.DecodeRuneInString(name); !unicode.IsUpper(r) {
+	for i := range sv.Type.json {
+		f := &sv.Type.json[i]
+		v := sv.Vals[f.idx]
+		if f.omitEmpty && isJSONEmpty(v, f.iface) || f.omitZero && isJSONZero(v, f.iface) {
 			continue
 		}
 		if !first {
 			b = append(b, ',')
 		}
 		first = false
-		// A Go identifier holds nothing JSON has to escape.
-		b = append(b, '"')
-		b = append(b, name...)
-		b = append(b, '"', ':')
-		if b, err = e.append(b, sv.Vals[i]); err != nil {
+		b = append(b, f.key...)
+		start := len(b)
+		if b, err = e.append(b, v); err != nil {
 			return nil, err
+		}
+		// `json:",string"`: the value's JSON, inside a JSON string. A nil
+		// pointer stays null.
+		if f.quoted && string(b[start:]) != "null" {
+			quoted, err := json.Marshal(string(b[start:]))
+			if err != nil {
+				return nil, err
+			}
+			b = append(b[:start], quoted...)
 		}
 	}
 	return append(b, '}'), nil
+}
+
+// jsonField is one field json.Marshal writes for a struct type.
+type jsonField struct {
+	key       string // `"name":`, escaped and ready to copy
+	idx       int    // into StructVal.Vals
+	omitEmpty bool
+	omitZero  bool
+	quoted    bool
+	iface     bool // declared an interface, or a type grsh does not model
+}
+
+// jsonFieldsOf works out which of t's fields json.Marshal writes and under
+// what names, by encoding/json's rules (its typeFields, less embedding, which
+// grsh does not have). It runs once per type, when the type is built.
+//
+// Only fields whose names start with a capital are written. A script has no
+// packages for a lower-case field to be private to, but Go code pasted into
+// one should write the same JSON, and a field kept out of the output on
+// purpose should stay out. A tag does not change that, in Go either.
+//
+//	Name string `json:"name"`            "name"
+//	Name string `json:"name,omitempty"`  "name", unless it is empty
+//	Name string `json:",omitempty"`      "Name", unless it is empty
+//	Name string `json:"-"`               not written
+//	Name string `json:"-,"`              "-"
+func jsonFieldsOf(t *StructType) []jsonField {
+	type candidate struct {
+		jsonField
+		name   string
+		tagged bool // the name came from a tag
+	}
+	var all []candidate
+	tagged := map[string]int{} // how many fields a tag gives each name to
+	for i, field := range t.Fields {
+		if r, _ := utf8.DecodeRuneInString(field); !unicode.IsUpper(r) {
+			continue
+		}
+		tag := ""
+		if t.tags != nil {
+			tag = reflect.StructTag(t.tags[i]).Get("json")
+		}
+		if tag == "-" {
+			continue
+		}
+		name, opts, _ := strings.Cut(tag, ",")
+		c := candidate{name: name, tagged: true, jsonField: jsonField{idx: i, iface: true}}
+		if !isJSONTagName(name) {
+			c.name, c.tagged = field, false
+		}
+		d := t.FieldTypes[i]
+		if d.RT != nil {
+			c.iface = d.RT.Kind() == reflect.Interface
+		}
+		for opt := range strings.SplitSeq(opts, ",") {
+			switch opt {
+			case "omitempty":
+				c.omitEmpty = true
+			case "omitzero":
+				c.omitZero = true
+			case "string":
+				// Only for a scalar or a pointer to one; json ignores it
+				// anywhere else.
+				if d.RT == pointerType && d.el != nil {
+					d = *d.el
+				}
+				c.quoted = d.RT != nil && (d.RT.Kind() == reflect.Bool ||
+					d.RT.Kind() == reflect.String || classOf(d.RT.Kind()) != notNumeric)
+			}
+		}
+		if c.tagged {
+			tagged[c.name]++
+		}
+		// A tag's name can hold a character json escapes, such as '<'.
+		// Marshalling a string cannot fail.
+		quoted, _ := json.Marshal(c.name)
+		c.key = string(quoted) + ":"
+		all = append(all, c)
+	}
+	out := make([]jsonField, 0, len(all))
+	for _, c := range all {
+		// Two fields under one name: a tagged one wins over an untagged
+		// one, and two tagged ones are both dropped, without a word, as
+		// encoding/json drops them.
+		if tagged[c.name] > 1 || (!c.tagged && tagged[c.name] > 0) {
+			continue
+		}
+		out = append(out, c.jsonField)
+	}
+	return out
+}
+
+// isJSONTagName is encoding/json's isValidTag: whether a tag's name part can
+// be used as a key. One that cannot is ignored, and the field keeps its own.
+func isJSONTagName(s string) bool {
+	for _, c := range s {
+		if !strings.ContainsRune("!#$%&()*+-./:;<=>?@[]^_{|}~ ", c) &&
+			!unicode.IsLetter(c) && !unicode.IsDigit(c) {
+			return false
+		}
+	}
+	return s != ""
+}
+
+// isJSONEmpty is omitempty's test, encoding/json's isEmptyValue: false, zero,
+// nil, and a string or container with nothing in it. A struct is never empty.
+// iface says the field is declared an interface, which is empty only when it
+// is nil, whatever it holds.
+func isJSONEmpty(v Value, iface bool) bool {
+	if v == nil {
+		return true
+	}
+	if _, ok := v.(*StructVal); ok || iface {
+		return false
+	}
+	rv := reflect.ValueOf(v)
+	switch rv.Kind() {
+	case reflect.Array, reflect.Map, reflect.Slice, reflect.String:
+		return rv.Len() == 0
+	case reflect.Struct:
+		return false
+	}
+	return rv.IsZero()
+}
+
+// isJSONZero is omitzero's test: the zero value of the field's type, or what
+// a library type's own IsZero says (a time.Time). A script struct is zero
+// when all its fields are, and an array when all its elements are; reflect
+// cannot answer for those, since both hold their structs by pointer. An
+// IsZero method declared in the script is not consulted.
+func isJSONZero(v Value, iface bool) bool {
+	if v == nil {
+		return true
+	}
+	if iface {
+		return false
+	}
+	switch x := v.(type) {
+	case *StructVal:
+		if x == nil {
+			return true
+		}
+		for i, fv := range x.Vals {
+			rt := x.Type.FieldTypes[i].RT
+			if !isJSONZero(fv, rt == nil || rt.Kind() == reflect.Interface) {
+				return false
+			}
+		}
+		return true
+	case *Pointer:
+		return x == nil
+	case interface{ IsZero() bool }:
+		return x.IsZero()
+	}
+	rv := reflect.ValueOf(v)
+	if rv.Kind() == reflect.Array {
+		elemIface := rv.Type().Elem().Kind() == reflect.Interface
+		for i := range rv.Len() {
+			if !isJSONZero(fromStore(rv.Index(i)), elemIface) {
+				return false
+			}
+		}
+		return true
+	}
+	return rv.IsZero()
 }
 
 // appendElems writes the elements of a slice or an array. fromStore turns a

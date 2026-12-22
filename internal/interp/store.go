@@ -176,8 +176,8 @@ var (
 )
 
 // structSig is the identity a minted type is interned under: the struct's
-// name, its field names, and each field's resolved type, with a nested
-// script struct spelled out rather than named.
+// name, its field names, each field's tag, and each field's resolved type,
+// with a nested script struct spelled out rather than named.
 //
 // Interning on the SHAPE rather than on the *StructType is what bounds
 // the leak. declareType runs every time its statement executes, so a
@@ -209,6 +209,14 @@ func structSig(t *StructType) string {
 		b.WriteString(f)
 		b.WriteByte(':')
 		b.WriteString(t.FieldTypes[i].sig())
+		// One shape is one type (N-008), and a tag changes what
+		// json.Marshal writes, so it is part of the shape: P declared
+		// again with other tags is another P (N-075). Quoted, so that no
+		// tag can read as the next field.
+		if t.tags != nil && t.tags[i] != "" {
+			b.WriteByte(' ')
+			b.WriteString(strconv.Quote(t.tags[i]))
+		}
 	}
 	return b.String()
 }

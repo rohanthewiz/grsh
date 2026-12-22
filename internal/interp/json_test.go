@@ -2,6 +2,8 @@ package interp
 
 import (
 	"encoding/json"
+	"os"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -193,5 +195,137 @@ fmt.Println(b)
 	// Not printed on failure: each is tens of kilobytes.
 	if want := string(a) + "\n" + string(b) + "\n"; mustEval(t, src) != want {
 		t.Error("a 3000-deep list does not encode as it does in Go")
+	}
+}
+
+// Struct tags (N-075), against encoding/json again: the same declaration, in
+// the script and in Go, with zero values and with values.
+func TestMarshalTagsMatchGo(t *testing.T) {
+	type In struct {
+		A int
+		b any
+	}
+	type T struct {
+		Name    string         `json:"name"`
+		Keep    string         `json:",omitempty"`
+		Skip    string         `json:"-"`
+		Dash    int            `json:"-,"`
+		Other   int            `db:"other_col"`
+		Both    int            `db:"x" json:"both,omitempty"`
+		Quoted  int            `json:"quoted,string"`
+		QuotedS string         `json:",string"`
+		QuotedP *int           `json:",string"`
+		NotQ    []int          `json:",string"`
+		List    []string       `json:"list,omitempty"`
+		M       map[string]int `json:"m,omitempty"`
+		P       *In            `json:"p,omitempty"`
+		AnyE    any            `json:"any_e,omitempty"`
+		AnyZ    any            `json:"any_z,omitzero"`
+		InE     In             `json:"in_e,omitempty"`
+		InZ     In             `json:"in_z,omitzero"`
+		ArrZ    [2]In          `json:"arr_z,omitzero"`
+		When    time.Time      `json:"when,omitzero"`
+		ListZ   []string       `json:"list_z,omitzero"`
+		Odd     int            `json:"a<b"`
+		Bad     int            `json:"a\\b"`
+		Takes   int            `json:"Taken"`
+		Taken   int
+		Unknown int `json:"unknown,whatever"`
+	}
+	// The script's declaration is this file's, so the two cannot differ.
+	src, err := os.ReadFile("json_test.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, after, _ := strings.Cut(string(src), "func TestMarshalTagsMatchGo(t *testing.T) {\n")
+	decl, _, ok := strings.Cut(after, "\t// The script's declaration is")
+	if !ok || !strings.Contains(decl, "omitzero") {
+		t.Fatal("the declarations are not where this test looks for them")
+	}
+
+	seven, zero := 7, 0
+	full := T{
+		Name: "n", Keep: "k", Skip: "s", Dash: 1, Other: 2, Both: 3, Quoted: 4,
+		QuotedS: `q"<`, QuotedP: &seven, NotQ: []int{5}, List: []string{"l"}, M: map[string]int{"a": 1},
+		P: &In{}, AnyE: 0, AnyZ: 0, InE: In{A: 1}, InZ: In{b: 0}, ArrZ: [2]In{{}, {A: 1}},
+		When: time.Unix(0, 0).UTC(), ListZ: []string{}, Odd: 6, Bad: 7,
+		Takes: 11, Taken: 12, Unknown: 15,
+	}
+	for _, c := range []struct {
+		name, src string
+		want      any
+	}{
+		{"zero", `T{}`, T{}},
+		{"empty but not nil", `T{List: []string{}, M: map[string]int{}, QuotedP: new(int), AnyE: ""}`,
+			T{List: []string{}, M: map[string]int{}, QuotedP: &zero, AnyE: ""}},
+		{"full", `T{
+	Name: "n", Keep: "k", Skip: "s", Dash: 1, Other: 2, Both: 3, Quoted: 4,
+	QuotedS: "q\"<", QuotedP: &seven, NotQ: []int{5}, List: []string{"l"}, M: map[string]int{"a": 1},
+	P: &In{}, AnyE: 0, AnyZ: 0, InE: In{A: 1}, InZ: In{b: 0}, ArrZ: [2]In{{}, {A: 1}},
+	When: time.Unix(0, 0).UTC(), ListZ: []string{}, Odd: 6, Bad: 7,
+	Takes: 11, Taken: 12, Unknown: 15,
+}`, full},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			want, err := json.Marshal(c.want)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := mustEval(t, decl+"\nseven := 7\n_ = seven\nfmt.Print(json.Marshal("+c.src+"))"); got != string(want) {
+				t.Errorf("\n got %s\nwant %s", got, want)
+			}
+		})
+	}
+}
+
+// Tags that are mistakes, which vet would report in a Go declaration: the Go
+// type is put together with reflect instead, and encoding/json still decides.
+func TestMarshalMistakenTagsMatchGo(t *testing.T) {
+	fields := []struct{ name, tag string }{
+		{"A", `json:"dup"`}, {"B", `json:"dup"`}, // both dropped
+		{"C", `json: "space"`}, {"D", `json:"open`}, {"E", `json`}, // not tags at all
+		{"f", `json:"f"`},                               // unexported all the same
+		{"G", `json:"H"`}, {"H", ``}, {"I", `json:"H"`}, // two tags against a name
+	}
+	var decl strings.Builder
+	var goFields []reflect.StructField
+	decl.WriteString("type T struct {\n")
+	for _, f := range fields {
+		decl.WriteString("\t" + f.name + " int `" + f.tag + "`\n")
+		sf := reflect.StructField{Name: f.name, Type: reflect.TypeFor[int](), Tag: reflect.StructTag(f.tag)}
+		if f.name == "f" {
+			sf.PkgPath = "interp"
+		}
+		goFields = append(goFields, sf)
+	}
+	decl.WriteString("}\n")
+	want, err := json.Marshal(reflect.Zero(reflect.StructOf(goFields)).Interface())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := mustEval(t, decl.String()+"fmt.Print(json.Marshal(T{}))"); got != string(want) {
+		t.Errorf("\n got %s\nwant %s", got, want)
+	}
+}
+
+// A tag is part of a type. One shape is one type (N-008), so without that a
+// struct declared again with other tags would keep the first one's.
+func TestTagsArePartOfTheType(t *testing.T) {
+	got := mustEval(t, "if true {\n\ttype P struct{ X int `json:\"one\"` }\n\tfmt.Println(json.Marshal([]P{{1}}))\n}\n"+
+		"if true {\n\ttype P struct{ X int `json:\"two\"` }\n\tfmt.Println(json.Marshal([]P{{1}}))\n}\n"+
+		"a := struct{ X int `json:\"a\"` }{1}\nb := struct{ X int }{1}\n"+
+		"fmt.Println(json.Marshal(a), json.Marshal(b))\nfmt.Println(a)")
+	want := `[{"one":1}]
+[{"two":1}]
+{"a":1} {"X":1}
+struct{X int ` + "`json:\"a\"`" + `}{X: 1}
+`
+	if got != want {
+		t.Errorf("got\n%swant\n%s", got, want)
+	}
+	// A minted storage type's name holds the tag. Messages still say P.
+	_, err := eval(t, "type P struct{ X int `json:\"x\"` }\nxs := []P{}\nxs = append(xs, 1)", nil)
+	if err == nil || !strings.Contains(err.Error(), "(int) as P") {
+		t.Errorf("error %v, want it to name P", err)
 	}
 }

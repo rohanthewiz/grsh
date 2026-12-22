@@ -229,7 +229,22 @@ fmt.Println(json.Marshal(load("services.json")[0]))
 ```
 
 Each field keeps the name you gave it, and one that starts with a small letter
-is left out, as in Go. When you need other names, build a map.
+is left out, as in Go. When the JSON needs other names, say so in the type,
+with a *tag* after the field:
+
+```grsh
+type Alert struct {
+    Name  string `json:"name"`
+    Count int    `json:"count"`
+    Note  string `json:"note,omitempty"`
+}
+fmt.Println(json.Marshal(Alert{Name: "api", Count: 3}))
+```
+```text
+{"name":"api","count":3}
+```
+
+`omitempty` leaves a field out when there is nothing in it.
 
 `json.MarshalIndent` does the same with line breaks and indentation.
 

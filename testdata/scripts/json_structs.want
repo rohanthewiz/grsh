@@ -14,3 +14,4 @@
 api 2
 1
 json: unsupported value: encountered a cycle via Service
+[{"version":"1.2","files":["a.tgz"]}]

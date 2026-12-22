@@ -59,16 +59,6 @@ Earlier closures live in the session docs.
   the script's type (`fmt.Printf("%T", s)` prints `Service`), but the
   semantics note under §3 describes the old behaviour. Remove the note.
 
-- **N-075** · raised `2026-1222-1409-n069-n068-n074-json-returns-captures` · value medium
-  **[ux] Struct tags are parsed and ignored.** ``Name string
-  `json:"name"` `` declares fine and `json.Marshal` still writes `Name`
-  (N-069), so a script has to build a map to get the lower-case keys most
-  JSON wants, and Go code pasted in writes other keys than it did in Go.
-  buildStructType drops `f.Tag`. The name, `-` and `omitempty` are the
-  parts worth reading. A tag has to join structSig: one shape is one type
-  (N-008), so two declarations that differ only in tags would otherwise
-  share the first one's. LANGUAGE.md §6 says tags are not read.
-
 ## Validate
 
 Items whose remaining work is purely testing — run, measure, or write or
@@ -185,6 +175,19 @@ Wanted, but not next.
 ## Closed
 
 Newest first. Earlier closures live in the session docs.
+
+- **N-075** · raised `2026-1222-1409-n069-n068-n074-json-returns-captures` · closed 2026-12-22, `2026-1222-1500-n076-n066-n071-n075-results-and-tags`
+  **Struct tags are read.** buildStructType keeps each field's tag, and
+  `jsonFieldsOf` (json.go) works out once per type what json.Marshal
+  writes, by encoding/json's rules: the name, `-`, `omitempty`,
+  `omitzero`, `string`, a name it cannot use, and two fields under one
+  name. All of them, not the three the item named, since an option that is
+  silently ignored was the defect. A tag is part of the signature, so P
+  declared again with other tags is another P, and part of an anonymous
+  struct's type, as in Go. Checked against encoding/json with the test's
+  own Go declaration run as the script's, tags with mistakes in them
+  included, and in the `json_structs` golden. In the book, chapter 12. A
+  script's own `IsZero` method is not consulted by `omitzero`.
 
 - **N-076** · raised `2026-1222-1409-n069-n068-n074-json-returns-captures` · closed 2026-12-22, `2026-1222-1500-n076-n066-n071-n075-results-and-tags`
   **A result is held to its declared type.** `fitReturn` converts each
