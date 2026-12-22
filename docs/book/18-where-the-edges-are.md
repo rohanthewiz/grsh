@@ -58,9 +58,6 @@ that.
 Collect the lines in a slice and use `printf '%s\n' {rows} | sort`, or put the
 function in a script of its own and pipe that.
 
-**`json.Marshal` wants maps, not your own structs.** Given a struct, it writes
-out grsh's private notes about it.
-
 **Under `errexit`, `a && b` ends the script when `a` fails.** In bash it
 doesn't.
 

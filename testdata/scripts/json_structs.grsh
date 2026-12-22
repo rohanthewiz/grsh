@@ -1,0 +1,26 @@
+# A script struct marshals as its fields, wherever it sits (N-069).
+type Port struct {
+    Num  int
+    Open bool
+}
+type Service struct {
+    Name  string
+    Ports []Port
+    Next  *Service
+    note  string
+}
+db := Service{Name: "db", Ports: []Port{{5432, true}}, note: "not written"}
+api := Service{"api", []Port{{80, true}, {8080, false}}, &db, ""}
+fmt.Println(json.Marshal(api))
+fmt.Println(json.MarshalIndent(map[string]Service{"db": db}))
+
+# What comes out is what goes back in, and what a command can read.
+back := json.Parse(json.Marshal(api)).(map[string]any)
+fmt.Println(back["Name"], len(back["Ports"].([]any)))
+line := json.Marshal([]Port{{22, true}})
+echo {line} | grep -c '"Num":22'
+
+# A value that contains itself is an error, not a crash.
+db.Next = &api
+_, err := json.Marshal(api)
+fmt.Println(err)

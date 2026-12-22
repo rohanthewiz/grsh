@@ -219,9 +219,19 @@ fmt.Println(json.Marshal(summary))
 {"codes":[404,500],"failed":17,"file":"access.log"}
 ```
 
-`json.MarshalIndent` does the same with line breaks and indentation. Give
-these a map or a slice, and not one of your own structs. grsh doesn't yet
-write those out properly.
+Your own structs work as well, alone or in a slice.
+
+```grsh
+fmt.Println(json.Marshal(load("services.json")[0]))
+```
+```text
+{"Name":"api","Port":8080,"Errors":3}
+```
+
+Each field keeps the name you gave it, and one that starts with a small letter
+is left out, as in Go. When you need other names, build a map.
+
+`json.MarshalIndent` does the same with line breaks and indentation.
 
 And don't forget that you are in a shell. If you have
 [`jq`](https://jqlang.org), then `$(jq -r '.[].name' services.json)` is hard

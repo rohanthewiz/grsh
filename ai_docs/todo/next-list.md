@@ -32,7 +32,7 @@ Earlier closures live in the session docs.
   performance, **[ux]** usability — so the list reads by concern as well
   as by ID.
 
-**Next ID: N-075**
+**Next ID: N-076**
 
 ## Open
 
@@ -56,15 +56,6 @@ Earlier closures live in the session docs.
   declared results. Fitting them by the `:=` rule would drop a capture's
   error and abort on a `(T, error)` call's. Book: chapters 7 and 18 say to
   assign first.
-
-- **N-069** · raised `2026-1222-1037-the-grsh-book` · value high
-  **[rel] `json.Marshal` of a script struct writes grsh's internals.**
-  `json.Marshal(P{"x"})` gives `{"Type":{"Name":"P",...},"Vals":["x"]}`
-  with no error, because encoding/json reflects over `*interp.StructVal`.
-  `MarshalIndent` takes the same path. StructVal needs a MarshalJSON that
-  writes the fields in order, nested structs and containers of them
-  included. Maps and slices of plain values are fine. Book: chapters 12
-  and 18 say to use a map.
 
 - **N-070** · raised `2026-1222-1037-the-grsh-book` · value medium
   **[rel] Under `errexit(true)`, `a && b` ends the script when `a` fails.**
@@ -91,6 +82,16 @@ Earlier closures live in the session docs.
   returned an error. consumeGo could end the line there and leave the
   report to the transform. consumeGoRef has to change with it, and
   TestUnclosedCaptureIsLeftAlone pins today's answer.
+
+- **N-075** · raised `2026-1222-1409-n069-n068-n074-json-returns-captures` · value medium
+  **[ux] Struct tags are parsed and ignored.** ``Name string
+  `json:"name"` `` declares fine and `json.Marshal` still writes `Name`
+  (N-069), so a script has to build a map to get the lower-case keys most
+  JSON wants, and Go code pasted in writes other keys than it did in Go.
+  buildStructType drops `f.Tag`. The name, `-` and `omitempty` are the
+  parts worth reading. A tag has to join structSig: one shape is one type
+  (N-008), so two declarations that differ only in tags would otherwise
+  share the first one's. LANGUAGE.md §6 says tags are not read.
 
 ## Validate
 
@@ -208,6 +209,22 @@ Wanted, but not next.
 ## Closed
 
 Newest first. Earlier closures live in the session docs.
+
+- **N-069** · raised `2026-1222-1037-the-grsh-book` · closed 2026-12-22, `2026-1222-1409-n069-n068-n074-json-returns-captures`
+  **`json.Marshal` writes a script struct as its fields.** The registry's
+  Marshal and MarshalIndent go through interp/json.go, which walks the
+  parts of a value that can hold something of grsh's own (structs,
+  pointers, funcs, and containers of them or of `any`) and leaves the rest
+  to encoding/json. Fields come in order and lower-case ones are left out,
+  as in Go. `json.Marshal(&p)` used to write `{}` and a func its syntax
+  tree; a pointer is now what it points at, and a func is `json:
+  unsupported type: func`. Not a MarshalJSON method, as the item asked:
+  that would call json.Marshal per field, with no shared state, and
+  `n.Next = &n` would overflow the stack and kill the shell. It is
+  json's own cycle error now. Checked by json_test.go, whose expectations
+  are encoding/json's output for the equivalent Go values, and a golden
+  (`json_structs`). The workaround is out of the book (chapters 12, 18).
+  Struct tags are still ignored: N-075.
 
 - **N-067** · raised `2026-1222-1037-the-grsh-book` · closed 2026-12-22, `2026-1222-1116-n067-captures-are-shell-to-the-classifier`
   **A capture's interior is shell to the classifier too.** The transform's

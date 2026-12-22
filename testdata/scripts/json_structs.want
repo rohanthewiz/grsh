@@ -1,0 +1,16 @@
+{"Name":"api","Ports":[{"Num":80,"Open":true},{"Num":8080,"Open":false}],"Next":{"Name":"db","Ports":[{"Num":5432,"Open":true}],"Next":null}}
+{
+  "db": {
+    "Name": "db",
+    "Ports": [
+      {
+        "Num": 5432,
+        "Open": true
+      }
+    ],
+    "Next": null
+  }
+}
+api 2
+1
+json: unsupported value: encountered a cycle via Service
