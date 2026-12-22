@@ -26,14 +26,24 @@ type tokLit struct {
 
 // tokensOf scans a Go fragment, dropping auto-inserted semicolons and
 // comments. Scan errors are ignored — fragments are often incomplete.
+//
+// A `$(...)` capture yields only its `$`, `(` and `)`: its interior is
+// shell, and reading it as Go did more than lose a closing paren.
+// trackGoLine acts on these tokens, so `p := $(type ls)` declared a Go
+// variable named ls, and an unquoted brace in a capture moved the block
+// depth.
 func tokensOf(frag string) []tokLit {
 	fset := token.NewFileSet()
 	f := fset.AddFile("", -1, len(frag))
+	src := []byte(frag)
 	var s scanner.Scanner
-	s.Init(f, []byte(frag), func(token.Position, string) {}, 0)
+	s.Init(f, src, func(token.Position, string) {}, 0)
 	var out []tokLit
 	for {
-		_, tok, lit := s.Scan()
+		pos, tok, lit := s.Scan()
+		if tok == token.ILLEGAL && lit == "$" {
+			BlankCapture(src, frag, f.Offset(pos))
+		}
 		if tok == token.EOF {
 			return out
 		}
@@ -86,7 +96,7 @@ func semiInsertable(tok token.Token) bool {
 // line for an index it never reads.
 type goSrc struct {
 	src  string
-	b    []byte // src as bytes, for scanner.Init
+	b    []byte // src as bytes, for scanner.Init; capture interiors get blanked
 	offs []int  // byte offset at which each line of b starts
 
 	// scanned counts the tokens consumeGo has lexed. It is the work
@@ -284,6 +294,13 @@ func (gs *goSrc) consumeGo(lines []string, i int) (string, int, error) {
 			if text, end, ok := advance(ln); ok {
 				return text, end, nil
 			}
+		}
+		// A capture's interior is shell, not Go: hide it before the scanner
+		// gets there (N-067; see BlankCapture). This comes after the return
+		// above, so only text that belongs to this logical line is ever
+		// blanked in gs.b, which the following lines are lexed from too.
+		if tok == token.ILLEGAL && lit == "$" {
+			BlankCapture(gs.b[start:], gs.src[start:], f.Offset(pos))
 		}
 		st.add(tok)
 	}

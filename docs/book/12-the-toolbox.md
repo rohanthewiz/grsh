@@ -241,9 +241,9 @@ if code != "200" {
 }
 ```
 
-Mind the two kinds of quote. The address needs quotes because of its `//`, as
-chapter 7 explained. `%{http_code}` needs *single* quotes, because inside
-double quotes grsh would take `{http_code}` for a Go variable.
+Mind the two kinds of quote. Either will do for the address, but
+`%{http_code}` needs *single* quotes, because inside double quotes grsh would
+take `{http_code}` for a Go variable.
 
 ## Try it
 

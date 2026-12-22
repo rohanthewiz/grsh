@@ -165,35 +165,6 @@ Only the ordinary output is caught. Error messages still go to the screen,
 where you can see them. If you want them in the string as well, send them
 there with `2>&1`, as you would in bash.
 
-## Quote your slashes
-
-There is one trap to know about. A line with `:=` in it is Go, and in Go the
-characters `//` and `/*` begin a comment. At present grsh sees them that way
-even inside `$(...)`, so half of your command disappears.
-
-```grsh
-page := $(echo https://example.com/)
-```
-```text
-grsh: example.grsh:1: incomplete Go statement at end of script
-```
-
-At the prompt you would see `...` instead, because grsh is waiting for the
-closing parenthesis. Quotes put it right:
-
-```grsh
-page := $(echo "https://example.com/")
-fmt.Println(page)
-```
-```text
-https://example.com/
-```
-
-A pattern like `notes/*.md` has the same trouble, and quotes would stop it
-from being a pattern. Use `glob("notes/*.md")` there, which you will meet in
-the next chapter. None of this applies to ordinary command lines, only to
-`$(...)` in Go.
-
 ## In a function
 
 When a function's job is to return some command's output, catch it in a

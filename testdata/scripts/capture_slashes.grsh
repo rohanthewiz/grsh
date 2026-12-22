@@ -1,0 +1,27 @@
+# The inside of $(...) in Go is shell text: //, /*, brackets, braces and
+# backslash escapes are the command's, not Go's (N-067).
+page := $(echo https://example.com/)
+fmt.Println(page)
+mkdir notes
+printf 'a\n' > notes/a.md
+printf 'b\n' > notes/b.md
+files := $(ls notes/*.md)
+fmt.Println(files)
+x := $(ls .//notes)
+fmt.Println(x)
+x = $(echo it\'s \( [ { })
+fmt.Println(x)
+# A real comment after a capture is still a comment, and two captures on
+# one line are both seen.
+both := $(echo a//b) + $(echo " c/*d") // trailing (
+fmt.Println(both)
+# In a block header the brace after the capture still opens the block, and
+# a brace inside one closes nothing: the shell line below is in the loop.
+for _, f := range lines($(ls notes/*.md)) {
+    y := $(echo } //)
+    echo {f} {y}
+}
+if out, err := $(ls .//nosuchdir 2>/dev/null); err != nil {
+    fmt.Println("failed:", out == "")
+}
+fmt.Println($(cat notes//a.md), strings.ToUpper($(cat notes//b.md)))

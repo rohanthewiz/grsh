@@ -54,6 +54,11 @@ func TestHighlightPreservesText(t *testing.T) {
 		"okcmd a\\ b \\",
 		"echo $(okcmd inner)",
 		"okcmd 2>/dev/null <in >out",
+		"x := $(okcmd https://example.com/) + 1 // note",
+		"x := $(okcmd https://exam",
+		"x := f($(okcmd 'a' é//b),\n  $(okcmd",
+		"x := $(",
+		"x := $()",
 	}
 	for _, src := range corpus {
 		if got := stripSGR(h.render(src)); got != src {
@@ -83,6 +88,28 @@ func TestHighlightGoTokens(t *testing.T) {
 	// `true` is a predeclared identifier, not a keyword — no color.
 	if strings.Contains(h.render("x := true"), hlKeyword+"true") {
 		t.Error("identifiers must not take the keyword color")
+	}
+}
+
+// TestHighlightCaptureInGo: the inside of a capture is painted as shell,
+// closed or still being typed, and the Go around it as Go. A `//` in the
+// command used to dim everything after it as a comment (N-067).
+func TestHighlightCaptureInGo(t *testing.T) {
+	h, _ := newTestHighlighter(t)
+	known := hlKnown + "okcmd" + hlReset
+	for _, tc := range []struct{ src, want string }{
+		{"x := $(okcmd -s https://a.b/) + 42 // note",
+			"x := $(" + known + " " + hlFlag + "-s" + hlReset + " https://a.b/) + " +
+				hlNumber + "42" + hlReset + " " + hlComment + "// note" + hlReset},
+		{"x := $(okcmd https://a.b/", "x := $(" + known + " https://a.b/"},
+		{"x := $(nosuch notes/*.md)", "x := $(" + hlUnknown + "nosuch" + hlReset + " notes/*.md)"},
+		// Not captures: a string and a comment keep their own color.
+		{`x := "$(okcmd)"`, "x := " + hlString + `"$(okcmd)"` + hlReset},
+		{"x := 1 // $(okcmd)", "x := " + hlNumber + "1" + hlReset + " " + hlComment + "// $(okcmd)" + hlReset},
+	} {
+		if got := h.render(tc.src); got != tc.want {
+			t.Errorf("render(%q)\n got %q\nwant %q", tc.src, got, tc.want)
+		}
 	}
 }
 

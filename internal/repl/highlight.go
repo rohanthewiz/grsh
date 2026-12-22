@@ -17,7 +17,8 @@ package repl
 //
 //	Go     go/scanner over the whole chunk (so raw strings and general
 //	       comments spanning lines color correctly): keywords, strings,
-//	       numbers, comments.
+//	       numbers, comments. The inside of a $(...) capture is shell,
+//	       and goes to the shell lexer below.
 //	Shell  a small per-line lexer: the command-position word green when
 //	       it resolves (builtin, $PATH, alias, explicit path) and red
 //	       when it does not — fish-style typo radar — plus flags,
@@ -102,7 +103,7 @@ func (h *highlighter) render(src string) string {
 			// Scan the chunk as one fragment — verbatim per consumeGo, so
 			// scanner byte offsets index straight into it.
 			frag := strings.Join(lines[lo:hi+1], "\n")
-			for k, cl := range strings.Split(highlightGo(frag), "\n") {
+			for k, cl := range strings.Split(h.highlightGo(frag), "\n") {
 				if lo+k <= hi {
 					out[lo+k] = cl
 				}
@@ -129,11 +130,16 @@ func (h *highlighter) render(src string) string {
 // literal text is present verbatim in the source (keywords, basic
 // literals, comments) are colored, so byte offsets stay exact; scan
 // errors are ignored — fragments are usually incomplete while typing.
-func highlightGo(frag string) string {
+//
+// The interior of a $(...) capture is painted by shellLine, as it is in a
+// shell line. Read as Go, `$(curl https://example.com/)` turned into a
+// comment from the `//` on, dimming the rest of a line that runs (N-067).
+func (h *highlighter) highlightGo(frag string) string {
 	fset := token.NewFileSet()
 	file := fset.AddFile("", -1, len(frag))
+	src := []byte(frag) // private copy: capture interiors are blanked in it
 	var s scanner.Scanner
-	s.Init(file, []byte(frag), func(token.Position, string) {}, scanner.ScanComments)
+	s.Init(file, src, func(token.Position, string) {}, scanner.ScanComments)
 
 	var b strings.Builder
 	prev := 0
@@ -141,6 +147,30 @@ func highlightGo(frag string) string {
 		pos, tok, lit := s.Scan()
 		if tok == token.EOF {
 			break
+		}
+		if off := file.Offset(pos); tok == token.ILLEGAL && strings.HasPrefix(frag[off:], "$(") {
+			// inner is [lo, hi): what sits between the parens.
+			lo, hi := off+2, 0
+			if end, closed := classify.BlankCapture(src, frag, off); closed {
+				hi = end - 1
+			} else {
+				// Not closed yet, which is every keystroke until the `)`
+				// is typed. A capture has to fit on one line, so the rest
+				// of this one is the command; blank it here, since
+				// BlankCapture only touches a capture it can see whole.
+				hi = len(frag)
+				if nl := strings.IndexByte(frag[lo:], '\n'); nl >= 0 {
+					hi = lo + nl
+				}
+				for k := lo; k < hi; k++ {
+					src[k] = ' '
+				}
+			}
+			b.WriteString(frag[prev:lo])
+			painted, _ := h.shellLine(frag[lo:hi], true)
+			b.WriteString(painted)
+			prev = hi
+			continue
 		}
 		color := goTokenColor(tok)
 		if color == "" || lit == "" {

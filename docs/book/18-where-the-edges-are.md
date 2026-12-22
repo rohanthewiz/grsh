@@ -47,8 +47,8 @@ doesn't offer, there is often a command that does the job.
 These work differently from what you might expect. Each has come up before, or
 is easy to walk into.
 
-**`$(...)` in Go has to fit on one line,** and anything in it containing `//`
-or `/*` has to be in quotes. Chapter 7 has the details.
+**`$(...)` in Go has to fit on one line.** For a longer command, build it in
+steps, or put it in a script of its own.
 
 **Don't return `$(...)` directly.** It carries two values, the output and the
 error, so `return $(date)` returns both. Catch it in a variable, and return

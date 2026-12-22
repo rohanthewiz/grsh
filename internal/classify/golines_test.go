@@ -93,6 +93,16 @@ var consumeGoCorpus = []string{
 	"x := 1 +\necho `date`",
 	"x := (\nls -la | grep x",
 
+	// Captures: shell text whose interior is hidden from the lexer. Both
+	// versions get that from the same call, so what these check is that
+	// blanking one line's capture never reaches another line's lexing.
+	"x := $(curl https://example.com/)\ny := 2",
+	"x := f(\n$(ls notes/*.md),\n$(echo \\(),\n)\ny := 2",
+	"xs := []string{\n$(echo a//b),\n$(echo }),\n}",
+	"x := 1\n$(echo a//b)",
+	"x := $(echo a//b\n)",
+	"if $(ls .//d) != \"\" {\nls\n}",
+
 	// Trailing blank line, which strings.Split always produces for input
 	// ending in a newline.
 	"x := 1\n",
@@ -198,7 +208,7 @@ func FuzzConsumeGoMatchesRef(f *testing.F) {
 		f.Add(src)
 	}
 	// Fragments chosen to be mixed and mangled by the fuzzer.
-	for _, extra := range []string{"`", "/*", "*/", "\"", "'", "{}", "()", "[]", ":", ";"} {
+	for _, extra := range []string{"`", "/*", "*/", "\"", "'", "{}", "()", "[]", ":", ";", "$(", "$(//)", "\\"} {
 		f.Add(extra)
 	}
 	f.Fuzz(func(t *testing.T, src string) {

@@ -658,6 +658,10 @@ out, err := $(git branch --show-current) // err non-nil on nonzero exit
   stderr passes through to the terminal.
 - Single-value form never aborts — check `status()`/`ok()` if you care.
 - Nonzero exit yields a serr-wrapped error with the status and position.
+- Everything between the parentheses is shell text, read by the shell's
+  rules: `$(curl https://example.com/)` and `$(ls notes/*.md)` hold no Go
+  comment, and an unquoted `it\'s` or `\(` is an escape.
+- The capture has to close on the line it opens on.
 
 ### `{expr}` in shell context — interpolation
 

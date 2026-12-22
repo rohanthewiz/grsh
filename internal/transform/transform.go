@@ -385,7 +385,9 @@ func rewriteCaptures(name string, lineNum int, ln string, addTab func(*shellpars
 			b.WriteString(ln[i : i+j+2])
 			i += j + 2
 		case c == '$' && i+1 < len(ln) && ln[i+1] == '(':
-			inner, end, err := scanShellParen(ln, i+1)
+			// The classifier found the end of this Go line with the same
+			// scanner, so the two agree on what the capture covers.
+			inner, end, err := classify.ScanCapture(ln, i+1)
 			if err != nil {
 				return "", nil, serr.Wrap(err, "loc", fmt.Sprintf("%s:%d", name, lineNum))
 			}
@@ -403,43 +405,4 @@ func rewriteCaptures(name string, lineNum int, ln string, addTab func(*shellpars
 		}
 	}
 	return b.String(), edits, nil
-}
-
-// scanShellParen scans a shell-quoted balanced (...) starting at the '('.
-// Returns the interior and the index just past the ')'.
-func scanShellParen(s string, open int) (string, int, error) {
-	depth := 0
-	i := open
-	for i < len(s) {
-		switch s[i] {
-		case '\\':
-			i++
-		case '\'':
-			j := strings.IndexByte(s[i+1:], '\'')
-			if j < 0 {
-				return "", 0, serr.New("unterminated single quote in $(...)")
-			}
-			i += j + 1
-		case '"':
-			i++
-			for i < len(s) && s[i] != '"' {
-				if s[i] == '\\' {
-					i++
-				}
-				i++
-			}
-			if i >= len(s) {
-				return "", 0, serr.New("unterminated double quote in $(...)")
-			}
-		case '(':
-			depth++
-		case ')':
-			depth--
-			if depth == 0 {
-				return s[open+1 : i], i + 1, nil
-			}
-		}
-		i++
-	}
-	return "", 0, serr.New("unclosed $(...) capture (must be on one line)")
 }
