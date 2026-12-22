@@ -32,7 +32,7 @@ Earlier closures live in the session docs.
   performance, **[ux]** usability — so the list reads by concern as well
   as by ID.
 
-**Next ID: N-081**
+**Next ID: N-084**
 
 ## Open
 
@@ -44,10 +44,37 @@ Earlier closures live in the session docs.
   bash, or keep it and add a row to LANGUAGE.md §8, which does not list
   the difference. Book: chapters 9 and 18 warn about it.
 
+- **N-081** · raised `2026-1222-1505-the-readme-as-a-front-door` · value low
+  **[ux] `?name` is painted red, as a command that does not exist.** It
+  works: `?api` prints the struct. The highlighter has no case for it, so
+  shellLine looks `?api` up as a command word and colours it hlUnknown.
+  Red should mean "this will not run". It could be plain or green when the
+  name is a live variable, and red when it is not. The README's picture
+  leaves `?name` out because of this (docs/images/prompt.svg).
+
+- **N-082** · raised `2026-1222-1505-the-readme-as-a-front-door` · value medium
+  **[rel] The prompt can drop a typed key.** Typed by a script at about 4 ms
+  a key, `failed` arrived as `faied` and `print` as `rint`. From reading
+  the editor (reeflective/readline v1.3.0, `internal/core/keys_unix.go`):
+  `GetCursorPos` keeps what it reads only when the chunk holds no cursor
+  answer. Keys that share a read with the `ESC[6n` answer are discarded.
+  `readInputFiltered` strips the answer and keeps the rest, which is what
+  this path needs too. There is a probe per keystroke (N-035), so a slow
+  terminal or ssh widens the window. The fix is upstream or in a fork; no
+  test reproduces it yet.
+
 ## Validate
 
 Items whose remaining work is purely testing — run, measure, or write or
 repair a test. No product change is planned unless the check finds one.
+
+- **N-083** · raised `2026-1222-1505-the-readme-as-a-front-door` · value medium
+  **Nothing in the repo replays the README's samples.** README.md shows six
+  with their output, checked by a throwaway script. TestBookExamples covers
+  docs/book only, and it reads `grsh` fences, where the README uses `go` and
+  `bash` for GitHub's colouring. Teach it those fences for this one file,
+  and give every sample a fresh playground: they are independent, unlike a
+  chapter's blocks. Its relative links and anchors want checking as well.
 
 ## Roadmap
 
@@ -73,7 +100,7 @@ Wanted, but not next.
 - **N-037** · raised `2026-1118-1515-audit-reliability-performance-usability` · value low
   Process substitution `<(...)` and here-strings `<<<`. Both fail with
   clear errors today (`missing redirection target`, `missing heredoc
-  delimiter`); README lists `<(...)` as not supported yet.
+  delimiter`); LANGUAGE.md §8 lists `<(...)` as not supported.
 
 - **N-061** · raised `2026-1202-1913-n049-split-to-roadmap-and-non-goals` · value low
   **A container of pointers checks what they point at.** Split from
