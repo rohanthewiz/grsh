@@ -446,6 +446,13 @@ fmt.Println(depth)`, want: "body\ndeferred 40\n41\n"},
 	fmt.Println("body")
 }
 f()`, want: "body\nsecond\nouter\ninner\n"},
+	{name: "return fits the declared results", src: `num := func(s string) int { return strconv.Atoi(s) }
+str := func(v any) string { return v.(string) }
+fmt.Println(num("4")+1, str("a"))
+fmt.Println(num("x"))`, want: "5 a\n", wantErr: `parsing "x"`},
+	{name: "return too many values", src: `pair := func() (int, int) { return 1, 2 }
+one := func() int { return (pair()) }
+one()`, wantErr: "too many return values: have (int, int), want (int)"},
 }
 
 // TestCompiledMatchesWalker is the differential check: same script, both

@@ -32,7 +32,7 @@ Earlier closures live in the session docs.
   performance, **[ux]** usability — so the list reads by concern as well
   as by ID.
 
-**Next ID: N-076**
+**Next ID: N-077**
 
 ## Open
 
@@ -45,17 +45,6 @@ Earlier closures live in the session docs.
   case taking it the same way. Named results still allocate in
   `namedResults.read`, and the walker's `return a, b` grows its slice by
   append (TestCallAllocations shows 4 walked against 2 compiled).
-
-- **N-068** · raised `2026-1222-1037-the-grsh-book` · value medium
-  **[ux] `return $(cmd)` returns two values from a one-result function.**
-  With `func today() string { return $(date +%Y) }`, `x := today()` is
-  `assignment mismatch: 1 variable but today returns 2 values`, and
-  `echo {today()}` is refused too. `return strconv.Atoi(s)` from a
-  `func(string) int` does the same. The one-result ReturnStmt case passes
-  on every value its expression yields and nothing fits them to the
-  declared results. Fitting them by the `:=` rule would drop a capture's
-  error and abort on a `(T, error)` call's. Book: chapters 7 and 18 say to
-  assign first.
 
 - **N-070** · raised `2026-1222-1037-the-grsh-book` · value medium
   **[rel] Under `errexit(true)`, `a && b` ends the script when `a` fails.**
@@ -92,6 +81,15 @@ Earlier closures live in the session docs.
   parts worth reading. A tag has to join structSig: one shape is one type
   (N-008), so two declarations that differ only in tags would otherwise
   share the first one's. LANGUAGE.md §6 says tags are not read.
+
+- **N-076** · raised `2026-1222-1409-n069-n068-n074-json-returns-captures` · value high
+  **[rel] An unnamed result is not held to its declared type.** `func
+  half() float64 { return 1 }` returns the int 1, so `half()/2` is 0 where
+  Go says 0.5. `func f() int { return "x" }` returns the string, `uint8`
+  passes 300 on, and `func f() error { return $(cmd) }` returns the output
+  as the error. Parameters convert (`paramTypes`, `coerceField`) and so do
+  named results (`namedResults.assign`); unnamed ones are the gap. Keep
+  the one-allocation call (N-064, TestCallAllocations).
 
 ## Validate
 
@@ -209,6 +207,21 @@ Wanted, but not next.
 ## Closed
 
 Newest first. Earlier closures live in the session docs.
+
+- **N-068** · raised `2026-1222-1037-the-grsh-book` · closed 2026-12-22, `2026-1222-1409-n069-n068-n074-json-returns-captures`
+  **`return g()` fits the declared results.** `fitReturn` (multivalue.go)
+  applies the `:=` rule in callClosure, once for the walker and the
+  compiler, before the defers run. A capture gives its output and leaves
+  the status to `status()`; a `(T, error)` call gives T or aborts. The
+  item's worry, that this drops a capture's error, is what `x := $(cmd)`
+  already does. It was wider than reported: `return v.(string)` from a
+  `func(any) string` failed the same way, passing on the ok value. What
+  the rule cannot fit is refused at the return (`too many return values:
+  have (int, string), want (int)`); a function that declares no results
+  may still `return g()`. `x := ($(cmd))`, refused for its parentheses, is
+  fixed too. Checked by multivalue_test.go, two differential cases and a
+  golden (`return_capture`). The workaround is out of the book (chapters
+  7, 18).
 
 - **N-069** · raised `2026-1222-1037-the-grsh-book` · closed 2026-12-22, `2026-1222-1409-n069-n068-n074-json-returns-captures`
   **`json.Marshal` writes a script struct as its fields.** The registry's

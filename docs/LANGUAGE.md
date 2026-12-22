@@ -629,6 +629,14 @@ an argument, an operand, a condition. A function whose parameters take
 the error explicitly, `must(readFile(p))` for `func must(s string, err
 error)`, receives it instead (see Functions).
 
+A `return` fits its function's declared results by the same rule. In a
+`func(s string) int`, `return strconv.Atoi(s)` gives the number or aborts,
+and `return $(cmd)` from a `func() string` gives the output. A function
+that declares `(string, error)` passes both on. Values the rule cannot fit
+are refused at the return: `too many return values: have (int, string),
+want (int)`. A function that declares no results may still `return g()`,
+and the values go nowhere.
+
 Only a result the function *declares* as `error` is dropped. `x :=
 pair()` for `func pair() (int, *P)` is refused as Go refuses it,
 `assignment mismatch: 1 variable but pair returns 2 values`, even when

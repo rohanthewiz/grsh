@@ -231,6 +231,54 @@ func (in *Interp) singleOf(g *ast.CallExpr, vals []Value, sig resultSig) (Value,
 		callText(g), sig.render(vals)))
 }
 
+// fitReturn fits the values of `return g()` to the results cl declares
+// (N-068). vals is what the return statement that just ran yielded.
+//
+// A return is an assignment to the function's results, so it follows the
+// rule `x := g()` does (fitRHS):
+//
+//	func f() string { return $(date) }          the output; status() has the rest
+//	func f() int    { return strconv.Atoi(s) }  the number, or an abort
+//	func f() string { return v.(string) }       the string, or an abort
+//
+// All of g's values used to be passed on whatever f declared, so each of
+// these returned two and `x := f()` was refused in f's name, for a mistake
+// that is not in the caller and that Go would not call one in the last case.
+//
+// Too many values that the rule cannot fit are reported here, against the
+// return. A function that declares NO results is left alone: `return g()`
+// is how some scripts write "do this and leave", and nothing receives the
+// values.
+func (in *Interp) fitReturn(cl *Closure, vals []Value) ([]Value, error) {
+	want := cl.Fn.Type.Results.NumFields()
+	if want == 0 || len(vals) <= want {
+		return vals, nil
+	}
+	// lastReturn is the statement that yielded vals: it is recorded after
+	// the results are evaluated, and nothing has run since.
+	n, have := in.lastReturn, resultSig{}
+	if len(n.Results) == 1 {
+		e := ast.Unparen(n.Results[0])
+		if ta, ok := e.(*ast.TypeAssertExpr); ok {
+			// Too many for want means one result, so the ok value was not
+			// asked for and a failure is an error, as in eval1.
+			if held, _ := vals[1].(bool); !held {
+				return nil, in.errAt(ta, "type assertion failed")
+			}
+			return vals[:1], nil
+		}
+		// e is a call. Its signature is read before the message is built
+		// and after fitRHS, which evaluates nothing.
+		fitted, err := in.fitRHS(e, want, vals)
+		if err != nil || len(fitted) == want {
+			return fitted, err
+		}
+		have = in.lastSig
+	}
+	return nil, in.errAt(n, fmt.Sprintf("too many return values: have %s, want %s",
+		have.render(vals), resultSig{ft: cl.Fn.Type}.render(nil)))
+}
+
 // evalArgsFor evaluates call's arguments for callee fn, applying the
 // spread rule when the only argument is itself a call. skip is the number
 // of fn's declared parameters that are not arguments (a method's

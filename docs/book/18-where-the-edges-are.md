@@ -50,10 +50,6 @@ is easy to walk into.
 **`$(...)` in Go has to fit on one line.** For a longer command, build it in
 steps, or put it in a script of its own.
 
-**Don't return `$(...)` directly.** It carries two values, the output and the
-error, so `return $(date)` returns both. Catch it in a variable, and return
-that.
-
 **A function can't be part of a pipeline.** `report() | sort` doesn't work.
 Collect the lines in a slice and use `printf '%s\n' {rows} | sort`, or put the
 function in a script of its own and pipe that.

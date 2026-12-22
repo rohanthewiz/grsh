@@ -1,0 +1,23 @@
+# A capture is one value to a function that returns one (N-068).
+func greet(who string) string { return $(echo hello {who}) }
+func shout() (s string) {
+    defer func() { s = strings.ToUpper(s) }()
+    return $(echo named result)
+}
+func try(cmd string) (string, error) { return $(sh -c {cmd}) }
+
+g := greet("world")
+fmt.Println(g)
+echo {greet("shell")} {shout()}
+
+# The exit status is still there to ask for, as after x := $(...).
+func quiet() string { return $(sh -c "echo out; exit 3") }
+out := quiet()
+fmt.Println(out, status())
+
+# Declared with an error, the function returns both.
+out, err := try("echo partial; exit 4")
+fmt.Println(out, err != nil)
+
+p := ($(echo in parentheses))
+fmt.Println(p)

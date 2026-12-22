@@ -972,7 +972,7 @@ func (in *Interp) fitRHS(e ast.Expr, nLhs int, vals []Value) ([]Value, error) {
 		return vals, nil
 	}
 	if len(vals) == nLhs+1 {
-		if isCaptureCall(e) {
+		if isCaptureCall(ast.Unparen(e)) {
 			// $(...) in single-value context never aborts; check status().
 			return vals[:len(vals)-1], nil
 		}

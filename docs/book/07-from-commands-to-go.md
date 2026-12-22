@@ -167,13 +167,12 @@ there with `2>&1`, as you would in bash.
 
 ## In a function
 
-When a function's job is to return some command's output, catch it in a
-variable first and return the variable.
+When a function's job is to return some command's output, it can return the
+capture itself.
 
 ```console
 grsh ~/grsh-book> func newest(dir string) string {
-              ...   name := $(ls -t {dir} | head -1)
-              ...   return name
+              ...   return $(ls -t {dir} | head -1)
               ... }
 ```
 

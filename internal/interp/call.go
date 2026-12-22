@@ -560,6 +560,13 @@ func (in *Interp) callClosure(call ast.Node, cl *Closure, args []Value) ([]Value
 	in.retBuf = ret
 	ctl, err := in.runBody(cl, scope)
 	in.retBuf = savedRet
+	// More than one value can be more than the function declares, when one
+	// expression supplied them all. Fitted here, once for the walker and
+	// the compiler both, and before the defers, so that an abort is one
+	// they can see.
+	if err == nil && ctl.kind == ctlReturn && len(ctl.vals) > 1 {
+		ctl.vals, err = in.fitReturn(cl, ctl.vals)
+	}
 	// `return a, b` ASSIGNS the named results, and does so before the
 	// deferred calls run -- which is what lets a deferred closure read
 	// and change what the function returns.

@@ -434,3 +434,58 @@ func TestVarSpecCostsWhatDefineCosts(t *testing.T) {
 			define, decl, typed)
 	}
 }
+
+// ---- return g(): a return fits its function's results (N-068) ----
+
+// `return g()` follows `x := g()`: a (T, error) call gives T or aborts, at
+// the return and in the callee's name.
+func TestReturnTakesTheValueOfAnErrorResult(t *testing.T) {
+	const decl = `num := func(s string) int { return strconv.Atoi(s) }
+named := func(s string) (n int) {
+	defer func() { n++ }()
+	return strconv.Atoi(s)
+}
+`
+	mvOut(t, decl+`x := num("41")
+fmt.Println(x+1, num("7"), named("9"))`, "42 7 10\n")
+	mvErr(t, decl+`x := num("no")
+fmt.Println("still here")`, `parsing "no"`)
+	mvErr(t, decl+`x := named("no")`, `parsing "no"`)
+}
+
+// `return v.(T)` is one value in a function that declares one, and a failed
+// assertion is an error there. Declared with two, the ok value is wanted.
+func TestReturnOfATypeAssertion(t *testing.T) {
+	const decl = `str := func(v any) string { return v.(string) }
+two := func(v any) (string, bool) { return v.(string) }
+`
+	mvOut(t, decl+`x := str("a")
+s, ok := two(1)
+fmt.Println(x, s == "", ok, (str("b")))`, "a true false b\n")
+	mvErr(t, decl+`x := str(1)`, "type assertion failed")
+}
+
+// As many values as the function declares still pass through whole, the
+// error unread, and so does a (T, U, error) call where (T, U) is declared.
+func TestReturnPassesDeclaredResultsOn(t *testing.T) {
+	mvOut(t, `both := func(bad bool) (string, error) { return mayFail(bad) }
+three := func() (int, int, error) { return 1, 2, nil }
+two := func() (int, int) { return three() }
+_, err := both(true)
+a, b := two()
+fmt.Println(err, a, b)`, "it failed 1 2\n")
+}
+
+// What the rule cannot fit is reported at the return, whether or not the
+// caller looks at the result. It used to be the caller's mismatch.
+func TestReturnOfTooManyValuesIsRefused(t *testing.T) {
+	mvErr(t, `pair := func() (int, string) { return 1, "a" }
+one := func() int { return pair() }
+one()`, "too many return values: have (int, string), want (int)")
+	mvErr(t, `one := func() int { return 1, "a" }
+one()`, "too many return values: have (int, string), want (int)")
+	// No declared results: `return g()` is "do this and leave".
+	mvOut(t, `leave := func() { return mayFail(false) }
+leave()
+fmt.Println("ok")`, "ok\n")
+}
