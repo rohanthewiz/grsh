@@ -222,7 +222,12 @@ fmt.Println(json.Marshal(summary))
 Your own structs work as well, alone or in a slice.
 
 ```grsh
-fmt.Println(json.Marshal(load("services.json")[0]))
+type Service struct {
+    Name   string
+    Port   int
+    Errors int
+}
+fmt.Println(json.Marshal(Service{"api", 8080, 3}))
 ```
 ```text
 {"Name":"api","Port":8080,"Errors":3}

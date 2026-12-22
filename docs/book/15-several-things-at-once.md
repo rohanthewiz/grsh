@@ -71,19 +71,20 @@ wait
 for _, h := range hosts {
     cat {h}.txt
 }
-if time.Since(started) < 2 * time.Second {
-    echo "three checks in the time of one"
+if time.Since(started) < 3 * time.Second {
+    echo "sooner than one after another"
 }
 ```
 ```text
 alpha is up
 beta is up
 gamma is up
-three checks in the time of one
+sooner than one after another
 ```
 
-Here `sleep 1` plays the part of something slow. In real life that line might
-read `ssh {h} uptime > {h}.txt 2>&1 &`.
+Here `sleep 1` plays the part of something slow. One after another, the three
+would take at least three seconds. Together they take little more than one. In
+real life that line might read `ssh {h} uptime > {h}.txt 2>&1 &`.
 
 Why the files? Jobs that run together also print together, and their lines
 would arrive in any order. With a file each, you decide the order afterwards.

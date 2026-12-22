@@ -49,17 +49,6 @@ Earlier closures live in the session docs.
 Items whose remaining work is purely testing — run, measure, or write or
 repair a test. No product change is planned unless the check finds one.
 
-- **N-072** · raised `2026-1222-1037-the-grsh-book` · value medium
-  **Nothing in the repo replays the book's examples.** docs/book records
-  132 outputs, each checked once by a script that was not kept, so a
-  language change can leave the book wrong unnoticed. Write a Go test: a
-  fresh playground per chapter, blocks in reading order, `grsh` and `$ `
-  blocks run and compared, the listings compared with docs/book/examples.
-  The session doc describes the checker. The prompt sessions need the
-  pty harness of internal/repl's e2e test, or a Session driven through
-  NeedsMore and Eval, which covers all but the editor's own output.
-  External output (`wc`, `ls` columns) is macOS's.
-
 - **N-073** · raised `2026-1222-1037-the-grsh-book` · value low
   **Parts of the book were never run.** The clone, `go install` and
   `--version` steps of chapter 3 from a clean machine; `grsh init`
@@ -160,6 +149,22 @@ Wanted, but not next.
 ## Closed
 
 Newest first. Earlier closures live in the session docs.
+
+- **N-072** · raised `2026-1222-1037-the-grsh-book` · closed 2026-12-22, `2026-1222-1530-n072-n073-the-book-replayed`
+  **The book is replayed by a test.** `internal/repl/book_test.go` runs
+  all 134 recorded outputs, a fresh HOME and playground per chapter, in
+  about 8 s: scripts and `$ ` commands by grsh, prompt sessions in the
+  real loop on a pty. The shell there is the test binary started again,
+  with a reader in place of the line editor, so no terminal emulator is
+  needed and Ctrl+Z and `ls` columns are real. TestBookListings checks
+  the programs shown against docs/book/examples, chapter 17's transform
+  output and the links. A block that nothing says how to replay is an
+  error. Checked by planting seven mistakes in a copy of the book, all
+  caught, and by replaying on the walker. It found one real mistake: a
+  chapter 12 example, new with N-069, used a function it did not define.
+  Chapter 15's timing example also had a tighter limit than its point
+  needs, and is now safe on a busy machine. macOS only, as the outputs
+  are.
 
 - **N-066** · raised `2026-1221-0012-n064-one-allocation-per-call` · closed 2026-12-22, `2026-1222-1500-n076-n066-n071-n075-results-and-tags`
   **A two-value return allocates nothing.** newCallScope spells out a slot

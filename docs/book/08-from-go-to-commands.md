@@ -190,7 +190,8 @@ grsh ~/grsh-book> for _, f := range glob("notes/*.md") {
               ...   cp {f} notes/draft-{filepath.Base(f)}
               ... }
 grsh ~/grsh-book> ls notes
-archive                 draft-monday.md         draft-tuesday.md        draft-wednesday.md      monday.md               tuesday.md              wednesday.md
+archive                 draft-tuesday.md        monday.md               wednesday.md
+draft-monday.md         draft-wednesday.md      tuesday.md
 grsh ~/grsh-book> unfinished := lines($(grep -l TODO notes/monday.md notes/tuesday.md notes/wednesday.md))
 grsh ~/grsh-book> wc -l {unfinished}
        3 notes/tuesday.md
