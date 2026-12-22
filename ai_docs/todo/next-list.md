@@ -32,7 +32,7 @@ Earlier closures live in the session docs.
   performance, **[ux]** usability — so the list reads by concern as well
   as by ID.
 
-**Next ID: N-077**
+**Next ID: N-079**
 
 ## Open
 
@@ -44,16 +44,30 @@ Earlier closures live in the session docs.
   bash, or keep it and add a row to LANGUAGE.md §8, which does not list
   the difference. Book: chapters 9 and 18 warn about it.
 
+- **N-077** · raised `2026-1222-1530-n072-n073-the-book-replayed` · value medium
+  **[ux] A sourced file's functions cannot be called on a line of their
+  own.** `source lib.grsh` then `hello("Ada")` in a script says
+  `hello(Ada): command not found`: the whole script is classified before
+  any of it runs, so the name is unknown and the line is a command.
+  `x := hello("Ada")` and `echo {hello("Ada")}` work, and so does the
+  prompt, which classifies line by line. LANGUAGE.md §5 and chapter 10
+  say that the file's definitions become the script's. Suggested: when
+  the classifier meets a top-level `source` of a literal path, read that
+  file and declare its top-level names from there on, as if they had been
+  written in place.
+
+- **N-078** · raised `2026-1222-1530-n072-n073-the-book-replayed` · value high
+  **[rel] One line can disable the file `grsh init` writes.** It keeps
+  any line it does not recognise as zsh's, such as
+  `export PAGER=${PAGER:-less}`, and grsh refuses a script it cannot
+  parse before running any of it. So nothing in `~/.grshrc` takes effect.
+  `[[ -f x ]] && source x` is kept too, and fails at each start. Every
+  active line should be one that grsh's own front end accepts.
+
 ## Validate
 
 Items whose remaining work is purely testing — run, measure, or write or
 repair a test. No product change is planned unless the check finds one.
-
-- **N-073** · raised `2026-1222-1037-the-grsh-book` · value low
-  **Parts of the book were never run.** The clone, `go install` and
-  `--version` steps of chapter 3 from a clean machine; `grsh init`
-  (chapter 14, written from the source); the `mail`, `ssh` and live `curl`
-  snippets (chapters 10, 15, 12); and the whole book on Linux.
 
 ## Roadmap
 
@@ -149,6 +163,19 @@ Wanted, but not next.
 ## Closed
 
 Newest first. Earlier closures live in the session docs.
+
+- **N-073** · raised `2026-1222-1037-the-grsh-book` · closed 2026-12-22, `2026-1222-1530-n072-n073-the-book-replayed`
+  **The parts of the book that had not been run, run.** Chapter 3's
+  clone, `go install`, `--version` and playground, from a new HOME on
+  macOS and in a fresh `golang:1.26` container on Linux. The `curl`
+  snippet against the live address. Chapter 10's `mail` line and chapter
+  15's `ssh` line, with stand-in commands that print what they were
+  given. Chapter 14's startup file and its `mkcd` at a real prompt, and
+  `grsh init` in a scratch HOME. The whole book on Linux, by N-072's test
+  with a Linux pty: only external commands differ (`ls` columns and
+  errors, `wc` and `uniq -c` padding, 148 for Ctrl+Z), and the book's
+  README says so now. Found N-077 and N-078. Not run: chapter 3's
+  `rm -r ~/grsh-book`, and real mail or ssh.
 
 - **N-072** · raised `2026-1222-1037-the-grsh-book` · closed 2026-12-22, `2026-1222-1530-n072-n073-the-book-replayed`
   **The book is replayed by a test.** `internal/repl/book_test.go` runs

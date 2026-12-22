@@ -76,8 +76,10 @@ hello
 ```
 
 The output in this book was produced by running the examples with grsh
-0.2.0-dev on macOS. On Linux the external commands may format things a little
-differently. `wc` is the one you will notice: it pads its numbers less.
+0.2.0-dev on macOS. On Linux the external commands format some things
+differently. `wc` pads its numbers less, `ls` sets its columns closer and words
+its errors another way, and a job suspended with Ctrl+Z leaves the status 148
+where macOS has 146. The lines that are grsh's own are the same on both.
 
 grsh is alpha software and its language may still change. When the book and
 the [language reference](../LANGUAGE.md) disagree, believe the program first,
