@@ -32,7 +32,7 @@ Earlier closures live in the session docs.
   performance, **[ux]** usability — so the list reads by concern as well
   as by ID.
 
-**Next ID: N-074**
+**Next ID: N-075**
 
 ## Open
 
@@ -45,19 +45,6 @@ Earlier closures live in the session docs.
   case taking it the same way. Named results still allocate in
   `namedResults.read`, and the walker's `return a, b` grows its slice by
   append (TestCallAllocations shows 4 walked against 2 compiled).
-
-- **N-067** · raised `2026-1222-1037-the-grsh-book` · value high
-  **[rel] `//` or `/*` inside a Go line's `$(...)` is read as a comment.**
-  `x := $(curl https://example.com/)`, `$(ls notes/*.md)` and `$(ls .//d)`
-  all fail with `incomplete Go statement at end of script`, and at the
-  prompt they wait on `...`. Quoting the text works, and shell lines are
-  not affected. The transform is not at fault: rewriteCaptures reaches the
-  `$(` first and scanShellParen reads it as shell. The classifier's
-  continuation scan (golines.go) runs go/scanner over the raw line before
-  that, sees a comment, and never finds the closing paren. It needs to
-  skip a capture's span the way the transform does. An unquoted `it\'s`
-  in a capture fails the same way. Book: chapter 7 "Quote your slashes",
-  and chapters 12 and 18, teach the workaround.
 
 - **N-068** · raised `2026-1222-1037-the-grsh-book` · value medium
   **[ux] `return $(cmd)` returns two values from a one-result function.**
@@ -92,6 +79,19 @@ Earlier closures live in the session docs.
   the script's type (`fmt.Printf("%T", s)` prints `Service`), but the
   semantics note under §3 describes the old behaviour. Remove the note.
 
+- **N-074** · raised `2026-1222-1116-n067-captures-are-shell-to-the-classifier` · value medium
+  **[ux] An unclosed `$(...)` in Go reads on instead of failing.** A
+  capture has to close on its own line, so `x := $(echo hi` can never be
+  finished. The classifier still sees an open paren and joins: the prompt
+  waits on `...`, and a script swallows every line below and reports
+  `incomplete Go statement at end of script`. An unclosed quote inside one
+  (`$(echo 'hi)`) does the same. The transform has the right message
+  (`unclosed $(...) capture (must be on one line)`), but only a later `)`
+  lets the line reach it. BlankCapture already knows, since ScanCapture
+  returned an error. consumeGo could end the line there and leave the
+  report to the transform. consumeGoRef has to change with it, and
+  TestUnclosedCaptureIsLeftAlone pins today's answer.
+
 ## Validate
 
 Items whose remaining work is purely testing — run, measure, or write or
@@ -99,7 +99,7 @@ repair a test. No product change is planned unless the check finds one.
 
 - **N-072** · raised `2026-1222-1037-the-grsh-book` · value medium
   **Nothing in the repo replays the book's examples.** docs/book records
-  134 outputs, each checked once by a script that was not kept, so a
+  132 outputs, each checked once by a script that was not kept, so a
   language change can leave the book wrong unnoticed. Write a Go test: a
   fresh playground per chapter, blocks in reading order, `grsh` and `$ `
   blocks run and compared, the listings compared with docs/book/examples.
@@ -208,6 +208,19 @@ Wanted, but not next.
 ## Closed
 
 Newest first. Earlier closures live in the session docs.
+
+- **N-067** · raised `2026-1222-1037-the-grsh-book` · closed 2026-12-22, `2026-1222-1116-n067-captures-are-shell-to-the-classifier`
+  **A capture's interior is shell to the classifier too.** The transform's
+  scanShellParen moved to classify/capture.go as `ScanCapture`, the one
+  definition of where a `$(...)` ends. `BlankCapture` uses it to
+  overwrite the interior with spaces when go/scanner returns the `$`, in
+  consumeGo and in tokensOf. The second matters as much: trackGoLine
+  acted on the interior, so `p := $(type ls)` declared a Go variable ls
+  and an unquoted brace moved the block depth. `$(echo \()` and
+  `$(echo [)` failed the same way as `//`. The highlighter had the same
+  flaw and now paints a capture as shell, closed or not. The workaround is
+  out of the book (chapters 7, 12, 18). Checked by capture_test.go, a
+  golden (`capture_slashes`), and five mutations, all caught.
 
 - **N-064** · raised `2026-1220-2354-n036-compile-ast-to-closures` · closed 2026-12-21, `2026-1221-0012-n064-one-allocation-per-call`
   **A script function call allocates once.** The frame is a value in a
