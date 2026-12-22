@@ -597,19 +597,11 @@ All compound assignments work, including the bitwise set
   a live failure to the error-return convention below, and calling it
   nil would let `if err != nil` step past an error the one-value form of
   the same call aborts on.
-- **`%T` prints storage, not script types.** A script struct has no Go
-  type of its own, so `fmt.Printf("%T", it)` reports grsh's internal
-  representation. Every message grsh itself produces names the script's
-  own type (`cannot use Order{...} (Order) as Item`); only a raw `%T`
-  handed straight to Go's `fmt` shows through.
 - Two identical `type` declarations of the same name — the same fields
-  with the same types, declared twice, e.g. inside a loop — share one
-  container-storage type, so a `[]P` built under one accepts a `P` built
-  under the other. `p.(P)` and `p == q` still tell them apart. A struct
-  MAP KEY splits the same way and lands on the `==` side: a `map[P]int`
-  accepts a `P` from either declaration, but the keys already in it were
-  stored under the declaration that built them, so a lookup made after
-  re-declaring `P` misses.
+  with the same types and tags, declared twice, e.g. inside a loop or
+  again at the prompt — are **one type**: `p == q`, `p.(P)`, a `[]P` and a
+  map keyed by `P` all agree across them. Change anything in the
+  declaration and it is a different `P`.
 - Top-level `return` ends the script (status 0).
 - `import "strings"` lines are accepted and validated but optional — all
   registry packages are pre-loaded.

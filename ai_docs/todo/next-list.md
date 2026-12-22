@@ -54,11 +54,6 @@ Earlier closures live in the session docs.
   bash, or keep it and add a row to LANGUAGE.md §8, which does not list
   the difference. Book: chapters 9 and 18 warn about it.
 
-- **N-071** · raised `2026-1222-1037-the-grsh-book` · value low
-  **[ux] LANGUAGE.md still says `%T` prints storage.** N-007 made it name
-  the script's type (`fmt.Printf("%T", s)` prints `Service`), but the
-  semantics note under §3 describes the old behaviour. Remove the note.
-
 ## Validate
 
 Items whose remaining work is purely testing — run, measure, or write or
@@ -175,6 +170,13 @@ Wanted, but not next.
 ## Closed
 
 Newest first. Earlier closures live in the session docs.
+
+- **N-071** · raised `2026-1222-1037-the-grsh-book` · closed 2026-12-22, `2026-1222-1500-n076-n066-n071-n075-results-and-tags`
+  **LANGUAGE.md no longer says `%T` prints storage.** Checked first: `%T`
+  of a P, a `[]P`, a `*P` and a `map[P]int` all name P. The bullet below
+  it was stale as well, saying that two identical `type` declarations are
+  told apart by `==`, `p.(P)` and map keys. N-008 made them one type, and
+  running them says so. It is rewritten.
 
 - **N-075** · raised `2026-1222-1409-n069-n068-n074-json-returns-captures` · closed 2026-12-22, `2026-1222-1500-n076-n066-n071-n075-results-and-tags`
   **Struct tags are read.** buildStructType keeps each field's tag, and
