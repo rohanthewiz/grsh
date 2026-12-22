@@ -78,6 +78,8 @@ type State struct {
 	// SourceFn runs another script in the current session (the `source`
 	// builtin). Wired up by the runner to avoid an import cycle.
 	SourceFn func(path string) error
+	// sourceDepth is how many `source`s are running, one inside another.
+	sourceDepth int
 
 	// CaptureErr is where $() substitution stderr goes; nil falls back
 	// to the process stderr. The runner points it at the session's

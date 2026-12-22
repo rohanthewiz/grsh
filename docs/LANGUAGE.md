@@ -198,8 +198,9 @@ type the delimiter line.
 | `unset K ...` | Removes variables. |
 | `exit [n]` | Ends the script with status n. Works from sourced files too. |
 | `alias k='v'`, `alias`, `unalias k` | Command-position substitution. v1 limitation: alias values are split on whitespace (no nested quoting). |
-| `source f.grsh`, `. f.grsh` | Runs another script **in the current session** — its variables, functions, aliases, and exports persist. The lines after it can use its names as if they had been written there, when the path is plain from the line (text, `~`, a `$VAR` that is already set). After `source {dir}/lib.grsh` they are not known until it has run: `x := f()` and `echo {f()}` work, but `f()` on a line of its own is taken for a command. |
+| `source f.grsh`, `. f.grsh` | Runs another script **in the current session** — its variables, functions, aliases, and exports persist. The lines after it can use its names as if they had been written there, when the path is plain from the line (text, `~`, a `$VAR` that is already set). After `source {dir}/lib.grsh` they are not known until it has run: `x := f()` and `echo {f()}` work, but `f()` on a line of its own is taken for a command. Files that source each other without end are an error. |
 | `command cmd ...` | Bypasses aliases and builtins. |
+| `command -v name ...` | Prints what `name` would run: a program's path, an alias's definition, or just the name of a builtin or Go function. Prints nothing for a name that is none of these, with status 1, so `command -v fzf >/dev/null && ...` tests for a program. `command -V` is `type`. |
 | `jobs` | Lists background jobs; finished jobs are reported once and removed. |
 | `wait [%N ...]` | No args: collect every job (status 0). With specs: block on those jobs; the status is the last job's. Collected jobs leave the table. |
 | `fg [%N]` | Brings a job to the foreground (newest by default): a stopped job gets the terminal back, SIGCONT, and a suspendable wait; a running `&` job is simply waited for (its stdin is `/dev/null`). Echoes the command line, takes the job's status. |

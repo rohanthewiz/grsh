@@ -86,6 +86,8 @@ func stageBuiltin(name string, args []string) bool {
 	switch name {
 	case "jobs", "history", "type":
 		return true
+	case "command": // -v or -V; the plain prefix is stripped by callers
+		return commandOption(append([]string{name}, args...))
 	case "alias":
 		return !slices.ContainsFunc(args, func(a string) bool { return strings.Contains(a, "=") })
 	case "dirs":

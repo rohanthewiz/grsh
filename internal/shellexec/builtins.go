@@ -88,6 +88,8 @@ func runBuiltin(st *State, name string, args []string, stdio Stdio) (int, error)
 		return builtinDirs(st, args, stdio)
 	case "type":
 		return builtinType(st, args, stdio)
+	case "command": // command -v; without an option it never gets here
+		return builtinCommand(st, args, stdio)
 	case "history":
 		return builtinHistory(st, args, stdio)
 	case "exec":
@@ -381,6 +383,13 @@ func builtinAlias(st *State, args []string, stdio Stdio) (int, error) {
 	return 0, nil
 }
 
+// maxSourceDepth is far more than libraries that source each other need, and
+// far less than the Go stack holds. A file that sources itself used to run
+// until the stack was full, and a Go stack overflow cannot be recovered: it
+// ended the process, an embedding host's included (N-079). Function calls have
+// had such a limit all along (interp's maxCallDepth).
+const maxSourceDepth = 200
+
 func builtinSource(st *State, args []string, stdio Stdio) (int, error) {
 	if len(args) == 0 {
 		return userErr(stdio, serr.New("source: filename argument required"))
@@ -388,6 +397,13 @@ func builtinSource(st *State, args []string, stdio Stdio) (int, error) {
 	if st.SourceFn == nil {
 		return userErr(stdio, serr.New("source: not available in this context"))
 	}
+	if st.sourceDepth >= maxSourceDepth {
+		// An error for the script and not just a status, so that every
+		// level stops. A status would let each go on to its next line.
+		return 1, serr.New("source: too many files deep (does it source itself?)", "file", args[0])
+	}
+	st.sourceDepth++
+	defer func() { st.sourceDepth-- }()
 	if err := st.SourceFn(args[0]); err != nil {
 		if _, isExit := err.(ExitErr); isExit {
 			return 0, err // exit inside a sourced file exits the script

@@ -382,7 +382,7 @@ func launchJob(st *State, ao *shellparse.AndOr, ev WordEvaluator, stdio Stdio) (
 			assigns, argv := splitAssignPrefix(argv)
 			argv = expandAlias(st, argv)
 			forced := false
-			if len(argv) > 1 && argv[0] == "command" {
+			if len(argv) > 1 && argv[0] == "command" && !commandOption(argv) {
 				argv, forced = argv[1:], true
 			}
 			if len(argv) == 0 {
@@ -401,7 +401,9 @@ func launchJob(st *State, ao *shellparse.AndOr, ev WordEvaluator, stdio Stdio) (
 			// the recording is played only if the chain reaches this
 			// pipeline, so `false && type nosuch | cat &` prints nothing.
 			var rec *recording
-			if argv[0] != "command" && stageBuiltin(argv[0], argv[1:]) {
+			if forced {
+				// `command echo` is the program, here as anywhere.
+			} else if stageBuiltin(argv[0], argv[1:]) {
 				if rec, err = recordStage(st, argv); err != nil {
 					return userErr(stdio, err)
 				}

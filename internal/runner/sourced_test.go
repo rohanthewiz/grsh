@@ -88,3 +88,21 @@ func TestSourcedPipeIsNotRead(t *testing.T) {
 		t.Fatal("waiting on the pipe")
 	}
 }
+
+// TestSourceOfItself: a file that sources itself is an error, and the session
+// goes on. It used to overflow the Go stack, which ends the process (N-079).
+func TestSourceOfItself(t *testing.T) {
+	t.Chdir(t.TempDir())
+	if err := os.WriteFile("self.grsh", []byte("source self.grsh\necho not reached\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	sess := NewSession(Options{Stdout: &out, Stderr: &out})
+	err := sess.Eval("source self.grsh")
+	if err == nil || !strings.Contains(UserMessage(err), "does it source itself?") {
+		t.Errorf("error %v, want one that names the cause", err)
+	}
+	if err := sess.Eval("echo alive"); err != nil || out.String() != "alive\n" {
+		t.Errorf("afterwards: %v, printed %q; want only \"alive\"", err, out.String())
+	}
+}

@@ -101,7 +101,6 @@ func TestTranslatedFileRuns(t *testing.T) {
 		"export DIRS=(a b)",
 		`export LESS="-R {x}"`,
 		`alias dps="docker ps --format {{.Names}}"`,
-		"command -v fzf >/dev/null && export HAS_FZF=1",
 		"umask 022",
 		"ulimit -n 4096",
 		"noglob true",
@@ -115,7 +114,7 @@ func TestTranslatedFileRuns(t *testing.T) {
 export OPTS='--height 40%
   --layout=reverse
   --border'
-true &&
+command -v sh >/dev/null &&
   export AFTER_AND=1
 mkdir -p one \
   two

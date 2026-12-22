@@ -32,7 +32,7 @@ Earlier closures live in the session docs.
   performance, **[ux]** usability — so the list reads by concern as well
   as by ID.
 
-**Next ID: N-079**
+**Next ID: N-081**
 
 ## Open
 
@@ -143,6 +143,22 @@ Wanted, but not next.
 ## Closed
 
 Newest first. Earlier closures live in the session docs.
+
+- **N-080** · raised `2026-1222-1530-n072-n073-the-book-replayed` · closed 2026-12-22, `2026-1222-1530-n072-n073-the-book-replayed`
+  **`command -v name` answers.** `command` was only a prefix, so
+  `command -v fzf` looked for a program named `-v`. It prints a program's
+  path, an alias's definition, or a builtin's or Go function's name, and
+  gives status 1 for a name that is none of these; `-V` is `type`. It
+  works alone, in a pipeline and in the background (TestCommandV). With
+  it, `command echo x &` runs the program, as `command echo` does
+  everywhere else.
+
+- **N-079** · raised `2026-1222-1530-n072-n073-the-book-replayed` · closed 2026-12-22, `2026-1222-1530-n072-n073-the-book-replayed`
+  **A file that sources itself is an error.** It ran until the Go stack
+  overflowed, which nothing can recover, so it ended the process, an
+  embedding host's too. `source` now stops at 200 files deep and names the
+  likely cause, as runaway function calls already did. The session goes on
+  afterwards (TestSourceOfItself).
 
 - **N-077** · raised `2026-1222-1530-n072-n073-the-book-replayed` · closed 2026-12-22, `2026-1222-1530-n072-n073-the-book-replayed`
   **A sourced file's names are known to the lines after it.** When the

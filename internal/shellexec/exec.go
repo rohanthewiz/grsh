@@ -124,6 +124,9 @@ func runSimple(st *State, cmd *shellparse.Command, ev WordEvaluator, stdio Stdio
 	argv = expandAlias(st, argv)
 
 	force := false
+	if commandOption(argv) {
+		return runBuiltin(st, argv[0], argv[1:], sio)
+	}
 	if argv[0] == "command" && len(argv) > 1 {
 		argv, force = argv[1:], true
 	}
@@ -221,7 +224,7 @@ func runPipes(st *State, cmds []*shellparse.Command, ev WordEvaluator, stdio Std
 			return userErr(stdio, serr.New("empty command in pipeline"))
 		}
 		switch {
-		case argv[0] == "command" && len(argv) > 1:
+		case argv[0] == "command" && len(argv) > 1 && !commandOption(argv):
 			argv = argv[1:]
 		case isRefused(argv[0]):
 			// `cmd | read x` is the commonest form of the habit. Refused

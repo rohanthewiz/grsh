@@ -320,6 +320,48 @@ func builtinType(st *State, args []string, stdio Stdio) (int, error) {
 	return status, nil
 }
 
+// commandOption reports whether argv is `command` with an option, which asks
+// about a name instead of running it: `command -v fzf`. That form is a builtin
+// like `type`. Every other use of `command` is a prefix that callers strip.
+func commandOption(argv []string) bool {
+	return len(argv) > 1 && argv[0] == "command" && strings.HasPrefix(argv[1], "-")
+}
+
+// builtinCommand is `command -v name...`, the portable way for a script to ask
+// whether a program is there: it prints what the name would run, and nothing
+// for one that is not there, with status 1. A program gives its path, an alias
+// its definition, and a builtin or Go function just its name. `-V` is `type`.
+//
+// It used to be taken for the prefix, and looked for a program named `-v`. So
+// `command -v fzf && ...` said "not found" for a program that was (N-080).
+func builtinCommand(st *State, args []string, stdio Stdio) (int, error) {
+	if args[0] == "-V" {
+		return builtinType(st, args[1:], stdio)
+	}
+	if args[0] != "-v" || len(args) == 1 {
+		return userErr(stdio, serr.New("command: usage: command -v name, command -V name, or command cmd ...", "got", args[0]))
+	}
+	status := 0
+	for _, name := range args[1:] {
+		switch {
+		case st.Aliases[name] != "":
+			fmt.Fprintf(stdio.Out, "alias %s='%s'\n", name, st.Aliases[name])
+			continue
+		case isBuiltin(name) || inProcess[name] != nil || name == "command" || name == "kill",
+			st.GoName != nil && st.GoName(name):
+			fmt.Fprintln(stdio.Out, name)
+			continue
+		case !isRefused(name): // `read` runs nothing, whatever $PATH has
+			if p, err := exec.LookPath(name); err == nil {
+				fmt.Fprintln(stdio.Out, p)
+				continue
+			}
+		}
+		status = 1
+	}
+	return status, nil
+}
+
 // ---- history ----
 
 // builtinHistory lists the session's input units, numbered, oldest first;

@@ -86,8 +86,6 @@ func commandRefusal(cmd *shellparse.Command) string {
 		return name + " has no grsh equivalent"
 	case isBash:
 		return name + ": " + hint
-	case name == "command" && strings.HasPrefix(arg, "-"):
-		return "command takes no options in grsh; type NAME says what a name would run"
 	case name == "export" && strings.HasPrefix(arg, "-"):
 		return "export takes no options in grsh"
 	}
