@@ -10,10 +10,10 @@ import (
 // ---- what one script function call allocates (N-064) ----
 //
 // A call used to make four allocations: its frame, its parameter scope,
-// that scope's bindings array, and the []Value its one-value return
-// carried back. Now a frame is a value in a reused slice (frame), and the
-// scope, its bindings and a return slot are one block (newCallScope). So
-// a call of a function with at most four parameters is one allocation.
+// that scope's bindings array, and the []Value its return carried back.
+// Now a frame is a value in a reused slice (frame), and the scope, its
+// bindings and a return slot are one block (newCallScope). So a call of a
+// function with at most four parameters and two results is one allocation.
 //
 // TestLoopAllocationShape sees this only as one loop shape's total.
 // These tests price the call alone, for each layout newCallScope spells
@@ -61,22 +61,27 @@ func TestCallAllocations(t *testing.T) {
 		compiled, walked float64
 	}{
 		// One block: the Env and its return slot (no bindings).
-		{"no params, one result", `f := func() int { return 7 }`, nil, 1, 3},
+		{"no params, one result", `f := func() int { return 7 }`, nil, 1, 2},
 		// One block: Env, [1]binding, return slot. Walked, the walker's
-		// body block opens its own scope and its return builds a slice.
-		{"one param, one result", `f := func(a int) int { return a + 1 }`, []Value{1}, 1, 3},
-		{"two params, one result", `f := func(a, b int) int { return a + b }`, []Value{1, 2}, 1, 3},
-		{"three params, one result", `f := func(a, b, c int) int { return a + b + c }`, []Value{1, 2, 3}, 1, 3},
-		{"four params, one result", `f := func(a, b, c, d int) int { return a + b + c + d }`, []Value{1, 2, 3, 4}, 1, 3},
+		// body block opens its own scope as well.
+		{"one param, one result", `f := func(a int) int { return a + 1 }`, []Value{1}, 1, 2},
+		{"two params, one result", `f := func(a, b int) int { return a + b }`, []Value{1, 2}, 1, 2},
+		{"three params, one result", `f := func(a, b, c int) int { return a + b + c }`, []Value{1, 2, 3}, 1, 2},
+		{"four params, one result", `f := func(a, b, c, d int) int { return a + b + c + d }`, []Value{1, 2, 3, 4}, 1, 2},
 		// Past four: the Env, its bindings, and the return's own slice.
 		{"five params, one result", `f := func(a, b, c, d, e int) int { return a + b + c + d + e }`, []Value{1, 2, 3, 4, 5}, 3, 4},
 		// No result: the layouts without a slot.
 		{"no params, no result", `f := func() {}`, nil, 1, 2},
 		{"two params, no result", `f := func(a, b int) { _ = a + b }`, []Value{1, 2}, 1, 2},
-		// `return a, b` builds a slice of its own length (not N-064's
-		// case); the scope is still one block. The walker's return
-		// appends its values one by one, which grows the slice twice.
-		{"two results", `f := func(a int) (int, int) { return a, a }`, []Value{1}, 2, 4},
+		// Two results, `(T, error)` among them, have a slot of two (N-066).
+		{"two results", `f := func(a int) (int, int) { return a, a }`, []Value{1}, 1, 2},
+		{"four params, two results", `f := func(a, b, c, d int) (int, error) { return a, nil }`, []Value{1, 2, 3, 4}, 1, 2},
+		// Named: the results are bindings too, and the slot carries them
+		// out. The other allocation is the call's namedResults.
+		{"one param, two named results", `f := func(a int) (n int, err error) { n = a; return }`, []Value{1}, 2, 3},
+		{"two named results, returned", `f := func() (n int, err error) { return 1, nil }`, nil, 2, 3},
+		// Past the shapes: the return builds its own slice.
+		{"three results", `f := func(a int) (int, int, int) { return a, a, a }`, []Value{1}, 2, 3},
 	}
 	for _, tc := range cases {
 		for _, walk := range []bool{false, true} {
@@ -128,6 +133,46 @@ func TestReturnSlotIsPerCall(t *testing.T) {
 	// back: nothing is left for a later return to find.
 	if in.retBuf != nil {
 		t.Error("a return slot is still set after the call returned")
+	}
+}
+
+// The same for a slot of two, through every way a pair is returned: both
+// values written by the return, a pair passed on by `return g()`, and named
+// results, which use the slot twice. pair's second value calls pair again
+// after the first is already in the slot.
+func TestReturnSlotOfTwoIsPerCall(t *testing.T) {
+	for _, src := range []string{
+		`f := func(a int) (int, int) { return a, a * 2 }`,
+		`g := func(a int) (int, int) { return a, a * 2 }
+f := func(a int) (int, int) { return g(a) }`,
+		`f := func(a int) (x, y int) { return a, a * 2 }`,
+		`f := func(a int) (x, y int) { defer func() { y = x * 2 }(); return a, 0 }`,
+		`f := func(a int) (int, int) {
+	pair := func(b int) (int, int) { return b, b }
+	twice := func(b int) int { p, q := pair(b); return p + q }
+	return a, twice(a)
+}`,
+	} {
+		for _, walk := range []bool{false, true} {
+			in, cl := callFixture(t, src, "f", walk)
+			first, err := in.callClosure(nil, cl, []Value{1})
+			if err != nil {
+				t.Fatal(err)
+			}
+			second, err := in.callClosure(nil, cl, []Value{10})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(first) != 2 || first[0] != 1 || first[1] != 2 {
+				t.Errorf("walk=%v: first call's results are %v after a second call, want [1 2]\n%s", walk, first, src)
+			}
+			if len(second) != 2 || second[0] != 10 || second[1] != 20 {
+				t.Errorf("walk=%v: second call's results are %v, want [10 20]\n%s", walk, second, src)
+			}
+			if in.retBuf != nil {
+				t.Errorf("walk=%v: a return slot is still set after the call returned\n%s", walk, src)
+			}
+		}
 	}
 }
 

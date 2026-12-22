@@ -223,38 +223,74 @@ func (e *Env) reserve(n int) {
 }
 
 // newCallScope makes a function call's parameter scope, with room for n
-// bindings and, when ret, a one-value return slot (see Interp.retBuf),
-// all in ONE allocation.
+// bindings and a return slot for nret values (see Interp.retBuf), all in
+// ONE allocation.
 //
 // The scope used to be two allocations, the Env and the backing array
-// reserve gave it, and a function's one-value `return x` allocated a
-// third, the []Value carrying x back. All three live exactly as long as
+// reserve gave it, and a function's `return` allocated a third, the
+// []Value carrying the results back. All three live exactly as long as
 // the call does (or as long as something keeps the scope, such as a
 // closure made in the body, or a caller holding the returned slice), so
 // they are one block:
 //
-//	┌──────────────── one allocation ────────────────┐
-//	│ Env{parent, vars, ...} │ [n]binding │ [1]Value │
-//	└────────────┬───────────┴─────▲──────┴────▲─────┘
-//	             └─ vars = [:0:n] ─┘           └─ the return slot
+//	┌────────────────── one allocation ─────────────────┐
+//	│ Env{parent, vars, ...} │ [n]binding │ [nret]Value │
+//	└────────────┬───────────┴─────▲──────┴──────▲──────┘
+//	             └─ vars = [:0:n] ─┘             └─ the return slot
 //
 // It is not a byte saving. Each block lands in the size class the parts
 // summed to, e.g. 48+40+16 = 104 -> 112 against 48 + 48 + 16. What it
 // saves is the allocator's per-object work, twice per call.
 //
-// The bindings array is a fixed size, so a shape is spelled out for each
-// n up to four, which covers nearly every script function. Past that, or
-// when the slot is not wanted, it falls back to the old two allocations,
-// with no slot (a nil slot makes the return allocate, as before). n is
-// exact (callClosure counts the parameters and named results the scope
-// will receive), so vars never outgrows the array. If it ever did,
-// append would move it to the heap, which is correct, just not cheaper.
+// The arrays are fixed sizes, so a shape is spelled out for each n up to
+// four and each nret up to two. That covers nearly every script function,
+// `(T, error)` included (N-066). More results get no slot (a nil slot makes
+// the return allocate, as before), and more bindings fall back to the old
+// two allocations, with no slot either. n is exact (callClosure counts the
+// parameters and named results the scope will receive), so vars never
+// outgrows the array. If it ever did, append would move it to the heap,
+// which is correct, just not cheaper.
 //
-// The slot is only wanted by a function with exactly one unnamed result.
-// Every other function would carry 16 dead bytes, which for most n moves
-// the block up a size class, so those get the shapes without one.
-func newCallScope(parent *Env, n int, ret bool) (*Env, *[1]Value) {
-	if ret {
+// The slot is exactly the size the function declares, and absent when it
+// declares nothing. A value that is never used is 16 dead bytes, which for
+// most n moves the block up a size class.
+func newCallScope(parent *Env, n, nret int) (*Env, []Value) {
+	if nret > 2 {
+		nret = 0 // no slot that size, but the scope can still be one block
+	}
+	switch nret {
+	case 0:
+		switch n {
+		case 1:
+			b := new(struct {
+				env  Env
+				vars [1]binding
+			})
+			b.env.parent, b.env.vars = parent, b.vars[:0]
+			return &b.env, nil
+		case 2:
+			b := new(struct {
+				env  Env
+				vars [2]binding
+			})
+			b.env.parent, b.env.vars = parent, b.vars[:0]
+			return &b.env, nil
+		case 3:
+			b := new(struct {
+				env  Env
+				vars [3]binding
+			})
+			b.env.parent, b.env.vars = parent, b.vars[:0]
+			return &b.env, nil
+		case 4:
+			b := new(struct {
+				env  Env
+				vars [4]binding
+			})
+			b.env.parent, b.env.vars = parent, b.vars[:0]
+			return &b.env, nil
+		}
+	case 1:
 		switch n {
 		case 0:
 			b := new(struct {
@@ -262,7 +298,7 @@ func newCallScope(parent *Env, n int, ret bool) (*Env, *[1]Value) {
 				ret [1]Value
 			})
 			b.env.parent = parent
-			return &b.env, &b.ret
+			return &b.env, b.ret[:]
 		case 1:
 			b := new(struct {
 				env  Env
@@ -270,7 +306,7 @@ func newCallScope(parent *Env, n int, ret bool) (*Env, *[1]Value) {
 				ret  [1]Value
 			})
 			b.env.parent, b.env.vars = parent, b.vars[:0]
-			return &b.env, &b.ret
+			return &b.env, b.ret[:]
 		case 2:
 			b := new(struct {
 				env  Env
@@ -278,7 +314,7 @@ func newCallScope(parent *Env, n int, ret bool) (*Env, *[1]Value) {
 				ret  [1]Value
 			})
 			b.env.parent, b.env.vars = parent, b.vars[:0]
-			return &b.env, &b.ret
+			return &b.env, b.ret[:]
 		case 3:
 			b := new(struct {
 				env  Env
@@ -286,7 +322,7 @@ func newCallScope(parent *Env, n int, ret bool) (*Env, *[1]Value) {
 				ret  [1]Value
 			})
 			b.env.parent, b.env.vars = parent, b.vars[:0]
-			return &b.env, &b.ret
+			return &b.env, b.ret[:]
 		case 4:
 			b := new(struct {
 				env  Env
@@ -294,42 +330,53 @@ func newCallScope(parent *Env, n int, ret bool) (*Env, *[1]Value) {
 				ret  [1]Value
 			})
 			b.env.parent, b.env.vars = parent, b.vars[:0]
-			return &b.env, &b.ret
+			return &b.env, b.ret[:]
 		}
-	} else {
+	case 2:
 		switch n {
+		case 0:
+			b := new(struct {
+				env Env
+				ret [2]Value
+			})
+			b.env.parent = parent
+			return &b.env, b.ret[:]
 		case 1:
 			b := new(struct {
 				env  Env
 				vars [1]binding
+				ret  [2]Value
 			})
 			b.env.parent, b.env.vars = parent, b.vars[:0]
-			return &b.env, nil
+			return &b.env, b.ret[:]
 		case 2:
 			b := new(struct {
 				env  Env
 				vars [2]binding
+				ret  [2]Value
 			})
 			b.env.parent, b.env.vars = parent, b.vars[:0]
-			return &b.env, nil
+			return &b.env, b.ret[:]
 		case 3:
 			b := new(struct {
 				env  Env
 				vars [3]binding
+				ret  [2]Value
 			})
 			b.env.parent, b.env.vars = parent, b.vars[:0]
-			return &b.env, nil
+			return &b.env, b.ret[:]
 		case 4:
 			b := new(struct {
 				env  Env
 				vars [4]binding
+				ret  [2]Value
 			})
 			b.env.parent, b.env.vars = parent, b.vars[:0]
-			return &b.env, nil
+			return &b.env, b.ret[:]
 		}
 	}
 	// n == 0 without a slot: a bare Env, as NewEnv makes; reserve does
-	// nothing for 0. n > 4: two allocations, and no slot.
+	// nothing for 0. Otherwise n is past the shapes.
 	e := NewEnv(parent)
 	e.reserve(n)
 	return e, nil

@@ -162,11 +162,11 @@ var loopShapes = []struct {
 		// the boxed ints (i++ and a + 1). The frame is a value in a reused
 		// slice, and the scope, its bindings and a return slot for the
 		// one result are one block (newCallScope). Walked, 7: the frame
-		// and the separate bindings array go, while the walker's return
-		// still builds its own slice. TestCallAllocations prices a call
-		// alone, layout by layout.
+		// and the separate bindings array go, and then 6 (N-066), when the
+		// walker's return used the slot too. TestCallAllocations prices a
+		// call alone, layout by layout.
 		allocs:     3,
-		walkAllocs: 7,
+		walkAllocs: 6,
 	},
 	{
 		// The priced case for Go 1.22 clause variables: a func literal
@@ -188,13 +188,14 @@ var loopShapes = []struct {
 		// shares the parameter scope's block. f has no parameters, so
 		// there was no bindings array to merge. Walked, 10: the frame only.
 		//
-		// 9 and 11 (N-076): the closure's slot list, which now holds its
+		// 9 and 11 (N-076), then 10 walked (N-066, the walker's return uses
+		// the call's slot): the closure's slot list, which now holds its
 		// result as well as its parameters. f has none, so it had no list
 		// before. It is built once per closure, on the first call, and only
 		// this shape makes a closure per iteration: closure-call, above,
 		// did not move.
 		allocs:     9,
-		walkAllocs: 11,
+		walkAllocs: 10,
 	},
 }
 

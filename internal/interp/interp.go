@@ -164,14 +164,14 @@ type Interp struct {
 	// already grew, with no allocation (see pushFrame).
 	frames []frame
 
-	// retBuf is the one-value return slot of the call whose body is
-	// running, or nil when that call has none (see callScope): a compiled
-	// `return x` writes x there instead of allocating a []Value to carry
-	// it. callClosure sets it around the body, saving the caller's, and
-	// returnStmt TAKES it -- reads it and clears it -- so each slot is
-	// written once, and the slice handed back over it is never written
-	// again.
-	retBuf *[1]Value
+	// retBuf is the return slot of the call whose body is running, as long
+	// as the results it declares, or nil when that call has none (see
+	// newCallScope). `return a, b` writes its values there instead of
+	// allocating a []Value to carry them. callClosure sets it around the
+	// body, saving the caller's, and the return statement TAKES it
+	// (takeRet), so each slot is handed out once, and the slice returned
+	// over it is never written again.
+	retBuf []Value
 
 	// callChain is the live stack of script-level function names, one
 	// entry per active closure call -- so its length IS the call depth,
@@ -438,6 +438,24 @@ func (c *Closure) namedResultList() *namedInfo {
 		}
 	}
 	return c.named
+}
+
+// takeRet returns a slice for a return statement's n values: the running
+// call's return slot when it is that size, and a new one otherwise.
+//
+// The slot is TAKEN: read, then cleared, so that it is handed out once and
+// the slice over it belongs to whoever receives it. That is what makes it
+// safe for callers to hold a returned slice, as they may (evalArgsFor). The
+// slot is part of this call's own scope allocation, nothing else refers to
+// it, and no later return can find it. It may be taken before the values are
+// evaluated: a call made in between sets its own slot and puts back what it
+// found, which is then the nil left here.
+func (in *Interp) takeRet(n int) []Value {
+	if b := in.retBuf; len(b) == n {
+		in.retBuf = nil
+		return b
+	}
+	return make([]Value, n)
 }
 
 // enter makes s the source positions are resolved against, returning the
@@ -900,19 +918,30 @@ func (in *Interp) evalStmt(env *Env, st ast.Stmt) (control, error) {
 
 	case *ast.ReturnStmt:
 		var vals []Value
+		multi := false
 		if len(n.Results) == 1 {
+			// Only these can yield several values, and all of them are
+			// passed on: `return g()`. callClosure fits them to what the
+			// function declares (fitReturn).
+			switch ast.Unparen(n.Results[0]).(type) {
+			case *ast.CallExpr, *ast.TypeAssertExpr:
+				multi = true
+			}
+		}
+		if multi {
 			vs, err := in.evalExpr(env, n.Results[0])
 			if err != nil {
 				return control{}, err
 			}
 			vals = vs
-		} else {
-			for _, r := range n.Results {
+		} else if len(n.Results) > 0 {
+			vals = in.takeRet(len(n.Results))
+			for i, r := range n.Results {
 				v, err := in.eval1(env, r)
 				if err != nil {
 					return control{}, err
 				}
-				vals = append(vals, v)
+				vals[i] = v
 			}
 		}
 		// Recorded AFTER the results are evaluated, so a call inside

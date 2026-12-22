@@ -142,27 +142,6 @@ func (in *Interp) runBody(cl *Closure, scope *Env) (control, error) {
 	return fc.body(in, scope)
 }
 
-// wantsRetSlot reports whether a call of cl should get a one-value return
-// slot (newCallScope, Interp.retBuf). That requires two things:
-//
-//   - The body runs compiled, with runBody's test. Only the compiled
-//     `return x` writes the slot; the walker's builds its own slice.
-//   - cl declares exactly one result, unnamed: `func(...) T`. With no
-//     result there is nothing to carry. Several go in a slice of their
-//     own length. Named ones are read back from their bindings after the
-//     defers (namedResults.read), so the slot would never be what returns.
-//
-// Asked per call, from fields already in cache. The answer does not
-// change for a given closure, but caching it would add a field to
-// Closure, which is at the top of its size class (see Closure.code).
-func (in *Interp) wantsRetSlot(cl *Closure) bool {
-	if in.walkOnly || cl.code == nil {
-		return false
-	}
-	res := cl.Fn.Type.Results
-	return res != nil && len(res.List) == 1 && len(res.List[0].Names) == 0
-}
-
 // loopCode returns the compiled core of a for or range loop the walker
 // has reached, compiling it on first use. "Core" because evalStmt has
 // already run the statement prologue (stmtStart) when it gets here.
@@ -1436,16 +1415,7 @@ func (c *compiler) returnStmt(n *ast.ReturnStmt) execFn {
 		// Any other expression is exactly one value, the case multi
 		// would wrap in a fresh []Value{v}. That slice was one of the four
 		// allocations of every script function call, so the value goes
-		// into the call's return slot instead (Interp.retBuf), when it has
-		// one, which a `func(...) T` called from compiled code does.
-		//
-		// The slot is TAKEN: read, then cleared, so that it is written
-		// once and the slice returned over it belongs to whoever receives
-		// it. That is what makes it safe for callers to hold a returned
-		// slice, as they may (evalArgsFor). The slot is part of this call's
-		// own scope allocation, nothing else refers to it, and no later
-		// return can find it. The take comes after x has run, because the
-		// calls x makes each set and restore the slot around their bodies.
+		// into the call's return slot instead (takeRet).
 		x := c.expr(n.Results[0])
 		return func(in *Interp, env *Env) (control, error) {
 			if err := stmtStart(in); err != nil {
@@ -1456,12 +1426,9 @@ func (c *compiler) returnStmt(n *ast.ReturnStmt) execFn {
 				return control{}, err
 			}
 			in.lastReturn = n
-			if b := in.retBuf; b != nil {
-				in.retBuf = nil
-				b[0] = v
-				return control{kind: ctlReturn, vals: b[:]}, nil
-			}
-			return control{kind: ctlReturn, vals: []Value{v}}, nil
+			vals := in.takeRet(1)
+			vals[0] = v
+			return control{kind: ctlReturn, vals: vals}, nil
 		}
 	}
 	results := make([]evalFn, len(n.Results))
@@ -1472,7 +1439,7 @@ func (c *compiler) returnStmt(n *ast.ReturnStmt) execFn {
 		if err := stmtStart(in); err != nil {
 			return control{}, err
 		}
-		vals := make([]Value, len(results))
+		vals := in.takeRet(len(results))
 		for i, r := range results {
 			v, err := r(in, env)
 			if err != nil {

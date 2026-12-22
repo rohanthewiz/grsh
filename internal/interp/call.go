@@ -478,14 +478,15 @@ func (in *Interp) callClosure(call ast.Node, cl *Closure, args []Value) ([]Value
 	// Asking for the named results here, before the argument check, has
 	// no effect beyond building them on the first call, which the check
 	// failing would only have postponed.
-	nb := len(params)
+	nb, nret := len(params), len(cl.params)-int(cl.nIn)
 	ni := cl.namedResultList()
 	if ni != nil {
-		nb += len(ni.params)
+		nret = len(ni.params)
+		nb += nret
 	}
 	// One allocation for the scope, its bindings and the return slot
-	// (newCallScope). ret is nil unless this call can use the slot.
-	scope, ret := newCallScope(cl.Env, nb, in.wantsRetSlot(cl))
+	// (newCallScope). ret is nil when there is no slot of that size.
+	scope, ret := newCallScope(cl.Env, nb, nret)
 	variadic := len(params) > 0 && params[len(params)-1].variadic
 
 	fixed := len(params)
@@ -547,7 +548,7 @@ func (in *Interp) callClosure(call ast.Node, cl *Closure, args []Value) ([]Value
 	}
 
 	in.pushFrame()
-	// The body's `return x` writes into this call's slot (returnStmt). The
+	// The body's `return x` writes into this call's slot (takeRet). The
 	// caller's slot is saved and put back right after the body, BEFORE
 	// popFrame: each deferred call sets its own, and the caller's must be
 	// in place when control returns to it, which may still be partway
@@ -618,7 +619,7 @@ func (in *Interp) callClosure(call ast.Node, cl *Closure, args []Value) ([]Value
 	// bare `return`, a `return a, b` (assigned above), a recovered panic,
 	// and a body that ends without a return.
 	if results != nil {
-		return results.read(), nil
+		return results.read(ret), nil
 	}
 	if ctl.kind == ctlReturn {
 		return ctl.vals, nil
@@ -831,9 +832,15 @@ func (nr *namedResults) assign(in *Interp, vals []Value) error {
 	return nil
 }
 
-// read returns the named results' current values, in order.
-func (nr *namedResults) read() []Value {
-	out := make([]Value, len(nr.params))
+// read returns the named results' current values, in order, in slot when the
+// call has one. A `return a, b` in the body may have used the slot already,
+// to carry a and b as far as assign. They are in the bindings now, and
+// nothing else has seen that slice, so writing over it is safe.
+func (nr *namedResults) read(slot []Value) []Value {
+	out := slot
+	if len(out) != len(nr.params) {
+		out = make([]Value, len(nr.params))
+	}
 	for i, p := range nr.params {
 		if p.name == "_" {
 			out[i] = nr.blanks[i]

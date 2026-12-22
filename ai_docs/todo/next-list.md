@@ -36,16 +36,6 @@ Earlier closures live in the session docs.
 
 ## Open
 
-- **N-066** · raised `2026-1221-0012-n064-one-allocation-per-call` · value low
-  **[perf] A multi-value return still allocates its slice.** `return v,
-  err`, the commonest Go return, builds `make([]Value, 2)` per call; only
-  the one-value return writes the call's slot (N-064). The slot could be
-  sized to the declared result count (a `[2]Value` layout for two
-  unnamed results covers `(T, error)`), with returnStmt's multi-result
-  case taking it the same way. Named results still allocate in
-  `namedResults.read`, and the walker's `return a, b` grows its slice by
-  append (TestCallAllocations shows 4 walked against 2 compiled).
-
 - **N-070** · raised `2026-1222-1037-the-grsh-book` · value medium
   **[rel] Under `errexit(true)`, `a && b` ends the script when `a` fails.**
   bash exempts every command of an and-or list but the last, so
@@ -170,6 +160,18 @@ Wanted, but not next.
 ## Closed
 
 Newest first. Earlier closures live in the session docs.
+
+- **N-066** · raised `2026-1221-0012-n064-one-allocation-per-call` · closed 2026-12-22, `2026-1222-1500-n076-n066-n071-n075-results-and-tags`
+  **A two-value return allocates nothing.** newCallScope spells out a slot
+  of two beside the slot of one, so a call of `func(...) (T, error)` with
+  up to four parameters is one allocation, down from two. Named results
+  use the slot as well, in `namedResults.read`, and so does the walker,
+  whose `return a, b` grew its slice by append: 4 allocations to 2. The
+  return statement takes the slot in one place now (`takeRet`). Three
+  results still build a slice. A loop over a `(int, error)` function is
+  about 3% faster, and fib(29) is within noise. TestCallAllocations has a
+  row per layout, and TestReturnSlotOfTwoIsPerCall checks that no two
+  calls share a slot.
 
 - **N-071** · raised `2026-1222-1037-the-grsh-book` · closed 2026-12-22, `2026-1222-1500-n076-n066-n071-n075-results-and-tags`
   **LANGUAGE.md no longer says `%T` prints storage.** Checked first: `%T`
