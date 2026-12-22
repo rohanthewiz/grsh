@@ -1,0 +1,320 @@
+# 9. When things go wrong
+
+Files go missing. Disks fill up. A good script notices, and this chapter is
+about how. There are two halves to it, because commands and Go have different
+ways of failing.
+
+## Commands leave a number
+
+Every command finishes with an exit status, 0 for success and anything else
+for failure. A failed command prints its complaint, sets the status, and
+**the script carries on**.
+
+```grsh
+ls nosuch
+echo still here
+```
+```text
+ls: nosuch: No such file or directory
+still here
+```
+
+To find out how the last command did, ask `ok()`, which answers yes or no, or
+`status()`, which gives the number.
+
+```grsh
+grep -q TODO notes/monday.md
+if ok() {
+    echo "monday still has work in it"
+} else {
+    fmt.Println("nothing to do on monday, status", status())
+}
+```
+```text
+nothing to do on monday, status 1
+```
+
+Both always refer to the last *command*. Go lines in between don't disturb
+them, so there is no hurry to ask. In a command line, `$?` gives you the same
+number.
+
+For short cases, `&&` and `||` are still the quickest way to say it.
+
+```grsh
+mkdir -p backups || exit 1
+cp access.log backups/ && echo "copied"
+```
+```text
+copied
+```
+
+## Go returns an error
+
+A Go function that can fail returns an extra value, the error. You can take
+it, or leave it. The choice makes a difference.
+
+**Leave it, and a failure stops the script.**
+
+```grsh
+text := readFile("settings.txt")
+echo "this line is never reached"
+```
+```text
+grsh: example.grsh:1:9: open settings.txt: no such file or directory
+```
+
+The message gives the file, the line and the column, and says what happened.
+For many scripts this is just right. If the settings can't be read, there is
+no sense in going on.
+
+**Take it, and it is yours to deal with.**
+
+```grsh
+text, err := readFile("settings.txt")
+if err != nil {
+    fmt.Println("using the defaults, because:", err)
+    text = "colour = blue"
+}
+echo {text}
+```
+```text
+using the defaults, because: open settings.txt: no such file or directory
+colour = blue
+```
+
+If you really don't care, say so with `_`, and the script moves on:
+
+```grsh
+_ = writeFile("nosuchdir/log.txt", "hello")
+echo carried on
+```
+```text
+carried on
+```
+
+The same goes for your own functions. Return an error as the last value, and
+whoever calls the function gets the same choice.
+
+```grsh
+func port(text string) (int, error) {
+    n, err := strconv.Atoi(text)
+    if err != nil {
+        return 0, fmt.Errorf("%q is not a port number", text)
+    }
+    return n, nil
+}
+
+n, err := port("http")
+fmt.Println(err)
+n = port("8080")
+echo listening on {n}
+n = port("https")
+echo never reached
+```
+```text
+"http" is not a port number
+listening on 8080
+grsh: example.grsh:13:5: "https" is not a port number
+```
+
+## Where the two meet
+
+`$(...)` is a command inside a Go line, so which way does it go? It behaves
+like a command: a failure is not fatal. `grep` reports failure when it merely
+finds nothing, and you wouldn't want that to stop your script.
+
+| Written as | If it fails |
+|---|---|
+| `cmd` | prints, sets the status, carries on |
+| `out := $(cmd)` | the same |
+| `out, err := $(cmd)` | the same, and `err` tells you |
+| `x := goFunc()` | stops the script |
+| `x, err := goFunc()` | carries on, and `err` tells you |
+
+## Making commands strict
+
+For a script where every command matters, switch on `errexit`. From then on,
+a failing command ends the script with that command's status.
+
+```grsh
+errexit(true)
+
+echo "step one"
+ls nosuch
+echo "step two"
+```
+```text
+step one
+ls: nosuch: No such file or directory
+```
+
+This is bash's `set -e`. There is a companion for pipelines. Normally only
+the last command in a pipeline counts, so a failure further up goes unseen.
+`pipefail` makes all of them count.
+
+```grsh
+cat nosuch.log | wc -l
+fmt.Println("without pipefail:", status())
+
+pipefail(true)
+cat nosuch.log | wc -l
+fmt.Println("with pipefail:", status())
+```
+```text
+cat: nosuch.log: No such file or directory
+       0
+without pipefail: 0
+cat: nosuch.log: No such file or directory
+       0
+with pipefail: 1
+```
+
+Many careful scripts begin with both lines:
+
+```
+errexit(true)
+pipefail(true)
+```
+
+A command whose failure you *expect* needs a way out of the strictness. An
+`||` provides one, and so does capturing it.
+
+```grsh
+errexit(true)
+
+grep -q teapot access.log || echo "no teapots"
+found, err := $(grep teapot access.log)
+echo "and still running"
+```
+```text
+no teapots
+and still running
+```
+
+Be careful with `&&` here. If the left side of `a && b` fails, the whole line
+has failed, and under `errexit` that ends the script. (Bash makes an
+exception for this. grsh doesn't.) Use an `if` when you mean *if*.
+
+## Cleaning up
+
+`defer` puts something off until the function it is in has finished. It
+doesn't matter how the function finishes, and that is what makes it useful
+for tidying up.
+
+```grsh
+func build() {
+    tmp := $(mktemp -d)
+    defer func() {
+        rm -r {tmp}
+        echo "tidied up"
+    }()
+
+    echo "working"
+    readFile("missing.txt")
+    echo "never reached"
+}
+
+build()
+```
+```text
+working
+tidied up
+grsh: example.grsh:9:5: open missing.txt: no such file or directory
+```
+
+The error stopped the script, and the temporary directory was removed all the
+same. The empty parentheses at the end of `}()` belong there: `defer` wants a
+function *call*, and they are what makes it one.
+
+In bash this would be a `trap`. Outside any function, `defer` waits for the
+end of the script.
+
+## Two kinds of mistake
+
+Some mistakes can be seen without running anything: a missing bracket, or a
+piece of bash that grsh doesn't have. grsh reads the *whole* script before it
+starts, so these are caught while nothing has happened yet.
+
+```grsh
+echo "deleting old files"
+echo ${TARGET:-/tmp}
+```
+```text
+grsh: example.grsh:2: parameter expansion ${TARGET:-/tmp} is not supported (only ${NAME}); for defaults use iff(env("TARGET") == "", "fallback", env("TARGET"))
+```
+
+The first `echo` never ran. Bash reads a script as it goes, and would have
+done the first half before stumbling over the second.
+
+Others only show themselves when the line is reached. A misspelled variable
+is one of those.
+
+```grsh
+target := "/tmp"
+echo "checking"
+fmt.Println(tarjet)
+```
+```text
+checking
+grsh: example.grsh:3:13: undefined: tarjet
+```
+
+So a script that starts is well-formed, though it may still be wrong. For
+anything important, try it on something unimportant first.
+
+## Try it
+
+1. Write a function `firstLine` that returns the first line of a file, and an
+   error if the file is missing or empty.
+2. Write a script that runs `grep -q` for `TODO` on every note, and ends with
+   status 1 if it found any.
+
+<details>
+<summary>Answers</summary>
+
+```grsh
+func firstLine(path string) (string, error) {
+    text, err := readFile(path)
+    if err != nil {
+        return "", err
+    }
+    all := lines(text)
+    if len(all) == 0 {
+        return "", fmt.Errorf("%s is empty", path)
+    }
+    return all[0], nil
+}
+
+fmt.Println(firstLine("notes/monday.md"))
+first, err := firstLine("notes/sunday.md")
+fmt.Println(err)
+```
+```text
+# Monday
+open notes/sunday.md: no such file or directory
+```
+
+```grsh
+found := false
+for _, f := range glob("notes/*.md") {
+    grep -q TODO {f}
+    if ok() {
+        echo "{f} has something to do"
+        found = true
+    }
+}
+if found {
+    exit 1
+}
+```
+```text
+notes/tuesday.md has something to do
+notes/wednesday.md has something to do
+```
+
+</details>
+
+---
+
+Previous: [From Go to commands](08-from-go-to-commands.md) ·
+Next: [Your first script](10-your-first-script.md)

@@ -1,0 +1,64 @@
+#!/usr/bin/env grsh
+
+# Builds the practice directory used throughout the grsh book.
+#
+#   grsh playground.grsh            makes ~/grsh-book
+#   grsh playground.grsh some/dir   makes some/dir instead
+#
+# Every file is computed rather than random, so the numbers printed in the
+# book are the numbers you will see. An existing directory is never touched.
+
+dir := env("HOME") + "/grsh-book"
+if len(args()) > 0 {
+    dir = args()[0]
+}
+
+if exists(dir) {
+    fmt.Println(dir, "already exists; remove it first to start over")
+    exit 1
+}
+
+mkdir -p {dir}/notes/archive {dir}/photos
+cd {dir}
+
+# One line of a web server log, in the usual "common" format:
+#
+#   10.0.0.3 - - [12/Aug/2026:08:02:00 +0000] "GET /health HTTP/1.1" 200 134
+#
+# The two lists have lengths that share no factor (5 and 14), so walking
+# them in step pairs every path with every status before repeating.
+func logLine(i int) string {
+    paths := []string{"/", "/api/users", "/api/orders", "/health", "/static/app.js"}
+    codes := []int{200, 200, 304, 200, 500, 200, 404, 200, 200, 500, 200, 301, 200, 200}
+
+    ip := fmt.Sprintf("10.0.0.%d", 1+i%9)
+    clock := fmt.Sprintf("%02d:%02d:00", 8+i/30, i%60)
+    return fmt.Sprintf("%s - - [12/Aug/2026:%s +0000] \"GET %s HTTP/1.1\" %d %d",
+        ip, clock, paths[i%len(paths)], codes[i%len(codes)], 120+i*7)
+}
+
+log := []string{}
+for i := range 120 {
+    log = append(log, logLine(i))
+}
+writeFile("access.log", strings.Join(log, "\n") + "\n")
+
+cat > services.json <<'JSON'
+[
+  {"name": "api",    "port": 8080, "owner": "ada",   "errors": 3},
+  {"name": "web",    "port": 3000, "owner": "grace", "errors": 0},
+  {"name": "worker", "port": 9100, "owner": "ada",   "errors": 7}
+]
+JSON
+
+printf '# Monday\n\n- ship the parser\n- water the plants\n' > notes/monday.md
+printf '# Tuesday\n\n- TODO write the tests\n' > notes/tuesday.md
+printf '# Wednesday\n\n- TODO call the bank\n- TODO book the train\n- rest\n' > notes/wednesday.md
+printf '# Last year\n\n- done, all of it\n' > notes/archive/2025.md
+
+# Names with spaces in them, on purpose.
+for _, name := range []string{"beach day", "dog", "sunset at the pier"} {
+    writeFile("photos/" + name + ".JPG", "not really a photo\n")
+}
+
+fmt.Println("ready:", pwd())

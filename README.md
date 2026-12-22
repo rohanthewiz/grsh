@@ -97,6 +97,9 @@ execution. v2 has begun with the interactive REPL.
 Errors report real `script.grsh:line` positions (a `//line` directive maps
 the transformed program back to your source).
 
+**New here? Read the book: [One Prompt, Two Languages](docs/book/README.md)** —
+a gentle introduction, from why grsh exists to a complete program.
+
 **Full language reference: [docs/LANGUAGE.md](docs/LANGUAGE.md)** —
 classification rules, shell features, the Go subset, bridge semantics,
 builtins, and every deliberate difference from bash.

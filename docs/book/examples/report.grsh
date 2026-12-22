@@ -1,0 +1,33 @@
+#!/usr/bin/env grsh
+
+# report: say how many requests in a web server log failed.
+#
+#   report.grsh [FILE]      FILE is access.log unless you name another
+#
+# Exits 1 when more than 5% failed, so whatever runs it can react.
+
+func percent(part int, whole int) float64 {
+    if whole == 0 {
+        return 0.0
+    }
+    return 100 * float64(part) / float64(whole)
+}
+
+file := "access.log"
+if len(args()) > 0 {
+    file = args()[0]
+}
+if !exists(file) {
+    println("report: no such file:", file)
+    exit 2
+}
+
+total := len(lines(readFile(file)))
+failed := len(lines($(grep ' 500 ' {file})))
+share := percent(failed, total)
+
+fmt.Printf("%s: %d of %d requests failed (%.1f%%)\n", file, failed, total, share)
+
+if share > 5 {
+    exit 1
+}

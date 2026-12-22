@@ -1,0 +1,48 @@
+#!/usr/bin/env grsh
+
+# paths: which paths in a web server log fail most often?
+#
+#   paths.grsh [FILE]       FILE is access.log unless you name another
+
+type Stats struct {
+    Path   string
+    Hits   int
+    Failed int
+}
+
+func (s Stats) Rate() float64 {
+    return 100 * float64(s.Failed) / float64(s.Hits)
+}
+
+// tally reads a log and returns one Stats per path. The map holds pointers
+// so that a count can be raised in place: byPath[path].Hits++ changes the
+// one Stats that belongs to that path.
+func tally(file string) map[string]*Stats {
+    byPath := map[string]*Stats{}
+    for _, line := range lines(readFile(file)) {
+        parts := fields(line)
+        path, code := parts[6], parts[8]
+
+        if byPath[path] == nil {
+            byPath[path] = &Stats{Path: path}
+        }
+        byPath[path].Hits++
+        if code == "500" {
+            byPath[path].Failed++
+        }
+    }
+    return byPath
+}
+
+file := "access.log"
+if len(args()) > 0 {
+    file = args()[0]
+}
+
+rows := []string{}
+for _, s := range tally(file) {
+    rows = append(rows, fmt.Sprintf("%5.1f%%  %2d of %2d  %s", s.Rate(), s.Failed, s.Hits, s.Path))
+}
+
+# Worst first. The rows start with a number, so sort already knows how.
+printf '%s\n' {rows} | sort -rn

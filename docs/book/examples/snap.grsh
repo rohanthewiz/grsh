@@ -1,0 +1,130 @@
+#!/usr/bin/env grsh
+
+# snap: keep dated, compressed copies of a directory.
+#
+#   snap.grsh [-keep N] [-to DIR] DIRECTORY
+#
+# Each run writes NAME-20260812-090000.tgz into the destination (~/snaps
+# unless -to says otherwise), checks that the archive can be read back, and
+# removes all but the newest N (5 unless -keep says otherwise).
+
+type Options struct {
+    Source string
+    Dest   string
+    Keep   int
+}
+
+func parseArgs(argv []string) (Options, error) {
+    opts := Options{Dest: env("HOME") + "/snaps", Keep: 5}
+
+    for i := 0; i < len(argv); i++ {
+        arg := argv[i]
+
+        if arg == "-keep" || arg == "-to" {
+            // Both flags take a value, so the value has to be there.
+            if i+1 >= len(argv) {
+                return opts, fmt.Errorf("%s needs a value", arg)
+            }
+            i++
+        }
+
+        switch {
+        case arg == "-keep":
+            n, err := strconv.Atoi(argv[i])
+            if err != nil || n < 1 {
+                return opts, fmt.Errorf("-keep needs a number above 0, not %q", argv[i])
+            }
+            opts.Keep = n
+        case arg == "-to":
+            opts.Dest = argv[i]
+        case strings.HasPrefix(arg, "-"):
+            return opts, fmt.Errorf("unknown flag %s", arg)
+        case opts.Source != "":
+            return opts, fmt.Errorf("one directory at a time, please")
+        default:
+            opts.Source = arg
+        }
+    }
+
+    if opts.Source == "" {
+        return opts, fmt.Errorf("which directory?")
+    }
+    if !exists(opts.Source) {
+        return opts, fmt.Errorf("%s does not exist", opts.Source)
+    }
+    return opts, nil
+}
+
+// snapshot writes one archive and returns its path. The archive is built
+// under a .partial name and renamed only once it has been read back, so a
+// file ending in .tgz is always a good one.
+func snapshot(opts Options) (string, error) {
+    source := filepath.Abs(opts.Source)
+    name := filepath.Base(source)
+    stamp := time.Now().Format("20060102-150405")
+    final := filepath.Join(opts.Dest, name + "-" + stamp + ".tgz")
+    partial := final + ".partial"
+
+    // Runs on every way out of this function. After a successful rename
+    // there is nothing left to remove, and rm -f does not mind.
+    defer func() {
+        rm -f {partial}
+    }()
+
+    tar -czf {partial} -C {filepath.Dir(source)} {name}
+    if !ok() {
+        return "", fmt.Errorf("tar failed with status %d", status())
+    }
+
+    tar -tzf {partial} > /dev/null
+    if !ok() {
+        return "", fmt.Errorf("the archive could not be read back")
+    }
+
+    err := os.Rename(partial, final)
+    return final, err
+}
+
+// prune removes all but the newest archives of one directory and returns
+// the ones it removed. The date stamp sorts as text, oldest first, which is
+// the order glob returns.
+//
+// The pattern spells the stamp out, one ? per digit. "notes-*.tgz" would be
+// shorter and would also match the snapshots of a directory called
+// notes-old, and those are not ours to remove.
+func prune(opts Options) []string {
+    name := filepath.Base(filepath.Abs(opts.Source))
+    snaps := glob(filepath.Join(opts.Dest, name + "-????????-??????.tgz"))
+    if len(snaps) <= opts.Keep {
+        return []string{}
+    }
+
+    old := snaps[:len(snaps)-opts.Keep]
+    rm {old}
+    return old
+}
+
+opts, err := parseArgs(args())
+if err != nil {
+    println("snap:", err)
+    println("usage: snap.grsh [-keep N] [-to DIR] DIRECTORY")
+    exit 2
+}
+
+mkdir -p {opts.Dest}
+if !ok() {
+    exit 1
+}
+
+path, err := snapshot(opts)
+if err != nil {
+    println("snap:", err)
+    exit 1
+}
+
+size := fields($(du -h {path}))[0]
+fmt.Printf("wrote %s (%s)\n", path, size)
+
+for _, old := range prune(opts) {
+    fmt.Println("removed", old)
+}
