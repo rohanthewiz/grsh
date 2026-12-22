@@ -1,7 +1,18 @@
 # Plan: a README that makes people want to try grsh
 
-*Drafted 2026-12-22. Decisions made the same day; LICENSE is in. The rest is
-not started: README.md is unchanged.*
+*Drafted and carried out 2026-12-22. The text below is the plan as made; what
+turned out differently:*
+
+- *The JSON sample builds structs and writes them out. Tagged structs work
+  since N-075, so the type assertions are gone.*
+- *Samples are fenced as `go`, which GitHub colours well. `bash` reads an
+  apostrophe in a comment as an open quote. A `go` fence is not replayed by
+  `internal/repl/book_test.go`, so nothing re-runs the README's samples yet.*
+- *The parallel sample no longer prints a rounded time. On a busy machine it
+  said 2 seconds, not 1.*
+- *`docs/TUTORIAL.md` corrects the old README: tabs of the tour no longer take
+  turns, each has a process of its own.*
+- *The README is about 315 lines, half of them samples and their output.*
 
 ## Goal
 
