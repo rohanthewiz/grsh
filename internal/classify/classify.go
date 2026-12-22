@@ -80,6 +80,14 @@ func (s *Scope) Add(name string) {
 	}
 }
 
+// root is the outermost scope, the session's globals.
+func (s *Scope) root() *Scope {
+	for s.parent != nil {
+		s = s.parent
+	}
+	return s
+}
+
 func (s *Scope) Has(name string) bool {
 	for sc := s; sc != nil; sc = sc.parent {
 		if sc.names[name] {
@@ -102,6 +110,14 @@ type Classifier struct {
 	// spec memoizes the last speculative classify (see speculate). It is
 	// derived state: any mutation of the fields above must clear it.
 	spec *specCache
+
+	// Sourced, if set, returns the text of the files that a shell line
+	// sources, for File to declare what they define (declareSourced).
+	// Finding them means parsing shell and reading files, which is the
+	// session's business and not the classifier's. Clone does not copy it:
+	// a speculative classify happens on each keystroke, and must not read
+	// files then.
+	Sourced func(line string) []string
 }
 
 func New(pkgNames []string) *Classifier {
@@ -115,14 +131,37 @@ func New(pkgNames []string) *Classifier {
 // Predeclare seeds global identifiers (the interpreter's builtins like
 // glob, status, errexit) so rule 6a recognizes calls to them.
 func (c *Classifier) Predeclare(names ...string) {
-	root := c.scope
-	for root.parent != nil {
-		root = root.parent
-	}
+	root := c.scope.root()
 	for _, n := range names {
 		root.Add(n)
 	}
 	c.spec = nil // scope changed: anything speculated against it is stale
+}
+
+// declareSourced makes the names that a sourced file defines known to the
+// lines after the one that sources it (N-077).
+//
+// A script is classified as a whole before any of it runs, `source` included.
+// So the names in lib.grsh were unknown when the line after `source lib.grsh`
+// was classified, and `hello("Ada")` there was a command that does not exist.
+// The file is therefore classified here, on a classifier of its own, only for
+// what it leaves in the root scope. That is where `source` defines things when
+// it runs, whatever block it is in, and it is as generous as File is with a
+// script's own lines.
+//
+// An error in the file is left for `source` to report when it runs: by then
+// the script may have written the file anew, or decided not to source it.
+func (c *Classifier) declareSourced(line string) {
+	if c.Sourced == nil {
+		return
+	}
+	for _, src := range c.Sourced(line) {
+		sub := &Classifier{scope: c.scope.root().clone(), pkgs: c.pkgs, Sourced: c.Sourced}
+		_, _ = sub.File(src)
+		for name := range sub.scope.root().names {
+			c.Predeclare(name)
+		}
+	}
 }
 
 // File classifies a source chunk into contiguous classified chunks.
@@ -192,6 +231,7 @@ func (c *Classifier) File(src string) ([]Chunk, error) {
 				text = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(text), "sh"))
 			}
 			chunks = append(chunks, Chunk{Kind: Shell, Text: text, StartLine: i + 1, EndLine: end + 1, Depth: c.depth, Rule: rule})
+			c.declareSourced(text)
 			i = end + 1
 			continue
 		}

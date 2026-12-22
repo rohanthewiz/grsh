@@ -44,18 +44,6 @@ Earlier closures live in the session docs.
   bash, or keep it and add a row to LANGUAGE.md §8, which does not list
   the difference. Book: chapters 9 and 18 warn about it.
 
-- **N-077** · raised `2026-1222-1530-n072-n073-the-book-replayed` · value medium
-  **[ux] A sourced file's functions cannot be called on a line of their
-  own.** `source lib.grsh` then `hello("Ada")` in a script says
-  `hello(Ada): command not found`: the whole script is classified before
-  any of it runs, so the name is unknown and the line is a command.
-  `x := hello("Ada")` and `echo {hello("Ada")}` work, and so does the
-  prompt, which classifies line by line. LANGUAGE.md §5 and chapter 10
-  say that the file's definitions become the script's. Suggested: when
-  the classifier meets a top-level `source` of a literal path, read that
-  file and declare its top-level names from there on, as if they had been
-  written in place.
-
 ## Validate
 
 Items whose remaining work is purely testing — run, measure, or write or
@@ -155,6 +143,18 @@ Wanted, but not next.
 ## Closed
 
 Newest first. Earlier closures live in the session docs.
+
+- **N-077** · raised `2026-1222-1530-n072-n073-the-book-replayed` · closed 2026-12-22, `2026-1222-1530-n072-n073-the-book-replayed`
+  **A sourced file's names are known to the lines after it.** When the
+  classifier meets a `source` or `.` whose path is plain from the line
+  (text, `~`, a `$VAR` already set), it classifies that file too, for the
+  names it leaves at top level, and declares them from there on. So
+  `hello("Ada")` and `limit = 4` after `source lib.grsh` are Go. The
+  session finds and reads the files (`internal/runner/sourced.go`),
+  regular ones only, each once per unit, and only when a unit is run: the
+  editor's per-keystroke classify does not look. A path computed in Go
+  stays unknown, and LANGUAGE.md says what works then. Done without
+  asking because the reference and the book already promised it.
 
 - **N-078** · raised `2026-1222-1530-n072-n073-the-book-replayed` · closed 2026-12-22, `2026-1222-1530-n072-n073-the-book-replayed`
   **`grsh init` keeps only lines that grsh accepts.** `refusal`

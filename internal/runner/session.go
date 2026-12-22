@@ -415,6 +415,7 @@ func (s *Session) RunSource(name, src string) (err error) {
 	// would otherwise leave the live classifier's depth incremented,
 	// wedging the REPL into demanding phantom closing braces forever.
 	cls := s.cls.Clone()
+	cls.Sourced = sourcedFiles()
 	chunks, err := cls.File(src)
 	if err != nil {
 		// The classifier reports a line number without a file; this is

@@ -198,7 +198,7 @@ type the delimiter line.
 | `unset K ...` | Removes variables. |
 | `exit [n]` | Ends the script with status n. Works from sourced files too. |
 | `alias k='v'`, `alias`, `unalias k` | Command-position substitution. v1 limitation: alias values are split on whitespace (no nested quoting). |
-| `source f.grsh`, `. f.grsh` | Runs another script **in the current session** — its variables, functions, aliases, and exports persist. |
+| `source f.grsh`, `. f.grsh` | Runs another script **in the current session** — its variables, functions, aliases, and exports persist. The lines after it can use its names as if they had been written there, when the path is plain from the line (text, `~`, a `$VAR` that is already set). After `source {dir}/lib.grsh` they are not known until it has run: `x := f()` and `echo {f()}` work, but `f()` on a line of its own is taken for a command. |
 | `command cmd ...` | Bypasses aliases and builtins. |
 | `jobs` | Lists background jobs; finished jobs are reported once and removed. |
 | `wait [%N ...]` | No args: collect every job (status 0). With specs: block on those jobs; the status is the last job's. Collected jobs leave the table. |
