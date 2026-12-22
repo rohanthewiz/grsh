@@ -489,3 +489,93 @@ one()`, "too many return values: have (int, string), want (int)")
 leave()
 fmt.Println("ok")`, "ok\n")
 }
+
+// ---- a return converts to the declared type (N-076) ----
+
+// An unnamed result is held to what a parameter of its type is held to. The
+// first line is the one that mattered: half() returned the int 1, and 1/2
+// is 0.
+func TestReturnConvertsToTheDeclaredType(t *testing.T) {
+	mvOut(t, `half := func() float64 { return 1 }
+small := func() uint8 { return 300 }
+wait := func() time.Duration { return 5 }
+pair := func() (float64, string) { return 3, "x" }
+fmt.Println(half()/2, small(), wait())
+a, s := pair()
+fmt.Println(a/2, s)`, "0.5 44 5ns\n1.5 x\n")
+	// return g(): the value fitted from a call converts too.
+	mvOut(t, `f := func(s string) float64 { return strconv.Atoi(s) }
+fmt.Println(f("5")/2)`, "2.5\n")
+	// Left alone, as a parameter leaves them: an any, a container, nil.
+	mvOut(t, `a := func() any { return 1 }
+xs := func() []any { return []int{1, 2} }
+m := func() map[string]int { return nil }
+fmt.Println(a(), xs(), m() == nil)`, "1 [1 2] true\n")
+	// The caller's struct is returned, not converted into another one.
+	mvOut(t, `type P struct{ X float64 }
+mk := func() P { return P{X: 1} }
+ptr := func(p *P) *P { return p }
+q := mk()
+ptr(&q).X = 7
+fmt.Println(q.X/2)`, "3.5\n")
+}
+
+func TestReturnOfTheWrongTypeIsRefused(t *testing.T) {
+	const decl = `type P struct{ X int }
+type Q struct{ X int }
+`
+	for _, c := range []struct{ body, want string }{
+		{`f := func() int { return "x" }`, "cannot use x (string) as int"},
+		{`f := func() string { return 65 }`, "cannot use 65 (int) as string (use strconv.Itoa)"},
+		{`f := func() (string, int) { return "a", "b" }`, "cannot use b (string) as int"},
+		{`f := func() P { return Q{1} }`, "cannot use Q{X: 1} (Q) as P"},
+		{`f := func() *P { return &Q{1} }`, "as *P"},
+		{`f := func() (string, error) { return "a" }`, "not enough return values: have (string), want (string, error)"},
+	} {
+		mvErr(t, decl+c.body+"\nf()", c.want)
+	}
+	// It is an error of the body, so the function's own defers run.
+	out, err := eval(t, `f := func() int {
+	defer fmt.Println("deferred")
+	return "x"
+}
+f()`, nil)
+	if err == nil || out != "deferred\n" {
+		t.Errorf("got %q, %v; want the defer to run and an error", out, err)
+	}
+}
+
+// `error` is an interface and those are dynamically typed, but a result
+// declared one is checked: `return $(make)` from a func() error would hand
+// back make's output as the error. A script's own error type passes.
+func TestReturnedErrorIsAnError(t *testing.T) {
+	const decl = `type Bad struct{ Code int }
+type Plain struct{ Code int }
+`
+	// The method is declared the way the transform leaves it.
+	methods := map[string]any{}
+	in, cl := callFixture(t, `m := func(e any) string { return "bad" }`, "m", false)
+	_ = in
+	methods["__m_Bad_Error"] = cl
+
+	run := func(body string) (string, error) { return eval(t, decl+body, methods) }
+	out, err := run(`a := func() error { return Bad{3} }
+b := func() error { return &Bad{4} }
+c := func() error { return nil }
+d := func() error { return errors.New("e") }
+e := func() (err error) { return Bad{5} }
+fmt.Println(a() != nil, b() != nil, c() == nil, d(), e() != nil)`)
+	if err != nil || out != "true true true e true\n" {
+		t.Errorf("got %q, %v", out, err)
+	}
+	for body, want := range map[string]string{
+		`f := func() error { return "text" }`:       "cannot use text (string) as error",
+		`f := func() (err error) { return "text" }`: "cannot use text (string) as error",
+		`f := func() (int, error) { return 1, 2 }`:  "cannot use 2 (int) as error",
+		`f := func() error { return Plain{1} }`:     "cannot use Plain{Code: 1} (Plain) as error",
+	} {
+		if _, err := run(body + "\nf()"); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: error %v, want %q", body, err, want)
+		}
+	}
+}

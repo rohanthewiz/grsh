@@ -125,7 +125,7 @@ func TestNamedResultErrors(t *testing.T) {
 	cases := []struct{ name, src, want string }{
 		{"a wrong type into a result", "func f() (n int) {\n\tn = \"s\"\n\treturn\n}\nf()", "m.grsh:2:2: cannot use s (string) as int"},
 		{"a wrong type through return", "func f() (n int) {\n\treturn \"s\"\n}\nf()", "m.grsh:2:2: cannot use s (string) as int"},
-		{"too few values", "func f() (a, b int) {\n\treturn 1\n}\nf()", "m.grsh:2:2: wrong number of return values (have 1, want 2)"},
+		{"too few values", "func f() (a, b int) {\n\treturn 1\n}\nf()", "m.grsh:2:2: not enough return values: have (int), want (int, int)"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

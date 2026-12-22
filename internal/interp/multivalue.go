@@ -231,11 +231,12 @@ func (in *Interp) singleOf(g *ast.CallExpr, vals []Value, sig resultSig) (Value,
 		callText(g), sig.render(vals)))
 }
 
-// fitReturn fits the values of `return g()` to the results cl declares
-// (N-068). vals is what the return statement that just ran yielded.
+// fitReturn fits the values a return statement yielded to the results cl
+// declares: how many there are (N-068), then the type of each (N-076). vals
+// is not empty; a bare `return` has nothing to fit.
 //
-// A return is an assignment to the function's results, so it follows the
-// rule `x := g()` does (fitRHS):
+// THE COUNT. A return is an assignment to the function's results, so one
+// expression that yields too many follows the rule `x := g()` does (fitRHS):
 //
 //	func f() string { return $(date) }          the output; status() has the rest
 //	func f() int    { return strconv.Atoi(s) }  the number, or an abort
@@ -244,39 +245,97 @@ func (in *Interp) singleOf(g *ast.CallExpr, vals []Value, sig resultSig) (Value,
 // All of g's values used to be passed on whatever f declared, so each of
 // these returned two and `x := f()` was refused in f's name, for a mistake
 // that is not in the caller and that Go would not call one in the last case.
+// A function that declares NO results is left alone: `return g()` is how
+// some scripts write "do this and leave", and nothing receives the values.
 //
-// Too many values that the rule cannot fit are reported here, against the
-// return. A function that declares NO results is left alone: `return g()`
-// is how some scripts write "do this and leave", and nothing receives the
-// values.
+// THE TYPES. Each value converts to its declared type as an argument does to
+// its parameter's, so `func half() float64 { return 1 }` returns 1.0 and
+// half()/2 is 0.5. It used to return the int, and half()/2 was 0. Named
+// results are converted by their bindings, in namedResults.assign.
+//
+// The conversion writes into vals, which is this call's to write: a returned
+// slice belongs to whoever receives it (see Interp.retBuf).
 func (in *Interp) fitReturn(cl *Closure, vals []Value) ([]Value, error) {
-	want := cl.Fn.Type.Results.NumFields()
-	if want == 0 || len(vals) <= want {
-		return vals, nil
+	// Read directly once resolved: resultTypes is the first call's work.
+	var results []param
+	if cl.outReady {
+		results = cl.params[cl.nIn:]
+	} else {
+		results = in.resultTypes(cl)
 	}
+	want := len(results)
+	if want == 0 {
+		// None are declared, or they are named.
+		if want = cl.Fn.Type.Results.NumFields(); want == 0 {
+			return vals, nil
+		}
+	}
+	if len(vals) != want {
+		var err error
+		if vals, err = in.fitReturnCount(cl, want, vals); err != nil {
+			return nil, err
+		}
+	}
+	for i := range results {
+		t := results[i].typ
+		if t == nil {
+			continue
+		}
+		// Nearly every return is already of its declared scalar type, and
+		// this runs on every call. So that case is settled here, on one
+		// type word, without copying the descriptor for coerceField or
+		// writing back a value that did not change. A struct and a pointer
+		// say too little in their type word, hence ST and el.
+		if t.ST == nil && t.el == nil && reflect.TypeOf(vals[i]) == t.RT {
+			continue
+		}
+		if t == errorDesc {
+			if err := in.checkError(vals[i]); err != nil {
+				return nil, in.wrapAt(in.lastReturn, err)
+			}
+			continue
+		}
+		v, err := coerceField(*t, vals[i])
+		if err != nil {
+			return nil, in.wrapAt(in.lastReturn, err)
+		}
+		vals[i] = v
+	}
+	return vals, nil
+}
+
+// fitReturnCount is fitReturn's first half, for a count that is not already
+// right. What the rule cannot fit is reported in Go's words, at the return.
+func (in *Interp) fitReturnCount(cl *Closure, want int, vals []Value) ([]Value, error) {
 	// lastReturn is the statement that yielded vals: it is recorded after
 	// the results are evaluated, and nothing has run since.
 	n, have := in.lastReturn, resultSig{}
-	if len(n.Results) == 1 {
+	if len(n.Results) == 1 && len(vals) > 1 {
 		e := ast.Unparen(n.Results[0])
-		if ta, ok := e.(*ast.TypeAssertExpr); ok {
-			// Too many for want means one result, so the ok value was not
-			// asked for and a failure is an error, as in eval1.
+		if ta, ok := e.(*ast.TypeAssertExpr); ok && want == 1 {
+			// The ok value was not asked for, so a failure is an error, as
+			// in eval1.
 			if held, _ := vals[1].(bool); !held {
 				return nil, in.errAt(ta, "type assertion failed")
 			}
 			return vals[:1], nil
 		}
-		// e is a call. Its signature is read before the message is built
-		// and after fitRHS, which evaluates nothing.
-		fitted, err := in.fitRHS(e, want, vals)
-		if err != nil || len(fitted) == want {
-			return fitted, err
+		if _, ok := e.(*ast.CallExpr); ok {
+			// The signature is read before the message is built and after
+			// fitRHS, which evaluates nothing.
+			fitted, err := in.fitRHS(e, want, vals)
+			if err != nil || len(fitted) == want {
+				return fitted, err
+			}
+			have = in.lastSig
 		}
-		have = in.lastSig
 	}
-	return nil, in.errAt(n, fmt.Sprintf("too many return values: have %s, want %s",
-		have.render(vals), resultSig{ft: cl.Fn.Type}.render(nil)))
+	what := "too many"
+	if len(vals) < want {
+		what = "not enough"
+	}
+	return nil, in.errAt(n, fmt.Sprintf("%s return values: have %s, want %s",
+		what, have.render(vals), resultSig{ft: cl.Fn.Type}.render(nil)))
 }
 
 // evalArgsFor evaluates call's arguments for callee fn, applying the

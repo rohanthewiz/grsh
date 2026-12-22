@@ -365,9 +365,16 @@ type Closure struct {
 	// first call and kept. It depends only on Fn, which never changes,
 	// and rebuilding it was an allocation (more for several parameters,
 	// as the slice grew) on every call of every script function.
+	//
+	// Fn's UNNAMED results follow the parameters in the same slice, from
+	// index nIn on. They want the same treatment, a type resolved once and
+	// kept, and a slice of their own would not fit: see code, above, for
+	// what an 81st byte costs. nIn and the flags fill one word.
 	params      []param
 	paramsReady bool
-	typesReady  bool // params[i].typ resolved; see Interp.paramTypes
+	typesReady  bool   // params[:nIn] have typ resolved; see Interp.paramTypes
+	outReady    bool   // params[nIn:] have; see Interp.resultTypes
+	nIn         uint16 // see params
 
 	resultsReady bool // named set; see namedResultList
 
@@ -393,11 +400,32 @@ type namedInfo struct {
 // first use. Not synchronized: closures are only ever called from the
 // evaluator's goroutine.
 func (c *Closure) paramList() []param {
-	if !c.paramsReady {
-		c.params = flattenParams(c.Fn.Type.Params)
-		c.paramsReady = true
+	c.flatten()
+	return c.params[:c.nIn]
+}
+
+// unnamedResults returns a slot per declared result, or none for a function
+// whose results are named (namedResultList has those) or absent.
+func (c *Closure) unnamedResults() []param {
+	c.flatten()
+	return c.params[c.nIn:]
+}
+
+func (c *Closure) flatten() {
+	if c.paramsReady {
+		return
 	}
-	return c.params
+	c.paramsReady = true
+	in, out := c.Fn.Type.Params, c.Fn.Type.Results
+	if out != nil && len(out.List) > 0 && len(out.List[0].Names) > 0 {
+		out = nil // named: namedResultList's
+	}
+	// Sized for both at once (a nil list has no fields), so that a literal
+	// evaluated and called once per iteration pays one allocation here.
+	c.params = make([]param, 0, in.NumFields()+out.NumFields())
+	c.params = flattenParams(c.params, in)
+	c.nIn = uint16(len(c.params))
+	c.params = flattenParams(c.params, out)
 }
 
 // namedResultList returns the closure's named results, or nil when they
@@ -406,7 +434,7 @@ func (c *Closure) namedResultList() *namedInfo {
 	if !c.resultsReady {
 		c.resultsReady = true
 		if res := c.Fn.Type.Results; res != nil && len(res.List) > 0 && len(res.List[0].Names) > 0 {
-			c.named = &namedInfo{params: flattenParams(res)}
+			c.named = &namedInfo{params: flattenParams(make([]param, 0, res.NumFields()), res)}
 		}
 	}
 	return c.named

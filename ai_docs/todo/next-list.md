@@ -69,15 +69,6 @@ Earlier closures live in the session docs.
   (N-008), so two declarations that differ only in tags would otherwise
   share the first one's. LANGUAGE.md §6 says tags are not read.
 
-- **N-076** · raised `2026-1222-1409-n069-n068-n074-json-returns-captures` · value high
-  **[rel] An unnamed result is not held to its declared type.** `func
-  half() float64 { return 1 }` returns the int 1, so `half()/2` is 0 where
-  Go says 0.5. `func f() int { return "x" }` returns the string, `uint8`
-  passes 300 on, and `func f() error { return $(cmd) }` returns the output
-  as the error. Parameters convert (`paramTypes`, `coerceField`) and so do
-  named results (`namedResults.assign`); unnamed ones are the gap. Keep
-  the one-allocation call (N-064, TestCallAllocations).
-
 ## Validate
 
 Items whose remaining work is purely testing — run, measure, or write or
@@ -194,6 +185,23 @@ Wanted, but not next.
 ## Closed
 
 Newest first. Earlier closures live in the session docs.
+
+- **N-076** · raised `2026-1222-1409-n069-n068-n074-json-returns-captures` · closed 2026-12-22, `2026-1222-1500-n076-n066-n071-n075-results-and-tags`
+  **A result is held to its declared type.** `fitReturn` converts each
+  unnamed result as a parameter converts its argument, so
+  `func half() float64 { return 1 }` returns 1.0 and `half()/2` is 0.5, not
+  0. A wrong type and too few values are refused at the return, in Go's
+  words, before the defers run. Containers and `any` stay dynamically
+  typed, as they are for parameters, with one addition: a result declared
+  `error`, named or not, takes only an error, so `return $(make)` from a
+  `func() error` no longer hands back make's output as one. A script type
+  with an `Error` method passes. The types are resolved once per closure
+  and kept behind its parameters in the same slice, because Closure is at
+  the top of its size class. A call allocates what it did
+  (TestCallAllocations); a closure built and called in a loop body
+  allocates one more (`closure-in-body`, 8 to 9). fib(29) user CPU went up
+  about 4%, some 7 ns a call. Checked by multivalue_test.go and a
+  differential case.
 
 - **N-074** · raised `2026-1222-1116-n067-captures-are-shell-to-the-classifier` · closed 2026-12-22, `2026-1222-1409-n069-n068-n074-json-returns-captures`
   **An unclosed `$(...)` in Go is an error on its own line.** consumeGo

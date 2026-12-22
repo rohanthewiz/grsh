@@ -187,8 +187,14 @@ var loopShapes = []struct {
 		// 8 (N-064): the call's frame, and its return slice, which now
 		// shares the parameter scope's block. f has no parameters, so
 		// there was no bindings array to merge. Walked, 10: the frame only.
-		allocs:     8,
-		walkAllocs: 10,
+		//
+		// 9 and 11 (N-076): the closure's slot list, which now holds its
+		// result as well as its parameters. f has none, so it had no list
+		// before. It is built once per closure, on the first call, and only
+		// this shape makes a closure per iteration: closure-call, above,
+		// did not move.
+		allocs:     9,
+		walkAllocs: 11,
 	},
 }
 

@@ -450,6 +450,12 @@ f()`, want: "body\nsecond\nouter\ninner\n"},
 str := func(v any) string { return v.(string) }
 fmt.Println(num("4")+1, str("a"))
 fmt.Println(num("x"))`, want: "5 a\n", wantErr: `parsing "x"`},
+	{name: "return converts to the declared type", src: `half := func() float64 { return 1 }
+two := func() (float64, uint8) { return 1, 257 }
+fmt.Println(half()/2)
+fmt.Println(two())
+bad := func() int { return "x" }
+bad()`, want: "0.5\n1 1\n", wantErr: "cannot use x (string) as int"},
 	{name: "return too many values", src: `pair := func() (int, int) { return 1, 2 }
 one := func() int { return (pair()) }
 one()`, wantErr: "too many return values: have (int, int), want (int)"},

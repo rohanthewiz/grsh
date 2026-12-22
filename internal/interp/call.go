@@ -560,18 +560,17 @@ func (in *Interp) callClosure(call ast.Node, cl *Closure, args []Value) ([]Value
 	in.retBuf = ret
 	ctl, err := in.runBody(cl, scope)
 	in.retBuf = savedRet
-	// More than one value can be more than the function declares, when one
-	// expression supplied them all. Fitted here, once for the walker and
-	// the compiler both, and before the defers, so that an abort is one
-	// they can see.
-	if err == nil && ctl.kind == ctlReturn && len(ctl.vals) > 1 {
+	// Fit what was returned to what is declared: the count, then each
+	// value's type. Done here, once for the walker and the compiler both,
+	// and before the defers, so that a refusal is one they can see.
+	if err == nil && ctl.kind == ctlReturn && len(ctl.vals) > 0 {
 		ctl.vals, err = in.fitReturn(cl, ctl.vals)
 	}
 	// `return a, b` ASSIGNS the named results, and does so before the
 	// deferred calls run -- which is what lets a deferred closure read
 	// and change what the function returns.
 	if results != nil && err == nil && ctl.kind == ctlReturn && len(ctl.vals) > 0 {
-		if aerr := results.assign(ctl.vals); aerr != nil {
+		if aerr := results.assign(in, ctl.vals); aerr != nil {
 			err = in.wrapAt(in.lastReturn, aerr)
 		}
 	}
@@ -671,6 +670,67 @@ func (in *Interp) paramTypes(cl *Closure) []param {
 	return ps
 }
 
+// resultTypes returns cl's unnamed results with their declared types
+// resolved, as paramTypes does for the parameters and just as lazily.
+//
+// A result is held to what a parameter of the same type would be
+// (bindingType), so a container or an `any` is left alone, with one
+// addition: `error` is checked. A parameter's argument is written out at
+// the call for anyone to see, but `return $(make)` from a `func() error`
+// looks right and would hand back make's output as the error.
+func (in *Interp) resultTypes(cl *Closure) []param {
+	rs := cl.unnamedResults()
+	if cl.outReady {
+		return rs
+	}
+	cl.outReady = true
+	for i := range rs {
+		d, err := in.typeOf(cl.Env, rs[i].texpr)
+		if err != nil {
+			continue
+		}
+		if d.RT == errorInterface {
+			rs[i].typ = errorDesc
+			continue
+		}
+		rs[i].typ = bindingType(d)
+	}
+	return rs
+}
+
+// errorDesc is the descriptor of a declared `error` result.
+var errorDesc = &TypeDesc{RT: errorInterface}
+
+// checkError refuses a value returned as an `error` that is not one. A
+// script's own error type is: a struct, or a pointer to one, with an Error
+// method, which Go's interface cannot see because the method is a script
+// function.
+func (in *Interp) checkError(v Value) error {
+	var st *StructType
+	switch x := v.(type) {
+	case nil, error:
+		return nil
+	case *StructVal:
+		if x == nil {
+			return nil
+		}
+		st = x.Type
+	case *Pointer:
+		if x == nil {
+			return nil
+		}
+		if d, ok := x.elemDesc(); ok && d.IsStruct() {
+			st = d.ST
+		}
+	}
+	if st != nil {
+		if _, ok := in.lookupMethod(st.Name, "Error"); ok {
+			return nil
+		}
+	}
+	return serr.New(fmt.Sprintf("cannot use %v (%s) as error", v, valTypeName(v)))
+}
+
 // bindingType is the declared type a parameter -- or a named result --
 // binding keeps, given what its type expression resolved to; nil leaves
 // the binding dynamically typed. The rule is paramTypes' and is shared so
@@ -688,14 +748,20 @@ func bindingType(d TypeDesc) *TypeDesc {
 	// refused, and the callee shares the caller's variable as Go's
 	// does. It is also what types a method's pointer receiver.
 	if d.RT == pointerType {
-		return &d
+		// Copied here so that only this path pays for it: &d itself would
+		// put d on the heap at every call of this function.
+		pd := d
+		return &pd
 	}
 	switch d.RT.Kind() {
 	case reflect.Interface, reflect.Slice, reflect.Map, reflect.Array,
 		reflect.Func, reflect.Chan, reflect.Pointer, reflect.Struct:
 		return nil
 	}
-	return &d
+	// What is left is a scalar, and its descriptor is shared. A literal in a
+	// loop body resolves its types on its first call, so every iteration,
+	// and a descriptor of its own for each int was an allocation per slot.
+	return internScalar(d.RT)
 }
 
 // namedResults is one call's named result variables: the scope they are
@@ -703,6 +769,7 @@ func bindingType(d TypeDesc) *TypeDesc {
 // binding to hold them.
 type namedResults struct {
 	params []param
+	descs  []TypeDesc // the declared types, indexed like params
 	scope  *Env
 	blanks []Value // indexed like params; set only at `_` slots
 }
@@ -726,7 +793,7 @@ func (in *Interp) bindResults(cl *Closure, ni *namedInfo, scope *Env) *namedResu
 			}
 		}
 	}
-	nr := &namedResults{params: rs, scope: scope}
+	nr := &namedResults{params: rs, descs: ni.descs, scope: scope}
 	for i := range rs {
 		d := ni.descs[i]
 		zero := d.Zero()
@@ -743,12 +810,16 @@ func (in *Interp) bindResults(cl *Closure, ni *namedInfo, scope *Env) *namedResu
 }
 
 // assign stores a `return`'s values into the named results, through each
-// binding's declared type.
-func (nr *namedResults) assign(vals []Value) error {
-	if len(vals) != len(nr.params) {
-		return serr.New(fmt.Sprintf("wrong number of return values (have %d, want %d)", len(vals), len(nr.params)))
-	}
+// binding's declared type. There is one per result: fitReturn has seen to it.
+func (nr *namedResults) assign(in *Interp, vals []Value) error {
 	for i, p := range nr.params {
+		// The binding of an `error` is dynamically typed, so it takes
+		// anything; a return is held to more (see resultTypes).
+		if nr.descs[i].RT == errorInterface {
+			if err := in.checkError(vals[i]); err != nil {
+				return serr.Wrap(err, "result", p.name)
+			}
+		}
 		if p.name == "_" {
 			nr.blanks[i] = vals[i]
 			continue
@@ -860,8 +931,9 @@ type param struct {
 	typ   *TypeDesc
 }
 
-func flattenParams(fl *ast.FieldList) []param {
-	var out []param
+// flattenParams appends a slot per name in fl to out, or per field where the
+// field is unnamed.
+func flattenParams(out []param, fl *ast.FieldList) []param {
 	if fl == nil {
 		return out
 	}

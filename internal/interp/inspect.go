@@ -282,7 +282,7 @@ func signatureOf(c *Closure) string {
 		return "()"
 	}
 	var parts []string
-	for _, p := range flattenParams(c.Fn.Type.Params) {
+	for _, p := range flattenParams(nil, c.Fn.Type.Params) {
 		n := p.name
 		if p.variadic {
 			n = "..." + n

@@ -199,6 +199,11 @@ func scalarDesc(v Value) *TypeDesc {
 	default:
 		return nil
 	}
+	return internScalar(rt)
+}
+
+// internScalar returns the one descriptor for scalar type rt.
+func internScalar(rt reflect.Type) *TypeDesc {
 	if d, ok := scalarDescs.Load(rt); ok {
 		return d.(*TypeDesc)
 	}

@@ -543,7 +543,8 @@ All compound assignments work, including the bitwise set
   result — so `x := 1; x = "s"` is refused. A call to a script function,
   an index or a field read leaves the variable dynamically typed, because
   its static type may be an interface. Typed scalar and struct
-  parameters convert their arguments. The conversion is as loose as a
+  parameters convert their arguments, and results convert what is
+  returned: `func half() float64 { return 1 }` returns 1.0. The conversion is as loose as a
   container slot's: a float stored into an int truncates, and arithmetic
   on a sized integer wraps on store (`var i8 int8 = 127; i8++` is
   `-128`), though a literal that overflows its declared type is refused.
@@ -634,7 +635,8 @@ A `return` fits its function's declared results by the same rule. In a
 and `return $(cmd)` from a `func() string` gives the output. A function
 that declares `(string, error)` passes both on. Values the rule cannot fit
 are refused at the return: `too many return values: have (int, string),
-want (int)`. A function that declares no results may still `return g()`,
+want (int)`. So is a value of the wrong type, and anything returned as an
+`error` that is not one, such as a capture's output. A function that declares no results may still `return g()`,
 and the values go nowhere.
 
 Only a result the function *declares* as `error` is dropped. `x :=
