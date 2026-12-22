@@ -32,7 +32,7 @@ Earlier closures live in the session docs.
   performance, **[ux]** usability — so the list reads by concern as well
   as by ID.
 
-**Next ID: N-067**
+**Next ID: N-074**
 
 ## Open
 
@@ -46,10 +46,73 @@ Earlier closures live in the session docs.
   `namedResults.read`, and the walker's `return a, b` grows its slice by
   append (TestCallAllocations shows 4 walked against 2 compiled).
 
+- **N-067** · raised `2026-1222-1037-the-grsh-book` · value high
+  **[rel] `//` or `/*` inside a Go line's `$(...)` is read as a comment.**
+  `x := $(curl https://example.com/)`, `$(ls notes/*.md)` and `$(ls .//d)`
+  all fail with `incomplete Go statement at end of script`, and at the
+  prompt they wait on `...`. Quoting the text works, and shell lines are
+  not affected. The transform is not at fault: rewriteCaptures reaches the
+  `$(` first and scanShellParen reads it as shell. The classifier's
+  continuation scan (golines.go) runs go/scanner over the raw line before
+  that, sees a comment, and never finds the closing paren. It needs to
+  skip a capture's span the way the transform does. An unquoted `it\'s`
+  in a capture fails the same way. Book: chapter 7 "Quote your slashes",
+  and chapters 12 and 18, teach the workaround.
+
+- **N-068** · raised `2026-1222-1037-the-grsh-book` · value medium
+  **[ux] `return $(cmd)` returns two values from a one-result function.**
+  With `func today() string { return $(date +%Y) }`, `x := today()` is
+  `assignment mismatch: 1 variable but today returns 2 values`, and
+  `echo {today()}` is refused too. `return strconv.Atoi(s)` from a
+  `func(string) int` does the same. The one-result ReturnStmt case passes
+  on every value its expression yields and nothing fits them to the
+  declared results. Fitting them by the `:=` rule would drop a capture's
+  error and abort on a `(T, error)` call's. Book: chapters 7 and 18 say to
+  assign first.
+
+- **N-069** · raised `2026-1222-1037-the-grsh-book` · value high
+  **[rel] `json.Marshal` of a script struct writes grsh's internals.**
+  `json.Marshal(P{"x"})` gives `{"Type":{"Name":"P",...},"Vals":["x"]}`
+  with no error, because encoding/json reflects over `*interp.StructVal`.
+  `MarshalIndent` takes the same path. StructVal needs a MarshalJSON that
+  writes the fields in order, nested structs and containers of them
+  included. Maps and slices of plain values are fine. Book: chapters 12
+  and 18 say to use a map.
+
+- **N-070** · raised `2026-1222-1037-the-grsh-book` · value medium
+  **[rel] Under `errexit(true)`, `a && b` ends the script when `a` fails.**
+  bash exempts every command of an and-or list but the last, so
+  `grep -q x f && echo found` is safe under `set -e` and is not here.
+  call.go tests only the list's final status. Needs a decision: match
+  bash, or keep it and add a row to LANGUAGE.md §8, which does not list
+  the difference. Book: chapters 9 and 18 warn about it.
+
+- **N-071** · raised `2026-1222-1037-the-grsh-book` · value low
+  **[ux] LANGUAGE.md still says `%T` prints storage.** N-007 made it name
+  the script's type (`fmt.Printf("%T", s)` prints `Service`), but the
+  semantics note under §3 describes the old behaviour. Remove the note.
+
 ## Validate
 
 Items whose remaining work is purely testing — run, measure, or write or
 repair a test. No product change is planned unless the check finds one.
+
+- **N-072** · raised `2026-1222-1037-the-grsh-book` · value medium
+  **Nothing in the repo replays the book's examples.** docs/book records
+  134 outputs, each checked once by a script that was not kept, so a
+  language change can leave the book wrong unnoticed. Write a Go test: a
+  fresh playground per chapter, blocks in reading order, `grsh` and `$ `
+  blocks run and compared, the listings compared with docs/book/examples.
+  The session doc describes the checker. The prompt sessions need the
+  pty harness of internal/repl's e2e test, or a Session driven through
+  NeedsMore and Eval, which covers all but the editor's own output.
+  External output (`wc`, `ls` columns) is macOS's.
+
+- **N-073** · raised `2026-1222-1037-the-grsh-book` · value low
+  **Parts of the book were never run.** The clone, `go install` and
+  `--version` steps of chapter 3 from a clean machine; `grsh init`
+  (chapter 14, written from the source); the `mail`, `ssh` and live `curl`
+  snippets (chapters 10, 15, 12); and the whole book on Linux.
 
 ## Roadmap
 
