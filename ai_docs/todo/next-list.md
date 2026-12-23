@@ -32,28 +32,16 @@ Earlier closures live in the session docs.
   performance, **[ux]** usability — so the list reads by concern as well
   as by ID.
 
-**Next ID: N-085**
+**Next ID: N-087**
 
 ## Open
 
 - **N-081** · raised `2026-1222-1505-the-readme-as-a-front-door` · value low
-  **[ux] `?name` is painted red, as a command that does not exist.** It
-  works: `?api` prints the struct. The highlighter has no case for it, so
-  shellLine looks `?api` up as a command word and colours it hlUnknown.
-  Red should mean "this will not run". It could be plain or green when the
-  name is a live variable, and red when it is not. The README's picture
-  leaves `?name` out because of this (docs/images/prompt.svg).
-
-- **N-082** · raised `2026-1222-1505-the-readme-as-a-front-door` · value medium
-  **[rel] The prompt can drop a typed key.** Typed by a script at about 4 ms
-  a key, `failed` arrived as `faied` and `print` as `rint`. From reading
-  the editor (reeflective/readline v1.3.0, `internal/core/keys_unix.go`):
-  `GetCursorPos` keeps what it reads only when the chunk holds no cursor
-  answer. Keys that share a read with the `ESC[6n` answer are discarded.
-  `readInputFiltered` strips the answer and keeps the rest, which is what
-  this path needs too. There is a probe per keystroke (N-035), so a slow
-  terminal or ssh widens the window. The fix is upstream or in a fork; no
-  test reproduces it yet.
+  **[ux] The README's picture leaves `?name` out.** The highlighter used to
+  paint `?name` red, as a command that does not exist, so
+  docs/images/prompt.svg was drawn without it. That is fixed (19b997f):
+  `?name` is green when the variable exists and red when it does not. Only
+  the picture is left.
 
 - **N-084** · raised `2026-1223-1058-n070-errexit-follows-bash` · value low
   **[rel] Under `errexit(true)`, a file sourced inside a capture can end the
@@ -65,6 +53,25 @@ Earlier closures live in the session docs.
   `State.errExitOff` for the length of `Capture` should do it, as
   `runTested` does for `&&` and `||`. LANGUAGE.md, "Failure behavior",
   names the exception and would lose that sentence.
+
+- **N-085** · raised `2026-1223-1435-n082-the-prompt-keeps-typed-keys` · value low
+  **[rel] A cursor answer split over two reads stops the prompt.** The
+  editor's `GetCursorPos` looks for `ESC[row;colR` inside one read. When the
+  answer comes as `ESC[1;` and then `1R`, neither half matches, both are kept
+  as typed keys, and it goes on waiting for an answer that has already come.
+  Keys typed after that did nothing. Reproduced on a pty with v1.3.0 and with
+  the commit go.mod pins; not seen in use, where a slow ssh link is the
+  likely place. Upstream has it still. The fix is to match against what has
+  been read so far, not against the last read.
+
+- **N-086** · raised `2026-1223-1435-n082-the-prompt-keeps-typed-keys` · value low
+  **[rel] Commands that read one more key drop the keys behind it.** The
+  editor's `ReadKey` returns the first key of its read and discards the
+  rest, and does not look at keys already queued. After Ctrl+V, `abcd` in
+  one read keeps only the `a`; Ctrl+V and `abcd` in one read leave it waiting
+  for a key it has been sent. Both reproduced on a pty with the commit go.mod
+  pins. The vi commands that take a character (`f`, `t`, `r`) call the same
+  function and were not run. The fix is upstream or in a fork.
 
 ## Validate
 
@@ -98,7 +105,9 @@ Wanted, but not next.
 
 - **N-035** · raised `2026-0824-1716-round2-reeflective-editor-swap` · value low
   One blocking `ESC[6n` cursor probe per keystroke: interactive latency
-  over ssh has a floor of one round trip per character.
+  over ssh has a floor of one round trip per character. Upstream has a pull
+  request open that probes only when the prompt may have moved
+  (reeflective/readline #127), so this may come with a version bump.
 
 - **N-037** · raised `2026-1118-1515-audit-reliability-performance-usability` · value low
   Process substitution `<(...)` and here-strings `<<<`. Both fail with
@@ -173,6 +182,18 @@ Wanted, but not next.
 ## Closed
 
 Newest first. Earlier closures live in the session docs.
+
+- **N-082** · raised `2026-1222-1505-the-readme-as-a-front-door` · closed 2026-12-23, `2026-1223-1435-n082-the-prompt-keeps-typed-keys`
+  **A key typed during a cursor probe is kept.** Upstream had fixed it on master
+  (reeflective/readline #118) without a release, so go.mod pins that commit;
+  a `replace` or a private fork would have broken or complicated `go install
+  ...@latest`. TestReefProbeKeepsTypedKeysEndToEnd sends each key in one
+  write with a cursor answer, and on v1.3.0 only the first key survives.
+  Typed by a script at 4 ms a key, with answers after 4 ms, 0 of 40 lines
+  arrived whole before and 40 of 40 do now. Turning the probe off
+  (`cursor-position-probe`) was not the fix: without it, v1.3.0 erases a
+  prompt on the window's last row (upstream #121). Other ways to lose a key
+  are N-085 and N-086.
 
 - **N-070** · raised `2026-1222-1037-the-grsh-book` · closed 2026-12-23, `2026-1223-1058-n070-errexit-follows-bash`
   **`errexit` follows bash's rule for lists.** Decided by the user: match
