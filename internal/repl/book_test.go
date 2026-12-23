@@ -13,6 +13,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -47,6 +48,10 @@ import (
 //
 // The outputs come from macOS's own commands (`wc` pads its numbers), hence
 // the build constraint.
+//
+// README.md is replayed too, by replayReadme, because its fences mean other
+// things: grsh samples are ```go or ```bash there, which GitHub colours and
+// ```grsh is not, and each is a script on its own.
 //
 // # The live shell
 //
@@ -140,7 +145,9 @@ type bookShell struct {
 	out    chan []byte // what the terminal shows, as it arrives
 }
 
-func startBookShell(t *testing.T, home string, env []string) *bookShell {
+// startBookShell starts a worker in dir.
+func startBookShell(p *bookPlace, dir string) *bookShell {
+	t := p.t
 	t.Helper()
 	exe, err := os.Executable()
 	if err != nil {
@@ -152,8 +159,9 @@ func startBookShell(t *testing.T, home string, env []string) *bookShell {
 		t.Fatal(err)
 	}
 	cmd := exec.Command(exe)
-	cmd.Dir = filepath.Join(home, "grsh-book")
-	cmd.Env = append(env, bookWorkerEnv+"=1")
+	cmd.Dir = dir
+	// Clipped, so that two workers of one place cannot share a backing array.
+	cmd.Env = append(slices.Clip(p.env), bookWorkerEnv+"=1")
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = slave, slave, slave
 	cmd.ExtraFiles = []*os.File{r}
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true, Setctty: true, Ctty: 0}
@@ -289,6 +297,15 @@ func bookBlocks(t *testing.T, file string) []bookBlock {
 	return blocks
 }
 
+// bookOutput returns the text block directly after block i, which is the
+// output of the script in block i, or nil.
+func bookOutput(blocks []bookBlock, i int) *bookBlock {
+	if i+1 < len(blocks) && blocks[i+1].lang == "text" && blocks[i+1].intro == "" {
+		return &blocks[i+1]
+	}
+	return nil
+}
+
 var (
 	bookPrompt = regexp.MustCompile(`^grsh ~\S*(?: \[\d+\])?> (.*)$`)
 	bookCont   = regexp.MustCompile(`^ +\.\.\. (.*)$`)
@@ -346,6 +363,19 @@ func TestBookExamples(t *testing.T) {
 				mu.Unlock()
 			})
 		}
+		// "README" is the book's own first page, above.
+		t.Run("front-page", func(t *testing.T) {
+			t.Parallel()
+			n := replayReadme(t, path)
+			// It has seven. A sample that lost its output would only be
+			// a block of Go to the parser, and this is what notices.
+			if !t.Failed() && n < 7 {
+				t.Errorf("only %d of README.md's outputs were replayed", n)
+			}
+			mu.Lock()
+			replayed += n
+			mu.Unlock()
+		})
 	})
 	// A floor, well under today's count, against a parser that finds nothing.
 	if !t.Failed() && replayed < 120 {
@@ -354,60 +384,115 @@ func TestBookExamples(t *testing.T) {
 	t.Logf("%d recorded outputs replayed", replayed)
 }
 
-// replayChapter runs a chapter's blocks and returns how many recorded
-// outputs it compared.
-func replayChapter(t *testing.T, file, path string) (replayed int) {
-	blocks := bookBlocks(t, file)
+// bookPlace is where examples run: a HOME with a fresh playground in it.
+type bookPlace struct {
+	t    *testing.T
+	home string
+	dir  string // ~/grsh-book, the playground
+	grsh string
+	env  []string
+}
+
+func newBookPlace(t *testing.T, path string) *bookPlace {
+	t.Helper()
 	// Resolved, because the temporary directory is behind a symlink on
 	// macOS, and `pwd` in the book prints the name HOME has.
 	home, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
-	env := []string{
-		"HOME=" + home, "PATH=" + path, "USER=ada", "TERM=xterm-256color",
-		"LANG=en_US.UTF-8", "TMPDIR=" + t.TempDir(), "SHELL=/bin/zsh",
+	p := &bookPlace{
+		t: t, home: home, dir: filepath.Join(home, "grsh-book"),
+		grsh: filepath.Join(filepath.SplitList(path)[0], "grsh"),
+		env: []string{
+			"HOME=" + home, "PATH=" + path, "USER=ada", "TERM=xterm-256color",
+			"LANG=en_US.UTF-8", "TMPDIR=" + t.TempDir(), "SHELL=/bin/zsh",
+		},
 	}
 	// So that the book can be replayed on the tree walker as well.
 	if mode := os.Getenv("GRSH_INTERP"); mode != "" {
-		env = append(env, "GRSH_INTERP="+mode)
+		p.env = append(p.env, "GRSH_INTERP="+mode)
 	}
-	dir := filepath.Join(home, "grsh-book")
-	// run runs a command in dir and returns all it prints. Its status is not
-	// an error: many examples are about failing.
-	run := func(dir string, argv ...string) string {
-		t.Helper()
-		cmd := exec.Command(argv[0], argv[1:]...)
-		cmd.Dir, cmd.Env = dir, env
-		out, err := cmd.CombinedOutput()
-		if _, failed := errors.AsType[*exec.ExitError](err); err != nil && !failed {
-			t.Fatalf("%q: %v", argv, err)
-		}
-		return string(out)
+	// As the reader does it, with no argument: HOME is what makes it safe.
+	if out := p.run(home, p.grsh, filepath.Join(bookExamples(t), "playground.grsh")); out != "ready: "+p.dir+"\n" {
+		t.Fatalf("playground.grsh printed %q", out)
 	}
-	grsh := filepath.Join(filepath.SplitList(path)[0], "grsh")
-	examples, err := filepath.Abs(filepath.Join(bookDir, "examples"))
+	return p
+}
+
+// bookExamples is absolute because commands run in directories of their own.
+func bookExamples(t *testing.T) string {
+	t.Helper()
+	dir, err := filepath.Abs(filepath.Join(bookDir, "examples"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	// As the reader does it, with no argument: HOME is what makes it safe.
-	if out := run(home, grsh, filepath.Join(examples, "playground.grsh")); out != "ready: "+dir+"\n" {
-		t.Fatalf("playground.grsh printed %q", out)
+	return dir
+}
+
+// run runs a command in dir and returns all it prints. Its status is not an
+// error: many examples are about failing.
+func (p *bookPlace) run(dir string, argv ...string) string {
+	p.t.Helper()
+	cmd := exec.Command(argv[0], argv[1:]...)
+	cmd.Dir, cmd.Env = dir, p.env
+	out, err := cmd.CombinedOutput()
+	if _, failed := errors.AsType[*exec.ExitError](err); err != nil && !failed {
+		p.t.Fatalf("%q: %v", argv, err)
 	}
-	write := func(name, text string) {
-		t.Helper()
-		if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0o755); err != nil {
-			t.Fatal(err)
-		}
+	return string(out)
+}
+
+// write puts a file in the playground.
+func (p *bookPlace) write(name, text string) {
+	p.t.Helper()
+	if err := os.WriteFile(filepath.Join(p.dir, name), []byte(text), 0o755); err != nil {
+		p.t.Fatal(err)
 	}
+}
+
+// script saves text in the playground as the reader is told to, under a name
+// that error messages repeat, and returns what interp prints for it. want is
+// only a reason to try again.
+func (p *bookPlace) script(interp, name, text, want string) string {
+	p.t.Helper()
+	p.write(name, text)
+	got := p.run(p.dir, interp, name)
+	// Chapter 15 has a script that says so when three waits of a second
+	// together took less than three, and the README has one like it. That is
+	// a claim about the script, but a machine that is busy enough can make it
+	// miss, so a script that reads the clock gets more tries.
+	for tries := 1; tries < 3 && got != want && strings.Contains(text, "time.Since("); tries++ {
+		got = p.run(p.dir, interp, name)
+	}
+	return got
+}
+
+// compare holds what was printed to the recorded output, block b of file.
+func (p *bookPlace) compare(file string, b bookBlock, got string) {
+	p.t.Helper()
+	got = strings.ReplaceAll(got, p.home, "/Users/ada")
+	got = bookStamp.ReplaceAllString(got, "<time>")
+	want := bookStamp.ReplaceAllString(b.text, "<time>")
+	if got != want {
+		p.t.Errorf("%s:%d: the recorded output is not what grsh prints\n--- printed\n%s--- recorded\n%s",
+			filepath.Base(file), b.line, got, want)
+	}
+}
+
+// replayChapter runs a chapter's blocks and returns how many recorded
+// outputs it compared.
+func replayChapter(t *testing.T, file, path string) (replayed int) {
+	blocks := bookBlocks(t, file)
+	p := newBookPlace(t, path)
 	// Chapter 16 has the reader copy its program from the examples.
 	for _, b := range blocks {
 		if b.lang == "console" && strings.Contains(b.text, "grsh snap.grsh") {
-			src, err := os.ReadFile(filepath.Join(examples, "snap.grsh"))
+			src, err := os.ReadFile(filepath.Join(bookExamples(t), "snap.grsh"))
 			if err != nil {
 				t.Fatal(err)
 			}
-			write("snap.grsh", string(src))
+			p.write("snap.grsh", string(src))
 			break
 		}
 	}
@@ -415,28 +500,18 @@ func replayChapter(t *testing.T, file, path string) (replayed int) {
 	compare := func(b bookBlock, got string) {
 		t.Helper()
 		replayed++
-		got = strings.ReplaceAll(got, home, "/Users/ada")
-		got = bookStamp.ReplaceAllString(got, "<time>")
-		want := bookStamp.ReplaceAllString(b.text, "<time>")
-		if got != want {
-			t.Errorf("%s:%d: the book's output is not what grsh prints\n--- printed\n%s--- the book\n%s",
-				filepath.Base(file), b.line, got, want)
-		}
+		p.compare(file, b, got)
 	}
 
 	var shell *bookShell
 	for i := 0; i < len(blocks); i++ {
 		b := blocks[i]
-		// A text block directly after a script is the script's output.
-		var output *bookBlock
-		if i+1 < len(blocks) && blocks[i+1].lang == "text" && blocks[i+1].intro == "" {
-			output = &blocks[i+1]
-		}
+		output := bookOutput(blocks, i)
 		save := bookSaveAs.FindStringSubmatch(b.intro)
 		switch {
 		case b.lang == "console" && bookPrompt.MatchString(firstLine(b.text)):
 			if shell == nil {
-				shell = startBookShell(t, home, env)
+				shell = startBookShell(p, p.dir)
 			}
 			got, err := replaySession(shell, b.text)
 			if err != nil {
@@ -447,26 +522,18 @@ func replayChapter(t *testing.T, file, path string) (replayed int) {
 			got := ""
 			for line := range strings.Lines(b.text) {
 				if cmd, ok := strings.CutPrefix(line, "$ "); ok {
-					got += line + run(dir, grsh, "-c", strings.TrimSuffix(cmd, "\n"))
+					got += line + p.run(p.dir, p.grsh, "-c", strings.TrimSuffix(cmd, "\n"))
 				}
 			}
 			compare(b, got)
 		case b.lang == "grsh" && save != nil:
-			write(save[1], b.text)
+			p.write(save[1], b.text)
 		case (b.lang == "grsh" || b.lang == "bash") && output != nil:
-			write("example."+b.lang, b.text)
-			interp := grsh
+			interp := p.grsh
 			if b.lang == "bash" {
 				interp = "/bin/bash"
 			}
-			got := run(dir, interp, "example."+b.lang)
-			// Chapter 15 has a script that says so when three waits of a
-			// second together took less than three. That is a claim about
-			// the script, but a machine that is busy enough can make it
-			// miss, so a script that reads the clock gets more tries.
-			for tries := 1; tries < 3 && got != output.text && strings.Contains(b.text, "time.Since("); tries++ {
-				got = run(dir, interp, "example."+b.lang)
-			}
+			got := p.script(interp, "example."+b.lang, b.text, output.text)
 			compare(*output, got)
 			i++
 		case b.lang == "console", b.lang == "grsh", b.lang == "text":
@@ -474,6 +541,81 @@ func replayChapter(t *testing.T, file, path string) (replayed int) {
 		}
 	}
 	return replayed
+}
+
+// replayReadme runs README.md's samples and returns how many recorded outputs
+// it compared. A sample gets a playground of its own, where a chapter's blocks
+// share one: a reader arrives at any of them first. What a block is:
+//
+//	```go or ```bash then ```text    run by grsh as example.grsh
+//	``` that begins `$ grsh`         typed into a live shell started in HOME
+//	```go with grsh.NewSession       real Go, for a host program: compiled
+//	                                 and run, so the API it shows exists
+//	``` with no language             not replayed: installing, and a diagram
+//
+// Anything else is an error, as it is in the book.
+func replayReadme(t *testing.T, path string) (replayed int) {
+	const file = "../../README.md"
+	blocks := bookBlocks(t, file)
+	for i := 0; i < len(blocks); i++ {
+		b := blocks[i]
+		output := bookOutput(blocks, i)
+		session, isSession := strings.CutPrefix(b.text, "$ grsh\n")
+		switch {
+		case (b.lang == "go" || b.lang == "bash") && output != nil:
+			p := newBookPlace(t, path)
+			replayed++
+			p.compare(file, *output, p.script(p.grsh, "example.grsh", b.text, output.text))
+			i++
+		case isSession:
+			p := newBookPlace(t, path)
+			got, err := replaySession(startBookShell(p, p.home), session)
+			if err != nil {
+				t.Fatalf("README.md:%d: %v; the terminal shows\n%s", b.line, err, got)
+			}
+			replayed++
+			// The worker is started here, not by the typed `grsh`.
+			p.compare(file, bookBlock{line: b.line + 1, text: session}, expandTabs(got))
+		case b.lang == "go" && strings.Contains(b.text, "grsh.NewSession("):
+			runReadmeHost(t, b)
+		case b.lang != "":
+			t.Errorf("README.md:%d: nothing says how to replay this %s block", b.line, b.lang)
+		}
+	}
+	return replayed
+}
+
+// runReadmeHost runs the embedding sample inside the smallest program that
+// declares what it leaves out. It runs from this package's directory and with
+// the test's own environment, so that `go run` finds this module, not a
+// released one, and the build cache.
+func runReadmeHost(t *testing.T, b bookBlock) {
+	t.Helper()
+	main := filepath.Join(t.TempDir(), "main.go")
+	src := `package main
+
+import (
+	"os"
+
+	"github.com/rohanthewiz/grsh"
+)
+
+func main() {
+	out := os.Stdout
+` + b.text + `
+	if err != nil {
+		panic(err)
+	}
+}
+`
+	if err := os.WriteFile(main, []byte(src), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	out, err := exec.Command("go", "run", main).CombinedOutput()
+	// It counts the files in a directory, so any number will do.
+	if err != nil || !regexp.MustCompile(`^\s*\d+\n$`).Match(out) {
+		t.Errorf("README.md:%d: the embedding sample: %v\n%s", b.line, err, out)
+	}
 }
 
 // replaySession types a console block's lines and returns the screen's text.
@@ -523,7 +665,7 @@ func firstLine(s string) string {
 }
 
 // TestBookListings checks what the book shows without running it: programs
-// that are also files in examples, and the links between its pages.
+// that are also files in examples, and the transform's output.
 func TestBookListings(t *testing.T) {
 	read := func(name string) string {
 		src, err := os.ReadFile(filepath.Join(bookDir, name))
@@ -586,17 +728,94 @@ func TestBookListings(t *testing.T) {
 	if strings.TrimSpace(res.GoSrc) != strings.TrimSpace(program) {
 		t.Errorf("chapter 17 shows this program:\n%s\nand the transform writes:\n%s", program, res.GoSrc)
 	}
+}
 
-	link := regexp.MustCompile(`\]\(([^)#]+)(?:#[^)]*)?\)`)
-	files, _ := filepath.Glob(filepath.Join(bookDir, "*.md"))
+var (
+	pageLink    = regexp.MustCompile(`\]\(([^)#\s]*)(?:#([^)\s]*))?\)`)
+	pageHeading = regexp.MustCompile(`^#{1,6} +(.*?)(?: +#+)?$`)
+	headingLink = regexp.MustCompile(`\[([^\]]*)\]\([^)]*\)`)
+	slugDrop    = regexp.MustCompile(`[^\p{L}\p{M}\p{N}_ -]`)
+)
+
+// pageAnchors returns the names GitHub gives a page's headings: the text in
+// lower case, without punctuation, each space a hyphen, and a number after a
+// name that is taken.
+func pageAnchors(page string) map[string]bool {
+	anchors := map[string]bool{}
+	for line := range strings.Lines(page) {
+		m := pageHeading.FindStringSubmatch(strings.TrimRight(line, "\r\n"))
+		if m == nil {
+			continue
+		}
+		text := headingLink.ReplaceAllString(m[1], "$1")
+		slug := strings.ReplaceAll(slugDrop.ReplaceAllString(strings.ToLower(text), ""), " ", "-")
+		name := slug
+		for n := 1; anchors[name]; n++ {
+			name = fmt.Sprintf("%s-%d", slug, n)
+		}
+		anchors[name] = true
+	}
+	return anchors
+}
+
+// readPage returns a page without its fenced blocks, where a comment looks
+// like a heading and an index and a call look like a link.
+func readPage(t *testing.T, file string) string {
+	t.Helper()
+	src, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out strings.Builder
+	fenced := false
+	for line := range strings.Lines(string(src)) {
+		if strings.HasPrefix(strings.TrimSpace(line), "```") {
+			fenced = !fenced
+		} else if !fenced {
+			out.WriteString(line)
+		}
+	}
+	return out.String()
+}
+
+// TestBookLinks follows the links inside the repo, from the README, the book
+// and the references: the file has to exist, and the heading in it.
+func TestBookLinks(t *testing.T) {
+	files := []string{"../../README.md"}
+	for _, pattern := range []string{"../../docs/*.md", bookDir + "/*.md"} {
+		found, err := filepath.Glob(pattern)
+		if err != nil || len(found) == 0 {
+			t.Fatalf("%s: found no pages (%v)", pattern, err)
+		}
+		files = append(files, found...)
+	}
+	links, anchors := 0, 0
 	for _, file := range files {
-		for _, m := range link.FindAllStringSubmatch(read(filepath.Base(file)), -1) {
+		for _, m := range pageLink.FindAllStringSubmatch(readPage(t, file), -1) {
 			if strings.Contains(m[1], "://") {
 				continue
 			}
-			if _, err := os.Stat(filepath.Join(bookDir, m[1])); err != nil {
-				t.Errorf("%s: broken link %s", filepath.Base(file), m[1])
+			links++
+			target := file // "#heading" alone is this page's
+			if m[1] != "" {
+				target = filepath.Join(filepath.Dir(file), m[1])
+			}
+			if _, err := os.Stat(target); err != nil {
+				t.Errorf("%s: broken link %s", file, m[1])
+				continue
+			}
+			if m[2] == "" {
+				continue
+			}
+			anchors++
+			if !pageAnchors(readPage(t, target))[m[2]] {
+				t.Errorf("%s: %s has no heading #%s", file, target, m[2])
 			}
 		}
 	}
+	// Floors, as in TestBookExamples: the README alone has 28 and 4.
+	if links < 60 || anchors < 4 {
+		t.Errorf("found only %d links, %d of them to a heading", links, anchors)
+	}
+	t.Logf("%d links, %d of them to a heading", links, anchors)
 }

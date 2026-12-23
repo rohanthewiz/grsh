@@ -78,13 +78,7 @@ Earlier closures live in the session docs.
 Items whose remaining work is purely testing — run, measure, or write or
 repair a test. No product change is planned unless the check finds one.
 
-- **N-083** · raised `2026-1222-1505-the-readme-as-a-front-door` · value medium
-  **Nothing in the repo replays the README's samples.** README.md shows six
-  with their output, checked by a throwaway script. TestBookExamples covers
-  docs/book only, and it reads `grsh` fences, where the README uses `go` and
-  `bash` for GitHub's colouring. Teach it those fences for this one file,
-  and give every sample a fresh playground: they are independent, unlike a
-  chapter's blocks. Its relative links and anchors want checking as well.
+None.
 
 ## Roadmap
 
@@ -182,6 +176,15 @@ Wanted, but not next.
 ## Closed
 
 Newest first. Earlier closures live in the session docs.
+
+- **N-083** · raised `2026-1222-1505-the-readme-as-a-front-door` · closed 2026-12-23, `2026-1223-1449-n083-n084-n081-readme-replayed`
+  **The README's samples are replayed.** TestBookExamples runs README.md as
+  well: the six samples, each in a fresh playground, the first prompt
+  session, and the embedding sample as a real Go program. A labelled block
+  that nothing says how to replay is an error, as in the book. The new
+  TestBookLinks follows the links of the README, the book and `docs/*.md`
+  inside the repo, headings included. Nothing was wrong. Checked by
+  planting nine mistakes in the README, all caught, and on the walker.
 
 - **N-082** · raised `2026-1222-1505-the-readme-as-a-front-door` · closed 2026-12-23, `2026-1223-1435-n082-the-prompt-keeps-typed-keys`
   **A key typed during a cursor probe is kept.** Upstream had fixed it on master

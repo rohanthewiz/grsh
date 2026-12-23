@@ -305,8 +305,8 @@ go test ./...
 serve things the change may be in — use `-count=1` when a change to
 `internal/tutor` or `internal/tour` needs to reach them.
 
-On macOS the tests also replay [the book](docs/book/README.md): every
-recorded output in `docs/book` is compared with what grsh prints now
+On macOS the tests also replay [the book](docs/book/README.md) and this page:
+every recorded output is compared with what grsh prints now
 (`go test ./internal/repl -run TestBook`). The header of
 `internal/repl/book_test.go` says how a block's fence decides what is run.
 
