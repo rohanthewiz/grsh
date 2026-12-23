@@ -191,9 +191,23 @@ no teapots
 and still running
 ```
 
-Be careful with `&&` here. If the left side of `a && b` fails, the whole line
-has failed, and under `errexit` that ends the script. (Bash makes an
-exception for this. grsh doesn't.) Use an `if` when you mean *if*.
+The left side of an `&&` is safe too. In `a && b` you are asking whether `a`
+worked, and "no" is a fair answer. Only the last command in such a chain can
+end the script.
+
+```grsh
+errexit(true)
+
+grep -q teapot access.log && echo "found a teapot"
+echo "still running"
+true && false
+echo "never reached"
+```
+```text
+still running
+```
+
+Bash's `set -e` follows the same rule.
 
 ## Cleaning up
 

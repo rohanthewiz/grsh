@@ -315,10 +315,28 @@ A failing command prints its own stderr and sets the status; the script
 - nonzero exit → that status
 
 `errexit(true)` enables `set -e` behavior: any failing statement-position
-command silently ends the script with that command's status. Read the
-last status from Go with `status()` (int) or `ok()` (bool). In a shell
-word, `$?` expands to the same number, `$$` to the shell's pid and `$!`
-to the pid of the most recent background job — they used to print
+command silently ends the script with that command's status. As in bash,
+a command that `&&` or `||` follows is exempt, because the script is
+already looking at its status. Only the last command of such a chain can
+end the script:
+
+| Under `errexit(true)` | |
+|---|---|
+| `grep -q x f && echo found` | goes on when `grep` fails |
+| `true && false` | ends the script: the last command failed |
+| `make \|\| echo "no build"` | goes on |
+| `false; echo x` | ends at `false`; `;` separates statements |
+
+The exemption covers everything the command runs, so a failure inside
+`lib.grsh` does not end the script at `source lib.grsh || echo "no lib"`
+(bash 5 agrees; the 3.2 that macOS ships does not). A command that fails
+in a capture does not end the script either: `out, err := $(cmd)` hands
+you the failure instead. A file sourced inside a capture is the exception,
+and its own failing statements still do.
+
+Read the last status from Go with `status()` (int) or `ok()` (bool). In a
+shell word, `$?` expands to the same number, `$$` to the shell's pid and
+`$!` to the pid of the most recent background job — they used to print
 literally, which answered `echo $?` with `$?`.
 
 `status()`, `ok()` and `$?` always read the last **shell command's**

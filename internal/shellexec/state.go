@@ -81,6 +81,15 @@ type State struct {
 	// sourceDepth is how many `source`s are running, one inside another.
 	sourceDepth int
 
+	// errExitOff is above zero while a command runs whose status an && or ||
+	// will look at (runTested). Such a command can hold statements of its
+	// own, in a sourced file or in a func called from {expr}, and errexit
+	// must leave those alone too, or `source lib.grsh || echo "no lib"` would
+	// end the script before its fallback ran. A count and not a flag, since
+	// a sourced file can have chains of its own. bash 5, zsh and ksh do the
+	// same; bash 3.2 and dash forget the exemption inside `source`.
+	errExitOff int
+
 	// CaptureErr is where $() substitution stderr goes; nil falls back
 	// to the process stderr. The runner points it at the session's
 	// stderr so an embedded host never gets stray writes to the real
@@ -107,6 +116,13 @@ type State struct {
 
 func NewState() *State {
 	return &State{Aliases: map[string]string{}, Jobs: NewJobTable()}
+}
+
+// errExitActive reports whether a failing statement should end the script
+// now. Never at an interactive prompt, where one failed command would close
+// the whole shell.
+func (st *State) errExitActive() bool {
+	return st.ErrExit && !st.Interactive && st.errExitOff == 0
 }
 
 // setForegroundPgid records (or with 0, clears) the process group of

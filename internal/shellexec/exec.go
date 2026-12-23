@@ -20,7 +20,34 @@ import (
 // User-level failures (command not found, bad redirect) print to stderr and
 // surface as a nonzero status, like bash; the error return is reserved for
 // exit requests (ExitErr) and internal failures.
+//
+// Run ignores errexit. Its callers ($() captures and the sh() builtin) hand
+// the failure to the script as a value, so the script gets to decide.
+// Statements go through RunStmt.
 func Run(st *State, list *shellparse.CmdList, ev WordEvaluator, stdio Stdio) (int, error) {
+	return runList(st, list, ev, stdio, false)
+}
+
+// RunStmt is Run for a command list in statement position, where errexit
+// applies: a failure that bash's `set -e` would act on ends the list at once
+// and comes back as ExitErr with the failing status.
+//
+// The test is made here, after each item, and not by the caller on the final
+// status. A final status cannot say which command failed, and both answers it
+// gave were wrong (N-070):
+//
+//	list               final status   bash              testing the final status
+//	false && echo x    1              goes on: tested   ended the script
+//	false; echo x      0              stops at false    went on to echo
+//
+// See runAndOr for which failures count, and State.errExitOff for how the
+// exemption reaches into a sourced file.
+func RunStmt(st *State, list *shellparse.CmdList, ev WordEvaluator, stdio Stdio) (int, error) {
+	return runList(st, list, ev, stdio, true)
+}
+
+// runList is the loop behind Run and RunStmt; stmt says errexit applies.
+func runList(st *State, list *shellparse.CmdList, ev WordEvaluator, stdio Stdio, stmt bool) (int, error) {
 	status := 0
 	for _, ao := range list.Items {
 		// An interrupt abandons the rest of the list: `sleep 5; sleep 5`
@@ -31,15 +58,23 @@ func Run(st *State, list *shellparse.CmdList, ev WordEvaluator, stdio Stdio) (in
 			return 128 + int(syscall.SIGINT), ErrInterrupted
 		}
 		var err error
+		tested := false
 		if ao.Background {
+			// The status is the launch's, not the job's: a job that fails
+			// later never trips errexit (bash agrees), a refused launch does.
 			status, err = launchJob(st, ao, ev, stdio)
 		} else {
-			status, err = runAndOr(st, ao, ev, stdio)
+			status, tested, err = runAndOr(st, ao, ev, stdio)
 		}
 		if err != nil {
 			return status, err
 		}
 		st.SetStatus(status)
+		// ErrExit is read after the item has run, not once per list: an
+		// item can switch it on (`source strict.grsh; false`).
+		if stmt && status != 0 && !tested && st.errExitActive() {
+			return status, ExitErr{Code: status}
+		}
 	}
 	return status, nil
 }
@@ -64,17 +99,40 @@ func Capture(st *State, list *shellparse.CmdList, ev WordEvaluator) (string, int
 	return strings.TrimRight(buf.String(), "\n"), status, err
 }
 
-func runAndOr(st *State, ao *shellparse.AndOr, ev WordEvaluator, stdio Stdio) (int, error) {
-	status, err := runPipeline(st, ao.Pipes[0], ev, stdio)
+// runAndOr runs a chain of pipelines joined by && and ||. Its status is that
+// of the last pipeline that ran.
+//
+// tested reports that this was not the chain's final pipeline, which is
+// bash's rule for what errexit ignores. An && or || after a command means the
+// script is looking at its status, so a failure there is an answer, not an
+// accident. Only the final pipeline has nobody looking:
+//
+//	a && b          a fails: tested       b fails: trips errexit
+//	a || b          a fails: b runs       b fails: trips errexit
+//	a && b || c     a or b fails: c runs  c fails: trips errexit
+//	a || b && c     b fails: tested       c fails: trips errexit
+//
+// It is about position and not about && itself: `true && false` still trips.
+func runAndOr(st *State, ao *shellparse.AndOr, ev WordEvaluator, stdio Stdio) (status int, tested bool, err error) {
+	// ran is the index of the last pipeline that ran, the one status is from.
+	ran, final := 0, len(ao.Pipes)-1
+	run := func(i int) (int, error) {
+		if i < final {
+			return runTested(st, ao.Pipes[i], ev, stdio)
+		}
+		return runPipeline(st, ao.Pipes[i], ev, stdio)
+	}
+
+	status, err = run(0)
 	if err != nil {
-		return status, err
+		return status, false, err
 	}
 	for i, op := range ao.Ops {
 		st.SetStatus(status)
 		// Same rule inside a chain: after Ctrl+C, `a || b` must not run b
 		// as the "fallback" for a command the user cancelled.
 		if st.TakeInterrupt() {
-			return 128 + int(syscall.SIGINT), ErrInterrupted
+			return 128 + int(syscall.SIGINT), false, ErrInterrupted
 		}
 		if op == shellparse.AndOp && status != 0 {
 			continue
@@ -82,12 +140,23 @@ func runAndOr(st *State, ao *shellparse.AndOr, ev WordEvaluator, stdio Stdio) (i
 		if op == shellparse.OrOp && status == 0 {
 			continue
 		}
-		status, err = runPipeline(st, ao.Pipes[i+1], ev, stdio)
+		ran = i + 1
+		status, err = run(ran)
 		if err != nil {
-			return status, err
+			return status, false, err
 		}
 	}
-	return status, nil
+	return status, ran < final, nil
+}
+
+// runTested runs a pipeline whose status an && or || is about to look at, with
+// errexit off for everything inside it. The restore is deferred because a
+// panic in Go code called from here is recovered further up, in a session
+// that may live on; a count left raised would disable errexit for good.
+func runTested(st *State, pl *shellparse.Pipeline, ev WordEvaluator, stdio Stdio) (int, error) {
+	st.errExitOff++
+	defer func() { st.errExitOff-- }()
+	return runPipeline(st, pl, ev, stdio)
 }
 
 func runPipeline(st *State, pl *shellparse.Pipeline, ev WordEvaluator, stdio Stdio) (int, error) {

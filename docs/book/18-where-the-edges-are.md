@@ -54,9 +54,6 @@ steps, or put it in a script of its own.
 Collect the lines in a slice and use `printf '%s\n' {rows} | sort`, or put the
 function in a script of its own and pipe that.
 
-**Under `errexit`, `a && b` ends the script when `a` fails.** In bash it
-doesn't.
-
 ## Using grsh from a Go program
 
 Now and then you will want this the other way round, with a shell inside a Go

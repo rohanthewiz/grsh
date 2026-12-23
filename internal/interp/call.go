@@ -27,18 +27,15 @@ func (in *Interp) runShellStmt(env *Env, call *ast.CallExpr) (control, error) {
 	if err != nil {
 		return control{}, err
 	}
-	status, err := shellexec.Run(in.sh, list, &wordEval{in: in, env: env, node: call}, in.stdio)
-	if err != nil {
-		return control{}, err // ExitErr and internal errors pass through
-	}
-	// bash `set -e` semantics: exit silently with the failing status —
-	// but never at an interactive prompt, where exiting the whole shell
-	// on one failed command would be hostile (bash agrees: interactive
-	// `set -e` does not kill the session).
-	if in.sh.ErrExit && status != 0 && !in.sh.Interactive {
-		return control{}, shellexec.ExitErr{Code: status}
-	}
-	return control{}, nil
+	// RunStmt applies errexit itself and reports it as an ExitErr, the same
+	// as an `exit` in the list. The status alone is not enough to decide
+	// here: it does not say whether an && or || had already looked at the
+	// failure, or whether an earlier command of `a; b` failed.
+	//
+	// The status needs no handling when err is nil: the shell state has it,
+	// for status(), ok() and $?.
+	_, err = shellexec.RunStmt(in.sh, list, &wordEval{in: in, env: env, node: call}, in.stdio)
+	return control{}, err // nil, ExitErr or an internal error
 }
 
 // evalCapture runs $(...): buffered stdout, trailing newlines trimmed.
