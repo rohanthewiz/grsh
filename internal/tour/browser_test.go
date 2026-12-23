@@ -46,6 +46,7 @@ import (
 	"runtime"
 	"sort"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -289,6 +290,9 @@ func newChrome(t *testing.T) *browser {
 	}
 	cmd := exec.Command(exe, append(args, "about:blank")...)
 	cmd.ExtraFiles = []*os.File{inR, outW}
+	// A group of its own, for the cleanup below to end. If the test process
+	// dies without cleaning up, Chrome still goes: its pipe has closed.
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	if testing.Verbose() {
 		cmd.Stderr = os.Stderr
 	}
@@ -300,8 +304,17 @@ func newChrome(t *testing.T) *browser {
 
 	b := &browser{cmd: cmd, in: inW, out: bufio.NewReaderSize(outR, 1<<20)}
 	t.Cleanup(func() {
-		_ = cmd.Process.Kill()
+		// Chrome is about nine processes, and all of them write to the
+		// profile, which TempDir removes right after this. Killing only the
+		// first left the rest running for up to a second, and the removal
+		// failed when one of them made a file in the middle of it (N-088).
+		// So end the group, and wait until nobody is left in it.
+		group := -cmd.Process.Pid
+		_ = syscall.Kill(group, syscall.SIGKILL)
 		_, _ = cmd.Process.Wait()
+		for end := time.Now().Add(5 * time.Second); syscall.Kill(group, 0) == nil && time.Now().Before(end); {
+			time.Sleep(5 * time.Millisecond)
+		}
 		inW.Close()
 		outR.Close()
 	})

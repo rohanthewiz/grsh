@@ -66,13 +66,7 @@ Earlier closures live in the session docs.
 Items whose remaining work is purely testing — run, measure, or write or
 repair a test. No product change is planned unless the check finds one.
 
-- **N-088** · raised `2026-1223-1458-n083-n084-n087-readme-replay-and-sourced-files` · value low
-  **TestTourInABrowser can fail while cleaning up.** Once, with other
-  packages' tests running, it ended in `TempDir RemoveAll cleanup: ...
-  Default: directory not empty`. The test had passed: Chrome's helper
-  processes were still writing the profile after the browser was killed.
-  15 runs, three at a time, did not repeat it. newChrome's cleanup should
-  end the helpers too, or retry the removal.
+None.
 
 ## Roadmap
 
@@ -170,6 +164,15 @@ Wanted, but not next.
 ## Closed
 
 Newest first. Earlier closures live in the session docs.
+
+- **N-088** · raised `2026-1223-1458-n083-n084-n087-readme-replay-and-sourced-files` · closed 2026-12-23, `2026-1223-1520-n081-n088-picture-and-chrome-cleanup`
+  **TestTourInABrowser waits for all of Chrome to end.** Its cleanup killed
+  the main process only. The helpers write to the profile too, and measured
+  here they outlived it by up to 0.8 s, once by more than 10 s, so removing
+  the profile could fail. Chrome now runs in a process group, which the
+  cleanup kills and waits for (0.1 s at most when measured). The failure was
+  seen once and never repeated on demand, so the evidence is the
+  measurement and 12 clean runs, not a failure made to go away.
 
 - **N-081** · raised `2026-1222-1505-the-readme-as-a-front-door` · closed 2026-12-23, `2026-1223-1520-n081-n088-picture-and-chrome-cleanup`
   **The README's picture shows `?name`.** docs/images/prompt.svg gained
