@@ -36,30 +36,16 @@ Earlier closures live in the session docs.
 
 ## Open
 
-- **N-085** · raised `2026-1223-1435-n082-the-prompt-keeps-typed-keys` · value low
-  **[rel] A cursor answer split over two reads stops the prompt.** The
-  editor's `GetCursorPos` looks for `ESC[row;colR` inside one read. When the
-  answer comes as `ESC[1;` and then `1R`, neither half matches, both are kept
-  as typed keys, and it goes on waiting for an answer that has already come.
-  Keys typed after that did nothing. Reproduced on a pty with v1.3.0 and with
-  the commit go.mod pins; not seen in use, where a slow ssh link is the
-  likely place. The fix is to match against what has been read so far, not
-  against the last read. Upstream master is still the commit pinned here
-  (checked 2026-12-23), with no pull request for it.
-  **The user's call, for N-086 too: where does the fix go?** A pull request
-  to reeflective/readline is the least to keep up, and waits for its
-  maintainer. A public fork under its own module path works with `go install
-  ...@latest`, and has to be kept in step. A copy under `internal/` needs
-  nobody, and puts the editor in this repo. Suggested: the pull request.
-
 - **N-086** · raised `2026-1223-1435-n082-the-prompt-keeps-typed-keys` · value low
   **[rel] Commands that read one more key drop the keys behind it.** The
   editor's `ReadKey` returns the first key of its read and discards the
   rest, and does not look at keys already queued. After Ctrl+V, `abcd` in
   one read keeps only the `a`; Ctrl+V and `abcd` in one read leave it waiting
-  for a key it has been sent. Both reproduced on a pty with the commit go.mod
-  pins. The vi commands that take a character (`f`, `t`, `r`) call the same
-  function and were not run. Where the fix goes is the question in N-085.
+  for a key it has been sent. Both reproduced on a pty with the upstream
+  commit that `internal/readline` is a copy of. The vi commands that take a
+  character (`f`, `t`, `r`) call the same function and were not run. The fix
+  goes in that copy (the user's call, N-085):
+  `internal/readline/internal/core/keys.go`.
 
 ## Validate
 
@@ -89,7 +75,8 @@ Wanted, but not next.
   One blocking `ESC[6n` cursor probe per keystroke: interactive latency
   over ssh has a floor of one round trip per character. Upstream has a pull
   request open that probes only when the prompt may have moved
-  (reeflective/readline #127), so this may come with a version bump.
+  (reeflective/readline #127). The editor is a copy in `internal/readline`
+  since N-085, so it would have to be ported; the README there says how.
 
 - **N-037** · raised `2026-1118-1515-audit-reliability-performance-usability` · value low
   Process substitution `<(...)` and here-strings `<<<`. Both fail with
@@ -164,6 +151,16 @@ Wanted, but not next.
 ## Closed
 
 Newest first. Earlier closures live in the session docs.
+
+- **N-085** · raised `2026-1223-1435-n082-the-prompt-keeps-typed-keys` · closed 2026-12-23, `2026-1223-1644-n085-the-editor-moves-in-and-split-answers`
+  **A cursor answer split over two reads no longer stops the prompt.**
+  `GetCursorPos` holds back the end of a read that could be the start of an
+  answer and matches it with the next one. Where the fix goes, for N-086 too,
+  was decided by the user: a copy of the editor in this repo, not a pull
+  request or a public fork. `internal/readline` is upstream at `60a4fa9` with
+  its tests, and its README lists what differs.
+  TestGetCursorPosAnswerSplitAcrossReads cuts the answer at every place, and
+  TestReefSplitProbeAnswerEndToEnd does it at a real prompt.
 
 - **N-088** · raised `2026-1223-1458-n083-n084-n087-readme-replay-and-sourced-files` · closed 2026-12-23, `2026-1223-1502-n081-n088-picture-and-chrome-cleanup`
   **TestTourInABrowser waits for all of Chrome to end.** Its cleanup killed
