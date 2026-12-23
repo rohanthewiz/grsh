@@ -36,13 +36,6 @@ Earlier closures live in the session docs.
 
 ## Open
 
-- **N-081** · raised `2026-1222-1505-the-readme-as-a-front-door` · value low
-  **[ux] The README's picture leaves `?name` out.** The highlighter used to
-  paint `?name` red, as a command that does not exist, so
-  docs/images/prompt.svg was drawn without it. That is fixed (19b997f):
-  `?name` is green when the variable exists and red when it does not. Only
-  the picture is left.
-
 - **N-085** · raised `2026-1223-1435-n082-the-prompt-keeps-typed-keys` · value low
   **[rel] A cursor answer split over two reads stops the prompt.** The
   editor's `GetCursorPos` looks for `ESC[row;colR` inside one read. When the
@@ -177,6 +170,14 @@ Wanted, but not next.
 ## Closed
 
 Newest first. Earlier closures live in the session docs.
+
+- **N-081** · raised `2026-1222-1505-the-readme-as-a-front-door` · closed 2026-12-23, `2026-1223-1520-n081-n088-picture-and-chrome-cleanup`
+  **The README's picture shows `?name`.** docs/images/prompt.svg gained
+  `photos := glob("photos/*")` and `?photos`, in green, with its output, and
+  the loop after it ranges over `photos`. It is seven lines taller. The text
+  and colours were compared with a session recorded on a pty, and the
+  picture was looked at in a headless browser. The highlighter's part was
+  fixed in 19b997f.
 
 - **N-087** · raised `2026-1223-1458-n083-n084-n087-readme-replay-and-sourced-files` · closed 2026-12-23, `2026-1223-1458-n083-n084-n087-readme-replay-and-sourced-files`
   **A sourced file prints where its `source` does.** `source f > out.txt`

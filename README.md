@@ -37,7 +37,7 @@ command's output into Go, and **`{...}`** puts a Go value into a command.
 
 ## See it at the prompt
 
-![A grsh session. Commands are coloured green when they exist and red when they don't, Go is highlighted as Go, a loop spans three lines, and a half-typed strings.ReplaceAll call shows a grey suggestion after the cursor and its signature on the line below.](docs/images/prompt.svg)
+![A grsh session. Commands are coloured green when they exist and red when they don't, Go is highlighted as Go, ?photos lays out what a variable holds, a loop spans three lines, and a half-typed strings.ReplaceAll call shows a grey suggestion after the cursor and its signature on the line below.](docs/images/prompt.svg)
 
 ## Get started
 
