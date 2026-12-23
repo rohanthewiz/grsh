@@ -87,6 +87,10 @@ type ptyShell struct {
 	// withProbe holds keys that go out glued to the front of the next DSR
 	// answers, one rune per answer (see typeWithProbes). Guarded by writeMu.
 	withProbe []rune
+	// splitProbe cuts every DSR answer in two and pauses between the halves,
+	// as a slow link can. It counts the answers sent that way, and 0 leaves
+	// answers whole (see TestReefSplitProbeAnswerEndToEnd). Guarded by writeMu.
+	splitProbe int
 }
 
 func startShell(t *testing.T, env ...string) *ptyShell {
@@ -159,6 +163,17 @@ func startShellArgs(t *testing.T, args []string, env ...string) *ptyShell {
 					var key string
 					if len(p.withProbe) > 0 {
 						key, p.withProbe = string(p.withProbe[0]), p.withProbe[1:]
+					}
+					if p.splitProbe > 0 {
+						// The pause is what makes the shell see two reads. The
+						// cut moves along the answer from one to the next.
+						const answer = "\x1b[1;1R"
+						cut := 1 + p.splitProbe%(len(answer)-1)
+						p.splitProbe++
+						_, _ = master.WriteString(key + answer[:cut])
+						time.Sleep(5 * time.Millisecond)
+						_, _ = master.WriteString(answer[cut:])
+						continue
 					}
 					_, _ = master.WriteString(key + "\x1b[1;1R")
 				}
@@ -366,6 +381,46 @@ func TestReefProbeKeepsTypedKeysEndToEnd(t *testing.T) {
 	p.writeMu.Unlock()
 	if left != "" {
 		t.Errorf("keys never sent, the shell stopped probing: %q", left)
+	}
+}
+
+// TestReefSplitProbeAnswerEndToEnd is N-085: an answer to the cursor probe that
+// arrived over two reads matched in neither, so the editor queued both halves
+// as typed keys and waited for good for an answer it had already been sent.
+//
+//	terminal writes   ESC[1;   (pause)   1R      two read()s, half in each
+//	before            both queued as keys, the prompt stops
+//	since             the first half is held and matched with the second
+//
+// The fix is GetCursorPos in internal/readline. Its own test pins every cut and
+// what stays queued; this one says that the real prompt goes on.
+func TestReefSplitProbeAnswerEndToEnd(t *testing.T) {
+	if testing.Short() {
+		t.Skip("builds a binary and drives a pty")
+	}
+	inputrc := filepath.Join(t.TempDir(), "inputrc")
+	if err := os.WriteFile(inputrc, nil, 0o644); err != nil {
+		t.Fatalf("write inputrc: %v", err)
+	}
+	p := startShell(t, "INPUTRC="+inputrc)
+	p.waitFor("Ctrl+D to quit")
+	p.waitFor("grsh ")
+
+	p.writeMu.Lock()
+	p.splitProbe = 1
+	p.writeMu.Unlock()
+
+	// One key per split answer, so that every repaint of the line meets one.
+	p.typeWithProbes("printf 'pro%s\\n' mpt-alive\r")
+	p.waitFor("prompt-alive")
+
+	// The shell has to have probed at least once per cut for this to mean
+	// anything.
+	p.writeMu.Lock()
+	sent := p.splitProbe - 1
+	p.writeMu.Unlock()
+	if sent < 5 {
+		t.Errorf("only %d split answers were sent, want one for each cut", sent)
 	}
 }
 

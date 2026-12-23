@@ -17,6 +17,9 @@ Apache 2.0 ([LICENSE](LICENSE)), and MIT for `inputrc/`
 
 - Import paths, `github.com/reeflective/readline` to
   `github.com/rohanthewiz/grsh/internal/readline`.
+- `GetCursorPos` matches a cursor answer that arrives over two reads (N-085).
+  An answer that another goroutine's `Shell.Printf` asked for is still looked
+  for one read at a time, in `readInputFiltered`; grsh does not call it.
 - Left out: upstream's README, go.mod, go.sum, `.gitignore`, `.golangci.yml` and
   `.github/`.
 

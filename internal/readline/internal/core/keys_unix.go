@@ -8,12 +8,16 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"regexp"
 	"strconv"
 
 	"golang.org/x/sys/unix"
 
 	"github.com/rohanthewiz/grsh/internal/readline/internal/term"
 )
+
+// rxPartialCursorPos matches input that ends partway through a cursor answer.
+var rxPartialCursorPos = regexp.MustCompile(`\x1b(\[([0-9]+(;[0-9]*)?)?)?$`)
 
 // GetCursorPos returns the current cursor position in the terminal.
 // It is safe to call this function even if the shell is reading input.
@@ -22,7 +26,19 @@ func (k *Keys) GetCursorPos() (x, y int) {
 		return -1, -1
 	}
 
+	// The end of the input read so far, when it could be the start of a cursor
+	// answer. The terminal writes its answer in one piece, but nothing makes it
+	// arrive in one: ssh, or a full tty buffer, can split it over two reads.
+	// Held back here, it is matched again together with what the next read
+	// brings. An answer is on its way, so a real escape key is not held long.
+	var partial []byte
+
 	disable := func() (int, int) {
+		// No answer will complete it, so it was user input after all.
+		k.mutex.Lock()
+		k.buf = append(k.buf, partial...)
+		k.mutex.Unlock()
+
 		os.Stderr.WriteString("\r\ngetCursorPos() not supported by terminal emulator, disabling....\r\n")
 		return -1, -1
 	}
@@ -67,7 +83,15 @@ func (k *Keys) GetCursorPos() (x, y int) {
 		// user input. A single read can contain both — a line typed while
 		// the query was in flight coalesces with the response in the tty
 		// buffer — so the remainder must be preserved, not dropped.
-		cursorSeq, remain := k.extractCursorPos(cursor)
+		cursorSeq, remain := k.extractCursorPos(append(partial, cursor...))
+		partial = nil
+
+		// No answer in there, but maybe the start of one: don't queue that yet.
+		if len(cursorSeq) == 0 {
+			if start := rxPartialCursorPos.FindIndex(remain); start != nil {
+				remain, partial = remain[:start[0]], remain[start[0]:]
+			}
+		}
 
 		if len(remain) > 0 {
 			k.mutex.RLock()
