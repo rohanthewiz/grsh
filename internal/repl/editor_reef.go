@@ -1,6 +1,7 @@
 package repl
 
-// reeflective/readline adapter — the default editor.
+// reeflective/readline adapter — the default editor. The library itself is
+// the copy in internal/readline; its README says why, and what differs.
 //
 // Why a second editor exists at all: chzyer's RuneBuffer owns its cursor
 // math in a way that makes ANSI escapes inside the line buffer impossible
@@ -33,8 +34,8 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	reef "github.com/reeflective/readline"
-	"github.com/reeflective/readline/inputrc"
+	reef "github.com/rohanthewiz/grsh/internal/readline"
+	"github.com/rohanthewiz/grsh/internal/readline/inputrc"
 	"github.com/rohanthewiz/grsh/internal/runner"
 	"golang.org/x/term"
 )

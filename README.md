@@ -314,4 +314,6 @@ grsh was inspired by [goshell](https://github.com/ahmedakef/goshell).
 
 ## License
 
-[MIT](LICENSE)
+[MIT](LICENSE). The line editor in `internal/readline` is a copy of
+[reeflective/readline](https://github.com/reeflective/readline), under
+[Apache 2.0](internal/readline/LICENSE).

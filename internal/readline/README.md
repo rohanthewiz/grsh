@@ -1,0 +1,34 @@
+# The line editor
+
+A copy of [reeflective/readline](https://github.com/reeflective/readline), taken
+at commit `60a4fa9ff0ac` (2026-09-30, after v1.3.0), with grsh's own fixes.
+
+It is a copy because grsh needs fixes that upstream has not released. A
+`replace` line in go.mod cannot point at a fork: `go install ...@latest`, which
+the README documents, refuses a module that has one.
+
+## Licenses
+
+Apache 2.0 ([LICENSE](LICENSE)), and MIT for `inputrc/`
+([inputrc/LICENSE](inputrc/LICENSE)). A file that differs from upstream says
+`Changed for grsh` on its first line.
+
+## What differs from upstream
+
+- Import paths, `github.com/reeflective/readline` to
+  `github.com/rohanthewiz/grsh/internal/readline`.
+- Left out: upstream's README, go.mod, go.sum, `.gitignore`, `.golangci.yml` and
+  `.github/`.
+
+## Taking a change from upstream
+
+Undo the mechanical edits on a copy of this directory, and what is left is a
+plain diff against an upstream checkout:
+
+```sh
+cp -R internal/readline /tmp/ours
+find /tmp/ours -name '*.go' -exec perl -0pi -e '
+  s|\A// Changed for grsh: [^\n]*\n\n||;
+  s|"github\.com/rohanthewiz/grsh/internal/readline|"github.com/reeflective/readline|g' {} +
+diff -r /path/to/upstream /tmp/ours
+```

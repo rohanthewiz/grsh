@@ -333,9 +333,9 @@ func TestReefEditorEndToEnd(t *testing.T) {
 //	v1.3.0            answer used, `l` discarded
 //	since             answer used, `l` queued as input
 //
-// The bug and its fix are both in reeflective/readline (GetCursorPos). The test
-// is here because the fix is upstream of any tagged release: go.mod pins a
-// commit, and moving that pin back to v1.3.0 must fail something in this repo.
+// The bug and its fix are both in the line editor (GetCursorPos), which is
+// internal/readline, a copy of reeflective/readline. Its own test calls the
+// probe alone; this one says that a line typed at the real prompt survives.
 //
 // The answers claim row 1, column 1, which is not where the prompt is, so the
 // screen is not worth asserting on. What was EVALUATED is, and it is the thing
