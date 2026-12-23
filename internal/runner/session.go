@@ -214,6 +214,10 @@ func (s *Session) Alias(name string) (string, bool) {
 // REPL's `?name` command).
 func (s *Session) Inspect(name string) (string, bool) { return s.in.Inspect(name) }
 
+// HasVar reports whether Inspect would find name, without the cost of
+// rendering its value. The highlighter colors `?name` by it.
+func (s *Session) HasVar(name string) bool { return s.in.HasVar(name) }
+
 // VarInfo is Inspect's data half — a top-level variable's displayed type
 // and its value as separate, unformatted strings. The tutor's `var`
 // verifier grades against these rather than against Inspect's rendered

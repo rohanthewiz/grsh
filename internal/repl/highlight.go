@@ -25,6 +25,10 @@ package repl
 //	       $variables, quoted strings, comments. {go-interpolations}
 //	       are skipped (left default) rather than guessed at.
 //	Blank  whole-line #/// comments dimmed.
+//
+// The prompt's own commands (`?name`, `session save`) come before all of
+// that. The classifier has no Kind for them, since they never reach
+// evaluation, so render asks the loop's parser first (see promptLine).
 
 import (
 	"go/scanner"
@@ -89,6 +93,12 @@ func (h *highlighter) highlightSrc(src string) string {
 // the chunk map somehow misses stays uncolored — plain text is always a
 // safe fallback.
 func (h *highlighter) render(src string) string {
+	// Same order as the loop: a prompt command is taken before the
+	// classifier's verdict on the line means anything.
+	if cmd, ok := parsePromptCommand(src); ok {
+		return h.promptLine(src, cmd)
+	}
+
 	lines := strings.Split(src, "\n")
 	out := make([]string, len(lines))
 	copy(out, lines)
@@ -124,6 +134,49 @@ func (h *highlighter) render(src string) string {
 		}
 	}
 	return strings.Join(out, "\n")
+}
+
+// promptLine colorizes a unit that parsePromptCommand recognized, by the
+// rule command words follow: green will run, red will not.
+//
+//	?name           one span, green when the variable exists. When it does
+//	                not, red is right: Enter answers "name is not defined".
+//	                So `?api` goes from red to green as it is typed, the way
+//	                a command name does.
+//	session save …  `session` is green, and the rest are its arguments.
+//
+// src is the raw buffer, so the blanks that the parser trimmed are put back
+// here: the visible text has to come out unchanged.
+func (h *highlighter) promptLine(src string, cmd promptCommand) string {
+	var b strings.Builder
+	body := strings.TrimSpace(src)
+	start := strings.Index(src, body)
+	b.WriteString(src[:start])
+
+	if cmd.save != nil {
+		const word = "session"
+		writeSpan(&b, hlKnown, word)
+		// Line by line because shellLine takes one physical line. A pasted
+		// unit can hold several, and saveSession gets all of them.
+		for i, line := range strings.Split(src[start+len(word):], "\n") {
+			if i > 0 {
+				b.WriteByte('\n')
+			}
+			painted, _ := h.shellLine(line, false)
+			b.WriteString(painted)
+		}
+		return b.String()
+	}
+
+	color := hlUnknown
+	if h.sess.HasVar(cmd.inspect) {
+		color = hlKnown
+	}
+	// writeColored, not writeSpan: the parser allows blanks after the `?`,
+	// and in a pasted buffer one of them can be a newline.
+	writeColored(&b, color, body)
+	b.WriteString(src[start+len(body):])
+	return b.String()
 }
 
 // highlightGo rewrites a Go fragment with token colors. Only tokens whose

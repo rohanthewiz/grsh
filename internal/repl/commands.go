@@ -10,36 +10,67 @@ import (
 	"github.com/rohanthewiz/grsh/internal/runner"
 )
 
-// replCommand intercepts prompt-only conveniences before Eval:
+// promptCommand is a parsed prompt-only command. Exactly one field is set.
+type promptCommand struct {
+	inspect string   // ?name: the variable to look up
+	save    []string // session save: its arguments, at least one
+}
+
+// parsePromptCommand recognizes the prompt-only conveniences:
 //
 //	?name                    inspect a Go variable (type + value)
 //	session save [N] file    write this session's input units (or the
 //	                         last N units) as a runnable script
 //
-// These are REPL affordances, not language: scripts never see them, and
-// they are not recorded into unit history. Returns true when handled.
-func replCommand(src string, sess *runner.Session, hist *historyStore, outW, errW io.Writer) bool {
+// It is separate from replCommand because two callers need the answer: the
+// loop, to run the command, and the highlighter, to color it. The classifier
+// knows neither form and calls both shell, so a highlighter that asked only
+// the classifier painted them red, as commands that do not exist (N-081).
+// One parser means the color cannot disagree with what Enter does.
+//
+// src is a whole input unit. `?x` inside a longer one (a block, a pipeline)
+// is an ordinary shell word, and is not matched here.
+func parsePromptCommand(src string) (cmd promptCommand, ok bool) {
 	t := strings.TrimSpace(src)
 
 	if rest, ok := strings.CutPrefix(t, "?"); ok {
 		name := strings.TrimSpace(rest)
-		if !isIdentName(name) {
-			return false // `? weird stuff` falls through to the shell
-		}
-		if s, ok := sess.Inspect(name); ok {
-			fmt.Fprintln(outW, s)
-		} else {
-			fmt.Fprintf(errW, "grsh: %s is not defined\n", name)
-		}
-		return true
+		// `? weird stuff` is not ours: it falls through to the shell.
+		return promptCommand{inspect: name}, isIdentName(name)
 	}
 
+	// The prefix test is for the highlighter, which asks on every keystroke:
+	// it keeps Fields from splitting a long buffer that cannot match.
+	if !strings.HasPrefix(t, "session") {
+		return promptCommand{}, false
+	}
 	fields := strings.Fields(t)
 	if len(fields) >= 3 && fields[0] == "session" && fields[1] == "save" {
-		saveSession(fields[2:], hist, outW, errW)
-		return true
+		return promptCommand{save: fields[2:]}, true
 	}
-	return false
+	return promptCommand{}, false
+}
+
+// replCommand intercepts the prompt-only conveniences (parsePromptCommand
+// lists them) before Eval.
+//
+// These are REPL affordances, not language: scripts never see them, and
+// they are not recorded into unit history. Returns true when handled.
+func replCommand(src string, sess *runner.Session, hist *historyStore, outW, errW io.Writer) bool {
+	cmd, ok := parsePromptCommand(src)
+	switch {
+	case !ok:
+		return false
+	case cmd.save != nil:
+		saveSession(cmd.save, hist, outW, errW)
+	default:
+		if s, ok := sess.Inspect(cmd.inspect); ok {
+			fmt.Fprintln(outW, s)
+		} else {
+			fmt.Fprintf(errW, "grsh: %s is not defined\n", cmd.inspect)
+		}
+	}
+	return true
 }
 
 // saveSession writes history units as a runnable grsh script. Interactive

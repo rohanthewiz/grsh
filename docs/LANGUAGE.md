@@ -819,7 +819,8 @@ shell sees 40
   command word green if it resolves (builtin, `$PATH`, alias, explicit
   path) and red if it doesn't, plus flags, `$variables`, quoted
   strings, and comments. `{go interpolations}` inside shell lines stay
-  plain. Disabled under `NO_COLOR`, `TERM=dumb`, or a non-terminal.
+  plain. `?name` is green if the variable exists and red if it doesn't.
+  Disabled under `NO_COLOR`, `TERM=dumb`, or a non-terminal.
 - **Ghost text** — fish-style inline autosuggestion: the most recent
   unit in `~/.grsh_units` that starts with what you've typed is shown
   dimmed after the cursor. `→` or `Ctrl+F` (at the end of the line)

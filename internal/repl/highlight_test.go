@@ -59,6 +59,13 @@ func TestHighlightPreservesText(t *testing.T) {
 		"x := f($(okcmd 'a' é//b),\n  $(okcmd",
 		"x := $(",
 		"x := $()",
+		"?",
+		"  ?nope  ",
+		"? nope",
+		"?\nnope\n",
+		"?nope and more",
+		"  session save 3 'my file.grsh' ",
+		"session save a.grsh\nokcmd \"x\ny\"\n",
 	}
 	for _, src := range corpus {
 		if got := stripSGR(h.render(src)); got != src {
@@ -170,6 +177,53 @@ func TestHighlightShellCommands(t *testing.T) {
 	got = h.render("okcmd {strings.ToUpper(\"x | y\")}")
 	if !strings.Contains(got, "{strings.ToUpper(\"x | y\")}") {
 		t.Errorf("interpolation must pass through untouched: %q", got)
+	}
+}
+
+// TestHighlightPromptCommands: `?name` and `session save` run, so they are
+// not painted as commands that do not exist (N-081). Red stays for the forms
+// that fail when Enter is pressed.
+func TestHighlightPromptCommands(t *testing.T) {
+	h, sess := newTestHighlighter(t)
+	if err := sess.Eval("api := 1\nvar none error"); err != nil {
+		t.Fatal(err)
+	}
+	green := func(s string) string { return hlKnown + s + hlReset }
+	red := func(s string) string { return hlUnknown + s + hlReset }
+
+	for _, tc := range []struct{ src, want string }{
+		{"?api", green("?api")},
+		{"  ?api ", "  " + green("?api") + " "},
+		{"? api", green("? api")},
+		{"?\napi", green("?") + "\n" + green("api")}, // no color crosses a newline
+		{"?none", green("?none")},                    // nil is a value to look at
+		{"?ap", red("?ap")},                          // on the way to ?api
+		{"?fmt", red("?fmt")},                        // a package, not a variable
+
+		// Not the inspector: these go to the shell, which finds no command.
+		{"?", red("?")},
+		{"?api x", red("?api") + " x"},
+		{"okcmd | ?api", green("okcmd") + " | " + red("?api")},
+		{"if true {\n?api", hlKeyword + "if" + hlReset + " true {\n" + red("?api")},
+		// An argument that starts with ? is a glob, and stays plain.
+		{"okcmd ?api", green("okcmd") + " ?api"},
+
+		{"session save a.grsh", green("session") + " save a.grsh"},
+		{" session save 3 'a b'", " " + green("session") + " save 3 " + hlString + "'a b'" + hlReset},
+		{"session save", red("session") + " save"}, // no file: not handled
+		{"sessions save a", red("sessions") + " save a"},
+	} {
+		if got := h.render(tc.src); got != tc.want {
+			t.Errorf("render(%q)\n got %q\nwant %q", tc.src, got, tc.want)
+		}
+	}
+
+	// The name is looked up when painting, so a new variable turns it green.
+	if err := sess.Eval("ap := 2"); err != nil {
+		t.Fatal(err)
+	}
+	if got := h.render("?ap"); got != green("?ap") {
+		t.Errorf("after declaring ap: %q", got)
 	}
 }
 

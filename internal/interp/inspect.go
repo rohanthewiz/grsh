@@ -55,6 +55,15 @@ func (in *Interp) Inspect(name string) (string, bool) {
 	return inspectValue(name, v), true
 }
 
+// HasVar reports whether Inspect(name) would find a binding, without
+// rendering it. The REPL asks on every keystroke to color `?name`, and
+// Inspect is too dear for that: it sorts every key of a map to print the
+// first twenty.
+func (in *Interp) HasVar(name string) bool {
+	_, ok := in.globals.Get(name)
+	return ok
+}
+
 // InspectParts is Inspect's data half: a variable's displayed type and
 // its value as two plain strings, with none of the "name: " framing,
 // quoting, or width capping the human-facing rendering applies.
