@@ -50,8 +50,14 @@ Earlier closures live in the session docs.
   as typed keys, and it goes on waiting for an answer that has already come.
   Keys typed after that did nothing. Reproduced on a pty with v1.3.0 and with
   the commit go.mod pins; not seen in use, where a slow ssh link is the
-  likely place. Upstream has it still. The fix is to match against what has
-  been read so far, not against the last read.
+  likely place. The fix is to match against what has been read so far, not
+  against the last read. Upstream master is still the commit pinned here
+  (checked 2026-12-23), with no pull request for it.
+  **The user's call, for N-086 too: where does the fix go?** A pull request
+  to reeflective/readline is the least to keep up, and waits for its
+  maintainer. A public fork under its own module path works with `go install
+  ...@latest`, and has to be kept in step. A copy under `internal/` needs
+  nobody, and puts the editor in this repo. Suggested: the pull request.
 
 - **N-086** · raised `2026-1223-1435-n082-the-prompt-keeps-typed-keys` · value low
   **[rel] Commands that read one more key drop the keys behind it.** The
@@ -60,14 +66,14 @@ Earlier closures live in the session docs.
   one read keeps only the `a`; Ctrl+V and `abcd` in one read leave it waiting
   for a key it has been sent. Both reproduced on a pty with the commit go.mod
   pins. The vi commands that take a character (`f`, `t`, `r`) call the same
-  function and were not run. The fix is upstream or in a fork.
+  function and were not run. Where the fix goes is the question in N-085.
 
 ## Validate
 
 Items whose remaining work is purely testing — run, measure, or write or
 repair a test. No product change is planned unless the check finds one.
 
-- **N-088** · raised `2026-1223-1449-n083-n084-n081-readme-replayed` · value low
+- **N-088** · raised `2026-1223-1458-n083-n084-n087-readme-replay-and-sourced-files` · value low
   **TestTourInABrowser can fail while cleaning up.** Once, with other
   packages' tests running, it ended in `TempDir RemoveAll cleanup: ...
   Default: directory not empty`. The test had passed: Chrome's helper
@@ -172,7 +178,7 @@ Wanted, but not next.
 
 Newest first. Earlier closures live in the session docs.
 
-- **N-087** · raised `2026-1223-1449-n083-n084-n081-readme-replayed` · closed 2026-12-23, `2026-1223-1449-n083-n084-n081-readme-replayed`
+- **N-087** · raised `2026-1223-1458-n083-n084-n087-readme-replay-and-sourced-files` · closed 2026-12-23, `2026-1223-1458-n083-n084-n087-readme-replay-and-sourced-files`
   **A sourced file prints where its `source` does.** `source f > out.txt`
   made an empty file and `x := $(source f)` an empty string, with f's
   output on the terminal. The session's streams had three copies
@@ -185,7 +191,7 @@ Newest first. Earlier closures live in the session docs.
   TestSourcedFileStreams and against bash. An embedded session's captures
   still read EOF, even under `source f < in.txt`, to keep off the host's stdin.
 
-- **N-084** · raised `2026-1223-1058-n070-errexit-follows-bash` · closed 2026-12-23, `2026-1223-1449-n083-n084-n081-readme-replayed`
+- **N-084** · raised `2026-1223-1058-n070-errexit-follows-bash` · closed 2026-12-23, `2026-1223-1458-n083-n084-n087-readme-replay-and-sourced-files`
   **A file sourced in a capture no longer ends the script.** `Run`, which
   captures and `sh()` go through, holds errexit off for everything inside
   it, as `runTested` does for `&&` and `||`. So `x, err := $(source f)`
@@ -195,7 +201,7 @@ Newest first. Earlier closures live in the session docs.
   one of them that errexit is back on after the capture. The exception is
   out of LANGUAGE.md. Found N-087.
 
-- **N-083** · raised `2026-1222-1505-the-readme-as-a-front-door` · closed 2026-12-23, `2026-1223-1449-n083-n084-n081-readme-replayed`
+- **N-083** · raised `2026-1222-1505-the-readme-as-a-front-door` · closed 2026-12-23, `2026-1223-1458-n083-n084-n087-readme-replay-and-sourced-files`
   **The README's samples are replayed.** TestBookExamples runs README.md as
   well: the six samples, each in a fresh playground, the first prompt
   session, and the embedding sample as a real Go program. A labelled block
