@@ -12,8 +12,9 @@ import (
 	"github.com/rohanthewiz/serr"
 )
 
-// Make builds the builtin map bound to a shell state and stdio.
-func Make(st *shellexec.State, stdio shellexec.Stdio) map[string]any {
+// Make builds the builtin map bound to a shell state, and to the streams the
+// state has when a function is called (State.IO).
+func Make(st *shellexec.State) map[string]any {
 	return map[string]any{
 		// sh and capture run dynamically-built command lines at runtime
 		// (no {expr} interpolation — build the string with Go instead).
@@ -22,7 +23,7 @@ func Make(st *shellexec.State, stdio shellexec.Stdio) map[string]any {
 			if err != nil {
 				return serr.Wrap(err, "in", "sh()")
 			}
-			status, err := shellexec.Run(st, list, nil, stdio)
+			status, err := shellexec.Run(st, list, nil, st.IO)
 			if err != nil {
 				return err
 			}
@@ -74,7 +75,7 @@ func Make(st *shellexec.State, stdio shellexec.Stdio) map[string]any {
 		// Reading takes exactly one line, so a command after it sees the
 		// rest of stdin, and Ctrl+C ends the wait (shellexec/linein.go).
 		"readLine": func(prompt ...string) (string, error) {
-			return st.ReadLine(stdio, strings.Join(prompt, ""))
+			return st.ReadLine(st.IO, strings.Join(prompt, ""))
 		},
 		"writeFile": func(p, s string) error {
 			return os.WriteFile(p, []byte(s), 0644)

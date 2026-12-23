@@ -403,7 +403,13 @@ func builtinSource(st *State, args []string, stdio Stdio) (int, error) {
 		return 1, serr.New("source: too many files deep (does it source itself?)", "file", args[0])
 	}
 	st.sourceDepth++
-	defer func() { st.sourceDepth-- }()
+	// The file's statements use the streams this command was given: those of
+	// a redirection or a capture around it, or else the ones IO has already.
+	outer := st.IO
+	st.IO = stdio
+	// Deferred, since a panic in the file is recovered further up, in a
+	// session that may live on.
+	defer func() { st.sourceDepth--; st.IO = outer }()
 	if err := st.SourceFn(args[0]); err != nil {
 		if _, isExit := err.(ExitErr); isExit {
 			return 0, err // exit inside a sourced file exits the script

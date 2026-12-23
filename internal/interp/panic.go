@@ -138,7 +138,7 @@ func (in *Interp) printBuiltin(env *Env, call *ast.CallExpr, ln bool) ([]Value, 
 	if ln {
 		b.WriteByte('\n')
 	}
-	_, _ = io.WriteString(in.stdio.Err, b.String())
+	_, _ = io.WriteString(in.sh.IO.Err, b.String())
 	return nil, nil
 }
 

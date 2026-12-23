@@ -155,7 +155,6 @@ type Interp struct {
 	// statement it names; see takeLabel.
 	label   string
 	sh      *shellexec.State
-	stdio   shellexec.Stdio
 	tab     []*shellparse.CmdList
 	globals *Env
 
@@ -531,12 +530,13 @@ func (c control) passes(mine string) bool {
 // the cap (the default). See Interp.loopLimit.
 func (in *Interp) SetLoopLimit(n int) { in.loopLimit = max(n, 0) }
 
-func New(sh *shellexec.State, stdio shellexec.Stdio, builtinFns map[string]any) *Interp {
+// New makes an interpreter whose scripts read and write sh.IO.
+func New(sh *shellexec.State, builtinFns map[string]any) *Interp {
 	g := NewEnv(nil)
 	for k, v := range builtinFns {
 		g.Define(k, v)
 	}
-	return &Interp{sh: sh, stdio: stdio, globals: g, id: interpIDs.Add(1), walkOnly: walkByDefault}
+	return &Interp{sh: sh, globals: g, id: interpIDs.Add(1), walkOnly: walkByDefault}
 }
 
 // interpIDs numbers interpreters from 1, so the zero StructType.home --

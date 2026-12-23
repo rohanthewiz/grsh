@@ -88,20 +88,22 @@ func runList(st *State, list *shellparse.CmdList, ev WordEvaluator, stdio Stdio)
 }
 
 // Capture runs a command list buffering stdout, with trailing newlines
-// trimmed (command substitution semantics). Stderr passes through to
-// CaptureErr when set (the session's stderr), else the process stderr.
+// trimmed (command substitution semantics). Stdin and stderr are the running
+// statement's (State.IO), or the process's in a State that has none.
 func Capture(st *State, list *shellparse.CmdList, ev WordEvaluator) (string, int, error) {
 	var buf bytes.Buffer
-	in := io.Reader(os.Stdin)
+	in, errW := st.IO.In, st.IO.Err
+	if in == nil {
+		in = os.Stdin
+	}
+	if errW == nil {
+		errW = os.Stderr
+	}
 	if st.Embedded {
 		// The host owns the real stdin (often a raw-mode tty); a $()
 		// child reading it would steal the host's input, so embedded
 		// substitutions read EOF instead.
 		in = eofReader{}
-	}
-	errW := io.Writer(os.Stderr)
-	if st.CaptureErr != nil {
-		errW = st.CaptureErr
 	}
 	status, err := Run(st, list, ev, Stdio{In: in, Out: &buf, Err: errW})
 	return strings.TrimRight(buf.String(), "\n"), status, err

@@ -32,7 +32,7 @@ Earlier closures live in the session docs.
   performance, **[ux]** usability — so the list reads by concern as well
   as by ID.
 
-**Next ID: N-088**
+**Next ID: N-089**
 
 ## Open
 
@@ -62,20 +62,18 @@ Earlier closures live in the session docs.
   pins. The vi commands that take a character (`f`, `t`, `r`) call the same
   function and were not run. The fix is upstream or in a fork.
 
-- **N-087** · raised `2026-1223-1449-n083-n084-n081-readme-replayed` · value high
-  **[rel] What a sourced file prints goes past `>` and `$(...)`.** After
-  `x := $(source lib.grsh)` x is empty, and lib.grsh's output is on the
-  terminal. `source lib.grsh > out.txt` makes an empty out.txt. bash puts
-  the output in x and in the file. builtinSource is handed the right
-  streams and drops them: `SourceFn` takes a path only, and the file's
-  statements use the session's own stdout (`Interp.stdio`).
-
 ## Validate
 
 Items whose remaining work is purely testing — run, measure, or write or
 repair a test. No product change is planned unless the check finds one.
 
-None.
+- **N-088** · raised `2026-1223-1449-n083-n084-n081-readme-replayed` · value low
+  **TestTourInABrowser can fail while cleaning up.** Once, with other
+  packages' tests running, it ended in `TempDir RemoveAll cleanup: ...
+  Default: directory not empty`. The test had passed: Chrome's helper
+  processes were still writing the profile after the browser was killed.
+  15 runs, three at a time, did not repeat it. newChrome's cleanup should
+  end the helpers too, or retry the removal.
 
 ## Roadmap
 
@@ -173,6 +171,19 @@ Wanted, but not next.
 ## Closed
 
 Newest first. Earlier closures live in the session docs.
+
+- **N-087** · raised `2026-1223-1449-n083-n084-n081-readme-replayed` · closed 2026-12-23, `2026-1223-1449-n083-n084-n081-readme-replayed`
+  **A sourced file prints where its `source` does.** `source f > out.txt`
+  made an empty file and `x := $(source f)` an empty string, with f's
+  output on the terminal. The session's streams had three copies
+  (interpreter, builtins, captures); now there is one, `State.IO`, asked at
+  the time of use, and `source` swaps it for as long as the file runs. This
+  covers commands, `fmt.Println`, `println`, `sh()`, `readLine` and captures,
+  so `source f < in.txt` works as well. A function value the file leaves
+  behind (`say := fmt.Println`) follows its caller's streams afterwards.
+  LANGUAGE.md had promised all this for Go's output. Checked by
+  TestSourcedFileStreams and against bash. An embedded session's captures
+  still read EOF, even under `source f < in.txt`, to keep off the host's stdin.
 
 - **N-084** · raised `2026-1223-1058-n070-errexit-follows-bash` · closed 2026-12-23, `2026-1223-1449-n083-n084-n081-readme-replayed`
   **A file sourced in a capture no longer ends the script.** `Run`, which

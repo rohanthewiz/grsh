@@ -41,8 +41,8 @@ const benchIters = 1000
 func prepScript(tb testing.TB, body string) (*Interp, *token.FileSet, *ast.File) {
 	tb.Helper()
 	st := shellexec.NewState()
-	stdio := shellexec.Stdio{In: bytes.NewReader(nil), Out: io.Discard, Err: io.Discard}
-	in := New(st, stdio, nil)
+	st.IO = shellexec.Stdio{In: bytes.NewReader(nil), Out: io.Discard, Err: io.Discard}
+	in := New(st, nil)
 
 	src := "package main\n\nfunc __main() {\n" + body + "\n}\n"
 	fset := token.NewFileSet()

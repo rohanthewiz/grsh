@@ -52,8 +52,8 @@ func TestErrexitNested(t *testing.T) {
 
 		// So does a capture around a sourced file, which used to end the
 		// script from inside (N-084). The file runs to its end, and err is
-		// its last status, as in bash. What it prints is left out of these:
-		// see N-087.
+		// its last status, as in bash. What it prints is another matter:
+		// TestSourcedFileStreams.
 		{"source in a capture", "_, err := $(source quiet.grsh)\necho {err != nil}", "true\nafter\n", 0},
 		{"source in a capture that recovers", "_, err := $(source quiet.grsh; true)\necho {err != nil}", "false\nafter\n", 0},
 		{"source in a word", "echo \"<$(source quiet.grsh)>\"", "<>\nafter\n", 0},

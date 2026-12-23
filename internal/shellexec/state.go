@@ -92,11 +92,17 @@ type State struct {
 	// chains; bash 3.2 and dash forget the exemption inside `source`.
 	errExitOff int
 
-	// CaptureErr is where $() substitution stderr goes; nil falls back
-	// to the process stderr. The runner points it at the session's
-	// stderr so an embedded host never gets stray writes to the real
-	// terminal it owns.
-	CaptureErr io.Writer
+	// IO is where the statement running now reads and writes: its commands,
+	// fmt.Println, sh(), readLine, and the stderr of its captures. The
+	// runner sets it to the session's streams, so an embedded host never
+	// gets stray writes to the real terminal it owns.
+	//
+	// It is one value that everybody asks, at the time of use, because
+	// `source` swaps it for as long as the file runs. That is how
+	// `source f > out` and `$(source f)` get what f prints. When each of the
+	// readers above had a copy from the start of the session, f's output
+	// went to the terminal, past both (N-087).
+	IO Stdio
 
 	// Jobs tracks background (&) jobs for this session.
 	Jobs *JobTable
@@ -166,6 +172,23 @@ type Stdio struct {
 	Out io.Writer
 	Err io.Writer
 }
+
+// currentOut and currentErr write to whatever stream IO has at the time of
+// the write. They are for what can outlive a `source`: a file run with its
+// output redirected may leave `say := fmt.Println` behind, and that has to
+// follow the caller's streams afterwards, not a file that has been closed. A
+// bash function does the same.
+type (
+	currentOut struct{ st *State }
+	currentErr struct{ st *State }
+)
+
+func (w currentOut) Write(p []byte) (int, error) { return w.st.IO.Out.Write(p) }
+func (w currentErr) Write(p []byte) (int, error) { return w.st.IO.Err.Write(p) }
+
+// Out and Err are the streams of IO, for Go code to keep.
+func (st *State) Out() io.Writer { return currentOut{st} }
+func (st *State) Err() io.Writer { return currentErr{st} }
 
 // OSStdio inherits the process's own streams (interactive tools work).
 func OSStdio() Stdio {

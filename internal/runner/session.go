@@ -52,7 +52,6 @@ type Options struct {
 
 type Session struct {
 	st      *shellexec.State
-	stdio   shellexec.Stdio
 	cls     *classify.Classifier
 	in      *interp.Interp
 	tabLen  int
@@ -124,11 +123,12 @@ func NewSession(o Options) *Session {
 	st.ScriptName = o.ScriptName
 	st.ScriptArgs = o.ScriptArgs
 	st.Embedded = o.Embedded
-	// $() substitution stderr follows the session's stderr rather than
-	// the process's — vital when the host owns the real terminal.
-	st.CaptureErr = stdio.Err
+	// The one place the session's streams are kept. $() substitution stderr
+	// follows them too, rather than the process's — vital when the host owns
+	// the real terminal.
+	st.IO = stdio
 
-	fns := builtins.Make(st, stdio)
+	fns := builtins.Make(st)
 	cls := classify.New(stdlibreg.Names())
 	for name := range fns {
 		cls.Predeclare(name)
@@ -143,9 +143,8 @@ func NewSession(o Options) *Session {
 		"panic", "recover", "print", "println", "clear", "new")
 	s := &Session{
 		st:      st,
-		stdio:   stdio,
 		cls:     cls,
-		in:      interp.New(st, stdio, fns),
+		in:      interp.New(st, fns),
 		explain: o.Explain,
 	}
 	s.in.SetLoopLimit(o.MaxLoopIterations)

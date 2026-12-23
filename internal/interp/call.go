@@ -34,7 +34,7 @@ func (in *Interp) runShellStmt(env *Env, call *ast.CallExpr) (control, error) {
 	//
 	// The status needs no handling when err is nil: the shell state has it,
 	// for status(), ok() and $?.
-	_, err = shellexec.RunStmt(in.sh, list, &wordEval{in: in, env: env, node: call}, in.stdio)
+	_, err = shellexec.RunStmt(in.sh, list, &wordEval{in: in, env: env, node: call}, in.sh.IO)
 	return control{}, err // nil, ExitErr or an internal error
 }
 
@@ -404,7 +404,7 @@ func (in *Interp) lookupPkg(pkg, sym string) (any, bool) {
 	if pkg == "time" && sym == "Sleep" {
 		return in.sh.Sleep, true
 	}
-	if v, ok := stdlibreg.LookupBound(pkg, sym, in.stdio.Out, in.stdio.Err); ok {
+	if v, ok := stdlibreg.LookupBound(pkg, sym, in.sh.Out(), in.sh.Err()); ok {
 		return v, true
 	}
 	return stdlibreg.Lookup(pkg, sym)

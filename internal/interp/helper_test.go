@@ -28,9 +28,8 @@ import (
 // reflect call boundary gets driven with signatures a test controls.
 func newTestInterp(out *bytes.Buffer, extra map[string]any) *Interp {
 	st := shellexec.NewState()
-	stdio := shellexec.Stdio{In: strings.NewReader(""), Out: out, Err: out}
-	st.CaptureErr = out
-	return New(st, stdio, extra)
+	st.IO = shellexec.Stdio{In: strings.NewReader(""), Out: out, Err: out}
+	return New(st, extra)
 }
 
 // eval runs body as a script and returns everything it printed.
