@@ -32,17 +32,9 @@ Earlier closures live in the session docs.
   performance, **[ux]** usability — so the list reads by concern as well
   as by ID.
 
-**Next ID: N-084**
+**Next ID: N-085**
 
 ## Open
-
-- **N-070** · raised `2026-1222-1037-the-grsh-book` · value medium
-  **[rel] Under `errexit(true)`, `a && b` ends the script when `a` fails.**
-  bash exempts every command of an and-or list but the last, so
-  `grep -q x f && echo found` is safe under `set -e` and is not here.
-  call.go tests only the list's final status. Needs a decision: match
-  bash, or keep it and add a row to LANGUAGE.md §8, which does not list
-  the difference. Book: chapters 9 and 18 warn about it.
 
 - **N-081** · raised `2026-1222-1505-the-readme-as-a-front-door` · value low
   **[ux] `?name` is painted red, as a command that does not exist.** It
@@ -62,6 +54,17 @@ Earlier closures live in the session docs.
   this path needs too. There is a probe per keystroke (N-035), so a slow
   terminal or ssh widens the window. The fix is upstream or in a fork; no
   test reproduces it yet.
+
+- **N-084** · raised `2026-1223-1058-n070-errexit-follows-bash` · value low
+  **[rel] Under `errexit(true)`, a file sourced inside a capture can end the
+  script.** `x, err := $(source lib.grsh)` stops at the first failing
+  statement in lib.grsh, so `err` is never set. A command that fails
+  directly in a capture is handed over as `err`, and bash (3.2 and 5.2)
+  runs the file to its end. The file's statements go through `RunStmt`,
+  which does not know that a capture is around them. Raising
+  `State.errExitOff` for the length of `Capture` should do it, as
+  `runTested` does for `&&` and `||`. LANGUAGE.md, "Failure behavior",
+  names the exception and would lose that sentence.
 
 ## Validate
 
@@ -170,6 +173,17 @@ Wanted, but not next.
 ## Closed
 
 Newest first. Earlier closures live in the session docs.
+
+- **N-070** · raised `2026-1222-1037-the-grsh-book` · closed 2026-12-23, `2026-1223-1058-n070-errexit-follows-bash`
+  **`errexit` follows bash's rule for lists.** Decided by the user: match
+  bash. A command that `&&` or `||` follows no longer ends the script, so
+  `grep -q x f && echo found` is safe. The test on the list's final status
+  was wrong the other way too: `false; echo x` on one line ran on. The
+  decision moved from call.go to `shellexec.RunStmt`, which knows which
+  command failed and can stop there. The exemption reaches into a file
+  sourced by an exempt command (`State.errExitOff`), as in bash 5, zsh and
+  ksh; bash 3.2 and dash drop it there. TestErrExitLists was checked row
+  by row against bash 5.2. The warnings in chapters 9 and 18 are gone.
 
 - **N-080** · raised `2026-1222-1530-n072-n073-the-book-replayed` · closed 2026-12-22, `2026-1222-1530-n072-n073-the-book-replayed`
   **`command -v name` answers.** `command` was only a prefix, so
