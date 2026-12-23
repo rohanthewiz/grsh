@@ -84,6 +84,9 @@ type ptyShell struct {
 	// write to the master, and an unserialized reply could land BETWEEN
 	// the bytes of one UTF-8 rune, corrupting the key stream mid-char.
 	writeMu sync.Mutex
+	// withProbe holds keys that go out glued to the front of the next DSR
+	// answers, one rune per answer (see typeWithProbes). Guarded by writeMu.
+	withProbe []rune
 }
 
 func startShell(t *testing.T, env ...string) *ptyShell {
@@ -151,7 +154,13 @@ func startShellArgs(t *testing.T, args []string, env ...string) *ptyShell {
 				}
 				p.writeMu.Lock()
 				for range replies {
-					_, _ = master.WriteString("\x1b[1;1R")
+					// One write for key and answer, so that one read on the
+					// shell's side returns both.
+					var key string
+					if len(p.withProbe) > 0 {
+						key, p.withProbe = string(p.withProbe[0]), p.withProbe[1:]
+					}
+					_, _ = master.WriteString(key + "\x1b[1;1R")
 				}
 				p.writeMu.Unlock()
 			}
@@ -174,6 +183,24 @@ func (p *ptyShell) send(s string) {
 	if _, err := p.master.WriteString(s); err != nil {
 		p.t.Fatalf("write %q: %v", s, err)
 	}
+}
+
+// typeWithProbes types s so that every key after the first shares a read with
+// the answer to a cursor probe. A fast typist hits that by chance; here it is
+// certain, because the responder sends each key and an answer in one write.
+//
+// The first key goes out alone to start the chain: an idle prompt has no
+// probe outstanding. From there each key the shell handles repaints the line,
+// the repaint probes, and the answer carries the next key.
+//
+// It needs a shell with the probe on, which startShell turns off.
+func (p *ptyShell) typeWithProbes(s string) {
+	p.t.Helper()
+	keys := []rune(s)
+	p.writeMu.Lock()
+	p.withProbe = keys[1:]
+	p.writeMu.Unlock()
+	p.send(string(keys[0]))
 }
 
 // waitFor blocks until want appears in output produced AFTER the previous
@@ -295,6 +322,50 @@ func TestReefEditorEndToEnd(t *testing.T) {
 		}
 	case <-time.After(10 * time.Second):
 		t.Fatal("grsh did not exit on ^D")
+	}
+}
+
+// TestReefProbeKeepsTypedKeysEndToEnd is N-082: a key that arrived in the same
+// read as the answer to the editor's cursor probe was thrown away with it, so
+// typing quickly turned `failed` into `faied`.
+//
+//	terminal writes   l ESC[1;1R          one read() returns both
+//	v1.3.0            answer used, `l` discarded
+//	since             answer used, `l` queued as input
+//
+// The bug and its fix are both in reeflective/readline (GetCursorPos). The test
+// is here because the fix is upstream of any tagged release: go.mod pins a
+// commit, and moving that pin back to v1.3.0 must fail something in this repo.
+//
+// The answers claim row 1, column 1, which is not where the prompt is, so the
+// screen is not worth asserting on. What was EVALUATED is, and it is the thing
+// a lost key changes.
+func TestReefProbeKeepsTypedKeysEndToEnd(t *testing.T) {
+	if testing.Short() {
+		t.Skip("builds a binary and drives a pty")
+	}
+	// An empty inputrc in place of the harness's, which turns the probe off.
+	// Cmd.Env keeps the last value of a repeated key, so this one lands.
+	inputrc := filepath.Join(t.TempDir(), "inputrc")
+	if err := os.WriteFile(inputrc, nil, 0o644); err != nil {
+		t.Fatalf("write inputrc: %v", err)
+	}
+	p := startShell(t, "INPUTRC="+inputrc)
+	p.waitFor("Ctrl+D to quit")
+	p.waitFor("grsh ")
+
+	// The result is split by %s so that the echo of the typed line can never
+	// be mistaken for it.
+	p.typeWithProbes("printf 'all%s\\n' -keys-kept\r")
+	p.waitFor("all-keys-kept")
+
+	// Every key went out with an answer. Without this, a shell that stopped
+	// probing would pass while testing nothing.
+	p.writeMu.Lock()
+	left := string(p.withProbe)
+	p.writeMu.Unlock()
+	if left != "" {
+		t.Errorf("keys never sent, the shell stopped probing: %q", left)
 	}
 }
 

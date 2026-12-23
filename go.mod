@@ -4,7 +4,10 @@ go 1.26.1
 
 require (
 	github.com/chzyer/readline v1.5.1
-	github.com/reeflective/readline v1.3.0
+	// A commit, not a tag: v1.3.0 drops keys typed while its cursor probe is
+	// being answered (N-082), and the fix is merged upstream but not released.
+	// Any tag after v1.3.0 cut from master can replace it.
+	github.com/reeflective/readline v1.3.1-0.20260930123206-60a4fa9ff0ac
 	github.com/rohanthewiz/bytdb v0.11.0
 	github.com/rohanthewiz/logger v1.3.0
 	github.com/rohanthewiz/rweb v0.1.28
