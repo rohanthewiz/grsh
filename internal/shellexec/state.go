@@ -81,13 +81,15 @@ type State struct {
 	// sourceDepth is how many `source`s are running, one inside another.
 	sourceDepth int
 
-	// errExitOff is above zero while a command runs whose status an && or ||
-	// will look at (runTested). Such a command can hold statements of its
-	// own, in a sourced file or in a func called from {expr}, and errexit
-	// must leave those alone too, or `source lib.grsh || echo "no lib"` would
-	// end the script before its fallback ran. A count and not a flag, since
-	// a sourced file can have chains of its own. bash 5, zsh and ksh do the
-	// same; bash 3.2 and dash forget the exemption inside `source`.
+	// errExitOff is above zero while a command runs whose failure the script
+	// is going to look at: an && or || follows it (runTested), or it is in a
+	// capture or sh(), which hand the failure over (Run). Such a command can
+	// hold statements of its own, in a sourced file or in a func called from
+	// {expr}, and errexit must leave those alone too, or
+	// `source lib.grsh || echo "no lib"` would end the script before its
+	// fallback ran. A count and not a flag, since a sourced file can have
+	// chains and captures of its own. bash 5, zsh and ksh do the same for
+	// chains; bash 3.2 and dash forget the exemption inside `source`.
 	errExitOff int
 
 	// CaptureErr is where $() substitution stderr goes; nil falls back
@@ -123,6 +125,18 @@ func NewState() *State {
 // the whole shell.
 func (st *State) errExitActive() bool {
 	return st.ErrExit && !st.Interactive && st.errExitOff == 0
+}
+
+// exemptErrExit turns errexit off until the function it returns is called:
+//
+//	defer st.exemptErrExit()()
+//
+// The restore has to be deferred. A panic in Go code called from a command is
+// recovered further up, in a session that may live on, and a count left raised
+// would disable errexit for good.
+func (st *State) exemptErrExit() (restore func()) {
+	st.errExitOff++
+	return func() { st.errExitOff-- }
 }
 
 // setForegroundPgid records (or with 0, clears) the process group of

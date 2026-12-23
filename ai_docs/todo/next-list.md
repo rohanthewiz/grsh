@@ -32,7 +32,7 @@ Earlier closures live in the session docs.
   performance, **[ux]** usability — so the list reads by concern as well
   as by ID.
 
-**Next ID: N-087**
+**Next ID: N-088**
 
 ## Open
 
@@ -42,17 +42,6 @@ Earlier closures live in the session docs.
   docs/images/prompt.svg was drawn without it. That is fixed (19b997f):
   `?name` is green when the variable exists and red when it does not. Only
   the picture is left.
-
-- **N-084** · raised `2026-1223-1058-n070-errexit-follows-bash` · value low
-  **[rel] Under `errexit(true)`, a file sourced inside a capture can end the
-  script.** `x, err := $(source lib.grsh)` stops at the first failing
-  statement in lib.grsh, so `err` is never set. A command that fails
-  directly in a capture is handed over as `err`, and bash (3.2 and 5.2)
-  runs the file to its end. The file's statements go through `RunStmt`,
-  which does not know that a capture is around them. Raising
-  `State.errExitOff` for the length of `Capture` should do it, as
-  `runTested` does for `&&` and `||`. LANGUAGE.md, "Failure behavior",
-  names the exception and would lose that sentence.
 
 - **N-085** · raised `2026-1223-1435-n082-the-prompt-keeps-typed-keys` · value low
   **[rel] A cursor answer split over two reads stops the prompt.** The
@@ -72,6 +61,14 @@ Earlier closures live in the session docs.
   for a key it has been sent. Both reproduced on a pty with the commit go.mod
   pins. The vi commands that take a character (`f`, `t`, `r`) call the same
   function and were not run. The fix is upstream or in a fork.
+
+- **N-087** · raised `2026-1223-1449-n083-n084-n081-readme-replayed` · value high
+  **[rel] What a sourced file prints goes past `>` and `$(...)`.** After
+  `x := $(source lib.grsh)` x is empty, and lib.grsh's output is on the
+  terminal. `source lib.grsh > out.txt` makes an empty out.txt. bash puts
+  the output in x and in the file. builtinSource is handed the right
+  streams and drops them: `SourceFn` takes a path only, and the file's
+  statements use the session's own stdout (`Interp.stdio`).
 
 ## Validate
 
@@ -176,6 +173,16 @@ Wanted, but not next.
 ## Closed
 
 Newest first. Earlier closures live in the session docs.
+
+- **N-084** · raised `2026-1223-1058-n070-errexit-follows-bash` · closed 2026-12-23, `2026-1223-1449-n083-n084-n081-readme-replayed`
+  **A file sourced in a capture no longer ends the script.** `Run`, which
+  captures and `sh()` go through, holds errexit off for everything inside
+  it, as `runTested` does for `&&` and `||`. So `x, err := $(source f)`
+  runs f to its end and err is its last status, as in bash. A capture in a
+  word (`echo "$(source f)"`), `sh()` and a function called inside a
+  capture had the same fault. Checked by nine cases in TestErrexitNested,
+  one of them that errexit is back on after the capture. The exception is
+  out of LANGUAGE.md. Found N-087.
 
 - **N-083** · raised `2026-1222-1505-the-readme-as-a-front-door` · closed 2026-12-23, `2026-1223-1449-n083-n084-n081-readme-replayed`
   **The README's samples are replayed.** TestBookExamples runs README.md as

@@ -331,8 +331,8 @@ The exemption covers everything the command runs, so a failure inside
 `lib.grsh` does not end the script at `source lib.grsh || echo "no lib"`
 (bash 5 agrees; the 3.2 that macOS ships does not). A command that fails
 in a capture does not end the script either: `out, err := $(cmd)` hands
-you the failure instead. A file sourced inside a capture is the exception,
-and its own failing statements still do.
+you the failure instead. The same goes for `sh("cmd")`, and for a file
+sourced in either one.
 
 Read the last status from Go with `status()` (int) or `ok()` (bool). In a
 shell word, `$?` expands to the same number, `$$` to the shell's pid and

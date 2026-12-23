@@ -21,6 +21,9 @@ func TestErrexitNested(t *testing.T) {
 		// status of `source` itself, which nobody then looks at.
 		"tail.grsh":  "false && echo x\n",
 		"chain.grsh": "true && echo one\nfalse\necho two\n",
+		"quiet.grsh": "ran := true\nfalse\nran = false\nfalse\n",
+		// A capture of its own must not end the file's exemption.
+		"captures.grsh": "x := $(false)\nfalse\ntrue\n",
 	} {
 		if err := os.WriteFile(name, []byte(src), 0o644); err != nil {
 			t.Fatal(err)
@@ -46,6 +49,20 @@ func TestErrexitNested(t *testing.T) {
 		{"in a loop", "for _, w := range []string{\"a\", \"b\"} {\n    test {w} = b && echo {w}\n}", "b\nafter\n", 0},
 		// A capture hands its failure to the script instead.
 		{"capture", "x := $(false; echo out)\necho {x}", "out\nafter\n", 0},
+
+		// So does a capture around a sourced file, which used to end the
+		// script from inside (N-084). The file runs to its end, and err is
+		// its last status, as in bash. What it prints is left out of these:
+		// see N-087.
+		{"source in a capture", "_, err := $(source quiet.grsh)\necho {err != nil}", "true\nafter\n", 0},
+		{"source in a capture that recovers", "_, err := $(source quiet.grsh; true)\necho {err != nil}", "false\nafter\n", 0},
+		{"source in a word", "echo \"<$(source quiet.grsh)>\"", "<>\nafter\n", 0},
+		{"source in sh()", "err := sh(\"source quiet.grsh\")\necho {err != nil}", "true\nafter\n", 0},
+		{"source in capture()", "_, err := capture(\"source quiet.grsh\")\necho {err != nil}", "true\nafter\n", 0},
+		{"a capture in an exempt file", "source captures.grsh && echo ok", "ok\nafter\n", 0},
+		{"a function called in a capture", "func f() string {\n    false\n    return \"f\"\n}\nx := $(echo {f()})\necho {x}", "f\nafter\n", 0},
+		// The exemption ends with the capture.
+		{"after a capture", "x := $(source quiet.grsh)\nfalse", "", 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var out bytes.Buffer

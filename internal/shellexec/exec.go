@@ -24,8 +24,15 @@ import (
 // Run ignores errexit. Its callers ($() captures and the sh() builtin) hand
 // the failure to the script as a value, so the script gets to decide.
 // Statements go through RunStmt.
+//
+// The exemption covers everything the list runs, as an && or || after a
+// command does. Without that, the statements of a file sourced in here, which
+// go through RunStmt, ended the script from inside `x, err := $(source f)`,
+// and err was never set (N-084). bash also runs such a file to its end, since
+// a command substitution starts with `set -e` off.
 func Run(st *State, list *shellparse.CmdList, ev WordEvaluator, stdio Stdio) (int, error) {
-	return runList(st, list, ev, stdio, false)
+	defer st.exemptErrExit()()
+	return runList(st, list, ev, stdio)
 }
 
 // RunStmt is Run for a command list in statement position, where errexit
@@ -43,11 +50,12 @@ func Run(st *State, list *shellparse.CmdList, ev WordEvaluator, stdio Stdio) (in
 // See runAndOr for which failures count, and State.errExitOff for how the
 // exemption reaches into a sourced file.
 func RunStmt(st *State, list *shellparse.CmdList, ev WordEvaluator, stdio Stdio) (int, error) {
-	return runList(st, list, ev, stdio, true)
+	return runList(st, list, ev, stdio)
 }
 
-// runList is the loop behind Run and RunStmt; stmt says errexit applies.
-func runList(st *State, list *shellparse.CmdList, ev WordEvaluator, stdio Stdio, stmt bool) (int, error) {
+// runList is the loop behind Run and RunStmt. Whether errexit applies is the
+// state's to say, since it depends on what is around the list, too.
+func runList(st *State, list *shellparse.CmdList, ev WordEvaluator, stdio Stdio) (int, error) {
 	status := 0
 	for _, ao := range list.Items {
 		// An interrupt abandons the rest of the list: `sleep 5; sleep 5`
@@ -72,7 +80,7 @@ func runList(st *State, list *shellparse.CmdList, ev WordEvaluator, stdio Stdio,
 		st.SetStatus(status)
 		// ErrExit is read after the item has run, not once per list: an
 		// item can switch it on (`source strict.grsh; false`).
-		if stmt && status != 0 && !tested && st.errExitActive() {
+		if status != 0 && !tested && st.errExitActive() {
 			return status, ExitErr{Code: status}
 		}
 	}
@@ -150,12 +158,9 @@ func runAndOr(st *State, ao *shellparse.AndOr, ev WordEvaluator, stdio Stdio) (s
 }
 
 // runTested runs a pipeline whose status an && or || is about to look at, with
-// errexit off for everything inside it. The restore is deferred because a
-// panic in Go code called from here is recovered further up, in a session
-// that may live on; a count left raised would disable errexit for good.
+// errexit off for everything inside it.
 func runTested(st *State, pl *shellparse.Pipeline, ev WordEvaluator, stdio Stdio) (int, error) {
-	st.errExitOff++
-	defer func() { st.errExitOff-- }()
+	defer st.exemptErrExit()()
 	return runPipeline(st, pl, ev, stdio)
 }
 
