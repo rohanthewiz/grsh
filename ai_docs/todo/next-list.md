@@ -32,20 +32,41 @@ Earlier closures live in the session docs.
   performance, **[ux]** usability — so the list reads by concern as well
   as by ID.
 
-**Next ID: N-089**
+**Next ID: N-094**
 
 ## Open
 
-- **N-086** · raised `2026-1223-1435-n082-the-prompt-keeps-typed-keys` · value low
-  **[rel] Commands that read one more key drop the keys behind it.** The
-  editor's `ReadKey` returns the first key of its read and discards the
-  rest, and does not look at keys already queued. After Ctrl+V, `abcd` in
-  one read keeps only the `a`; Ctrl+V and `abcd` in one read leave it waiting
-  for a key it has been sent. Both reproduced on a pty with the upstream
-  commit that `internal/readline` is a copy of. The vi commands that take a
-  character (`f`, `t`, `r`) call the same function and were not run. The fix
-  goes in that copy (the user's call, N-085):
-  `internal/readline/internal/core/keys.go`.
+- **N-089** · raised `2026-1223-1654-n086-the-keys-behind-the-key` · value medium
+  **[rel] Shift+F3 freezes the prompt.** xterm-style terminals send it as
+  `ESC[1;2R`, which has the form of an answer to the cursor probe. The
+  editor's `readInputFiltered` takes it for one and sends it on a channel
+  that nobody reads, so it blocks for good, Ctrl+C included. Reproduced on a
+  pty with the probe off, with a stack dump; Ctrl+F3 and the like have the
+  same form. The likely fix is to look for an answer only while one is due.
+
+- **N-090** · raised `2026-1223-1654-n086-the-keys-behind-the-key` · value low
+  **[ux] Ctrl+V inserts a picture of the key.** Ctrl+V Ctrl+A puts the two
+  characters `^A` in the line, not the control character that bash inserts,
+  and Ctrl+V `é` gives `^[i`. `quotedInsert` inserts what `strutil.Quote`
+  makes for display. `selfInsert` has the exception for `é` (`output-meta`).
+  How the line draws a real control character was not looked at.
+
+- **N-091** · raised `2026-1223-1654-n086-the-keys-behind-the-key` · value low
+  **[ux] vi: a counted find wants its character once per count.** `2fb` waits
+  for a second `b`, and takes whatever is typed next as that. The four
+  commands (`f`, `F`, `t`, `T`) loop over the count and read a key each time;
+  `viFindChar`, which they call, has a loop over the count of its own.
+
+- **N-092** · raised `2026-1223-1654-n086-the-keys-behind-the-key` · value low
+  **[ux] vi: a line entered from command mode leaves the next prompt in
+  command mode.** The next line typed there runs as commands. In bash each
+  prompt starts in insert mode.
+
+- **N-093** · raised `2026-1223-1654-n086-the-keys-behind-the-key` · value low
+  **[rel] Keys typed right behind a macro run before it.** With
+  `"\C-xm": "hello"` in inputrc, Ctrl+X `m!` in one read gives `!hello`. The
+  last recorded macro (Ctrl+X `e`) does the same. Macro keys have a queue of
+  their own, and the dispatcher empties the typed one first.
 
 ## Validate
 
@@ -151,6 +172,14 @@ Wanted, but not next.
 ## Closed
 
 Newest first. Earlier closures live in the session docs.
+
+- **N-086** · raised `2026-1223-1435-n082-the-prompt-keeps-typed-keys` · closed 2026-12-23, `2026-1223-1654-n086-the-keys-behind-the-key`
+  **Commands that read one more key keep the keys behind it.** `ReadKey`
+  takes the next key from the queue, reads only when that is empty, and
+  queues the rest of the read. Ctrl+V and vi's `f`, `r` and `R` were seen to
+  lose keys; `t` reads through the same function as `f`. An arrow key given
+  to one of the vi commands cancels it and is then run whole. TestReefKeyArgumentKeepsKeysEndToEnd does both at a real prompt.
+  Found N-089 to N-093.
 
 - **N-085** · raised `2026-1223-1435-n082-the-prompt-keeps-typed-keys` · closed 2026-12-23, `2026-1223-1644-n085-the-editor-moves-in-and-split-answers`
   **A cursor answer split over two reads no longer stops the prompt.**
