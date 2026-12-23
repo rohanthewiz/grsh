@@ -8,6 +8,7 @@ import (
 	"os"
 	"regexp"
 	"sync"
+	"unicode/utf8"
 
 	"github.com/rivo/uniseg"
 
@@ -116,15 +117,7 @@ func WaitAvailableKeys(keys *Keys, cfg *inputrc.Config) {
 			continue
 
 		default:
-			// When convert-meta is on, any meta-prefixed bind should
-			// be stripped and replaced with an escape meta instead.
-			if keys.cfg != nil && keys.cfg.GetBool("convert-meta") {
-				keyBuf = []byte(strutil.ConvertMeta([]rune(string(keyBuf))))
-			}
-
-			keys.mutex.RLock()
-			keys.buf = append(keys.buf, keyBuf...)
-			keys.mutex.RUnlock()
+			keys.store(keyBuf)
 		}
 
 		return
@@ -300,10 +293,108 @@ func FlushUsed(keys *Keys) {
 	defer keys.mutex.Unlock()
 }
 
-// ReadKey reads keys from stdin like Read(), but immediately
-// returns them instead of storing them in the stack, along with
-// an indication on whether this key is an escape/abort one.
+// ReadKey returns the next key, for a command that takes one as its argument
+// (like Vim's f, t and r), along with whether this key is an escape/abort one.
+// Any key behind it stays in the stack, to be dispatched after the command.
+//
+// The escape that starts an arrow or function key aborts the command too, but
+// is not used up. Taking only the escape would leave the rest of the sequence
+// to run as commands, so all of it stays, and does what it does at the prompt:
+//
+//	f, then ESC            the find is canceled
+//	f, then ESC d d        the find is canceled, and dd deletes the line
+//	f, then ESC [ A        the find is canceled, and Up goes back in history
 func (k *Keys) ReadKey() (key rune, isAbort bool) {
+	key, typed, ok := k.nextKey()
+	if !ok {
+		return rune(0), true
+	}
+
+	if key == inputrc.Esc && typed && len(k.buf) > 0 && (k.buf[0] == '[' || k.buf[0] == 'O') {
+		k.mutex.Lock()
+		k.buf = append([]byte{byte(inputrc.Esc)}, k.buf...)
+		k.mutex.Unlock()
+
+		return key, true
+	}
+
+	// Always mark those keys as matched, so that
+	// if the macro engine is recording, it will
+	// capture them
+	k.matched = append(k.matched, key)
+
+	return key, key == inputrc.Esc
+}
+
+// ReadLiteral returns the next key for a command that wants it as it is, and to
+// which an escape is a key like any other. An arrow key is then an escape and
+// two more keys, which stay in the stack. It returns false if there is no key
+// to be had, because the input is closed or failed.
+func (k *Keys) ReadLiteral() (key rune, ok bool) {
+	key, _, ok = k.nextKey()
+	if ok {
+		k.matched = append(k.matched, key)
+	}
+
+	return key, ok
+}
+
+// nextKey removes the next key from the stack and returns it. It only reads
+// stdin when the stack is empty, and then stores what it read behind the key.
+// The typed value tells a key that was read on stdin from one fed by a macro.
+func (k *Keys) nextKey() (key rune, typed, ok bool) {
+	// A command run by a macro finds its argument in the macro.
+	if len(k.macroKeys) > 0 {
+		key = k.macroKeys[0]
+		k.macroKeys = k.macroKeys[1:]
+
+		return key, false, true
+	}
+
+	// The key might have been read along with the one that ran the command.
+	// But when another goroutine is waiting for input, what is in the stack
+	// is the start of a longer bind, and is not ours to take (see mustWait).
+	if !k.waiting && len(k.buf) > 0 {
+		k.mutex.Lock()
+		defer k.mutex.Unlock()
+
+		key, size := utf8.DecodeRune(k.buf)
+		k.buf = k.buf[size:]
+
+		return key, true, true
+	}
+
+	buf := k.readOnce()
+	if len(buf) == 0 {
+		return rune(0), false, false
+	}
+
+	key, size := utf8.DecodeRune(buf)
+	k.store(buf[size:])
+
+	return key, true, true
+}
+
+// store adds keys read on stdin to the end of the stack.
+func (k *Keys) store(keyBuf []byte) {
+	if len(keyBuf) == 0 {
+		return
+	}
+
+	// When convert-meta is on, any meta-prefixed bind should
+	// be stripped and replaced with an escape meta instead.
+	if k.cfg != nil && k.cfg.GetBool("convert-meta") {
+		keyBuf = []byte(strutil.ConvertMeta([]rune(string(keyBuf))))
+	}
+
+	k.mutex.Lock()
+	k.buf = append(k.buf, keyBuf...)
+	k.mutex.Unlock()
+}
+
+// readOnce blocks until there is some input on stdin and returns
+// it without storing it, or nothing if the input is closed or failed.
+func (k *Keys) readOnce() []byte {
 	k.mutex.RLock()
 	k.keysOnce = make(chan []byte)
 	k.reading = true
@@ -315,44 +406,22 @@ func (k *Keys) ReadKey() (key rune, isAbort bool) {
 		k.mutex.RUnlock()
 	}()
 
-	switch {
-	case len(k.macroKeys) > 0:
-		key = k.macroKeys[0]
-		k.macroKeys = k.macroKeys[1:]
-
-	case k.waiting:
-		buf := <-k.keysOnce
-		if len(buf) == 0 {
-			return rune(0), true
-		}
-
-		key = []rune(string(buf))[0]
-	default:
-		// Read until we get an actual key: ignore async-refresh wakes
-		// (errInputWake) and empty reads, which carry no key to return.
-		var buf []byte
-		for len(buf) == 0 {
-			b, err := k.readInputFiltered()
-			if err != nil && !errors.Is(err, errInputWake) {
-				break
-			}
-
-			buf = b
-		}
-
-		if len(buf) == 0 {
-			return rune(0), true
-		}
-
-		key = []rune(string(buf))[0]
+	if k.waiting {
+		return <-k.keysOnce
 	}
 
-	// Always mark those keys as matched, so that
-	// if the macro engine is recording, it will
-	// capture them
-	k.matched = append(k.matched, key)
+	// Read until we get an actual key: ignore async-refresh wakes
+	// (errInputWake) and empty reads, which carry no key to return.
+	for {
+		buf, err := k.readInputFiltered()
+		if err != nil && !errors.Is(err, errInputWake) {
+			return nil
+		}
 
-	return key, key == inputrc.Esc
+		if len(buf) > 0 {
+			return buf
+		}
+	}
 }
 
 // Pop removes the first byte in the key stack (first read) and returns it.

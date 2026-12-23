@@ -410,7 +410,10 @@ func (rl *Shell) quotedInsert() {
 	done := rl.Keymap.PendingCursor()
 	defer done()
 
-	key, _ := rl.Keys.ReadKey()
+	key, ok := rl.Keys.ReadLiteral()
+	if !ok {
+		return
+	}
 
 	quoted, _ := strutil.Quote(key)
 
@@ -1373,9 +1376,9 @@ func (rl *Shell) prefixMeta() {
 		return
 	}
 
-	// And feed them back to be used on the next loop.
-	keys := append([]rune{inputrc.Esc}, key)
-	rl.Keys.Feed(false, keys...)
+	// And put them back to be used on the next loop, in front of
+	// any key that was typed behind them (Feed would put them last).
+	core.MatchedKeys(rl.Keys, nil, []byte(string([]rune{inputrc.Esc, key}))...)
 }
 
 // Incrementally undo the last text modification.

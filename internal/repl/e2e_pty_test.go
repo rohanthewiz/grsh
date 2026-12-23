@@ -424,6 +424,78 @@ func TestReefSplitProbeAnswerEndToEnd(t *testing.T) {
 	}
 }
 
+// TestReefKeyArgumentKeepsKeysEndToEnd is N-086: a command that reads one more
+// key used to take the first key of a new read and discard the rest, and it did
+// not see the keys that were already queued.
+//
+//	Ctrl+V, then `abcd` in one read    kept the `a`
+//	Ctrl+V and `abcd` in one read      waited for a key it had been sent
+//
+// The vi commands that take a character read it the same way.
+func TestReefKeyArgumentKeepsKeysEndToEnd(t *testing.T) {
+	if testing.Short() {
+		t.Skip("builds a binary and drives a pty")
+	}
+	// The editor draws the cursor as an underline while a command waits for
+	// its key. Seeing it is what makes the next write a new read.
+	const waiting = "\x1b[3 q"
+
+	// start opens a prompt in the given editing mode. The probe is off, as in
+	// the harness's own inputrc, which this one replaces.
+	start := func(t *testing.T, mode string) *ptyShell {
+		inputrc := filepath.Join(t.TempDir(), "inputrc")
+		conf := "set cursor-position-probe off\nset editing-mode " + mode + "\n"
+		if err := os.WriteFile(inputrc, []byte(conf), 0o644); err != nil {
+			t.Fatalf("write inputrc: %v", err)
+		}
+		p := startShell(t, "INPUTRC="+inputrc)
+		p.waitFor("Ctrl+D to quit")
+		p.waitFor("grsh ")
+		return p
+	}
+
+	// As above, %s keeps each result out of the echo of its own line.
+	t.Run("quoted insert", func(t *testing.T) {
+		p := start(t, "emacs")
+
+		p.send("printf 'one%s\\n' -\x16read-kept\r")
+		p.waitFor("one-read-kept")
+
+		p.send("printf 'two%s\\n' -\x16")
+		p.waitFor(waiting)
+		p.send("reads-kept\r")
+		p.waitFor("two-reads-kept")
+	})
+
+	t.Run("vi find and replace", func(t *testing.T) {
+		p := start(t, "vi")
+
+		// Esc goes alone, as a terminal sends it: with a key behind it in the
+		// same read it would be Alt and that key. The block cursor says that
+		// command mode has it.
+		p.send("printf 'one%s\\n' -Xead-kept")
+		p.send("\x1b")
+		p.waitFor("\x1b[1 q")
+		p.send("0fXrr\r")
+		p.waitFor("one-read-kept")
+	})
+
+	t.Run("vi find and an arrow key", func(t *testing.T) {
+		p := start(t, "vi")
+
+		// An arrow key is no character to find. It cancels the find and moves
+		// the cursor, and no part of it runs as a command (`C` would cut the rest).
+		p.send("printf 'two%s\\n' -aXrow-kept")
+		p.send("\x1b")
+		p.waitFor("\x1b[1 q")
+		p.send("0f-f")
+		p.waitFor(waiting)
+		p.waitFor(waiting)
+		p.send("\x1b[C\x1b[Crr\r")
+		p.waitFor("two-arrow-kept")
+	})
+}
+
 // TestReefHighlightAndIndentEndToEnd drives the Round 2 display features
 // through a real pty: syntax-highlight SGR sequences in the repaint
 // stream (color is live — the pty makes colorEnabled true), auto-indent

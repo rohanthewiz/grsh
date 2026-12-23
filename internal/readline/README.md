@@ -20,6 +20,11 @@ Apache 2.0 ([LICENSE](LICENSE)), and MIT for `inputrc/`
 - `GetCursorPos` matches a cursor answer that arrives over two reads (N-085).
   An answer that another goroutine's `Shell.Printf` asked for is still looked
   for one read at a time, in `readInputFiltered`; grsh does not call it.
+- `ReadKey`, for commands that take a key as their argument, looks at the keys
+  already queued, and queues the ones that come behind the one it returns
+  (N-086). An arrow or function key cancels the command and is then run.
+  Ctrl+V (`quoted-insert`) reads with the new `ReadLiteral`, where Esc is a key
+  like any other, and `prefix-meta` puts its key in front of those behind it.
 - Left out: upstream's README, go.mod, go.sum, `.gitignore`, `.golangci.yml` and
   `.github/`.
 

@@ -5,7 +5,9 @@ package core
 import (
 	"errors"
 	"io"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/rohanthewiz/grsh/internal/readline/inputrc"
 )
@@ -122,5 +124,109 @@ func TestReadKeySkipsEmptyReads(t *testing.T) {
 
 	if key != 'x' {
 		t.Fatalf("expected key %q, got %q", 'x', key)
+	}
+}
+
+// TestReadKeyKeepsTheKeysBehind covers the keys that come along with the one a
+// command asked for, or that were in the stack before it asked. ReadKey used to
+// return the first key of a new read, drop the others, and not look at the stack.
+func TestReadKeyKeepsTheKeysBehind(t *testing.T) {
+	tests := []struct {
+		name  string
+		stack string // Read before the command ran, and not used yet.
+		macro string // Fed by a macro, and not used yet.
+		input string // What a read of stdin returns.
+
+		key    rune
+		abort  bool
+		remain string // The stack, once the key is returned.
+	}{
+		{name: "one read", input: "abc", key: 'a', remain: "bc"},
+		{name: "in the stack already", stack: "abc", key: 'a', remain: "bc"},
+		{name: "the stack goes before a read", stack: "a", input: "x", key: 'a'},
+		{name: "wide characters", input: "é世x", key: 'é', remain: "世x"},
+		{name: "a macro has its own arguments", stack: "x", macro: "m", key: 'm', remain: "x"},
+
+		{name: "escape", input: "\x1b", key: inputrc.Esc, abort: true},
+		{name: "escape, then keys", input: "\x1bdd", key: inputrc.Esc, abort: true, remain: "dd"},
+		{name: "arrow key", input: "\x1b[A", key: inputrc.Esc, abort: true, remain: "\x1b[A"},
+		{name: "arrow key in the stack", stack: "\x1bOAx", key: inputrc.Esc, abort: true, remain: "\x1bOAx"},
+		{name: "escape in a macro", stack: "[x", macro: "\x1b", key: inputrc.Esc, abort: true, remain: "[x"},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			withStubStdin(t, readStep{data: []byte(test.input)})
+
+			keys := &Keys{buf: []byte(test.stack), macroKeys: []rune(test.macro)}
+
+			key, abort := keys.ReadKey()
+			if key != test.key || abort != test.abort {
+				t.Errorf("ReadKey() = %q, %v, want %q, %v", key, abort, test.key, test.abort)
+			}
+
+			if got := string(keys.buf); got != test.remain {
+				t.Errorf("stack = %q, want %q", got, test.remain)
+			}
+
+			// A key that stays in the stack is matched when it is dispatched.
+			// Marking it here too would record it twice in a macro.
+			want := string(test.key)
+			if strings.HasPrefix(test.remain, "\x1b") {
+				want = ""
+			}
+
+			if got := string(keys.Caller()); got != want {
+				t.Errorf("matched keys = %q, want %q", got, want)
+			}
+		})
+	}
+}
+
+// TestReadLiteralTakesAnEscape verifies that a literal read has no abort key: an
+// arrow key is an escape and two more keys, and none of them is lost.
+func TestReadLiteralTakesAnEscape(t *testing.T) {
+	withStubStdin(t, readStep{data: []byte("\x1b[A")})
+
+	keys := &Keys{}
+
+	for _, want := range "\x1b[A" {
+		if key, ok := keys.ReadLiteral(); !ok || key != want {
+			t.Errorf("ReadLiteral() = %q, %v, want %q, true", key, ok, want)
+		}
+	}
+
+	if key, ok := keys.ReadLiteral(); ok {
+		t.Errorf("ReadLiteral() = %q on a closed input, want none", key)
+	}
+}
+
+// TestReadKeyWhileAnotherRoutineWaits verifies the case where the main loop is
+// reading, and passes the keys on. The start of a longer bind can be in the
+// stack at that time. It belongs to the main loop, and is not an argument.
+func TestReadKeyWhileAnotherRoutineWaits(t *testing.T) {
+	keys := &Keys{buf: []byte("\x18"), waiting: true, mustWait: true}
+
+	go func() {
+		for {
+			keys.mutex.Lock()
+			reading, pass := keys.reading, keys.keysOnce
+			keys.mutex.Unlock()
+
+			if reading {
+				pass <- []byte("abc")
+				return
+			}
+
+			time.Sleep(time.Millisecond)
+		}
+	}()
+
+	if key, abort := keys.ReadKey(); key != 'a' || abort {
+		t.Errorf("ReadKey() = %q, %v, want 'a', false", key, abort)
+	}
+
+	if got := string(keys.buf); got != "\x18bc" {
+		t.Errorf("stack = %q, want %q", got, "\x18bc")
 	}
 }
