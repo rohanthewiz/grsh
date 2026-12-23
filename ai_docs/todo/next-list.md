@@ -165,7 +165,7 @@ Wanted, but not next.
 
 Newest first. Earlier closures live in the session docs.
 
-- **N-088** · raised `2026-1223-1458-n083-n084-n087-readme-replay-and-sourced-files` · closed 2026-12-23, `2026-1223-1520-n081-n088-picture-and-chrome-cleanup`
+- **N-088** · raised `2026-1223-1458-n083-n084-n087-readme-replay-and-sourced-files` · closed 2026-12-23, `2026-1223-1502-n081-n088-picture-and-chrome-cleanup`
   **TestTourInABrowser waits for all of Chrome to end.** Its cleanup killed
   the main process only. The helpers write to the profile too, and measured
   here they outlived it by up to 0.8 s, once by more than 10 s, so removing
@@ -174,7 +174,7 @@ Newest first. Earlier closures live in the session docs.
   seen once and never repeated on demand, so the evidence is the
   measurement and 12 clean runs, not a failure made to go away.
 
-- **N-081** · raised `2026-1222-1505-the-readme-as-a-front-door` · closed 2026-12-23, `2026-1223-1520-n081-n088-picture-and-chrome-cleanup`
+- **N-081** · raised `2026-1222-1505-the-readme-as-a-front-door` · closed 2026-12-23, `2026-1223-1502-n081-n088-picture-and-chrome-cleanup`
   **The README's picture shows `?name`.** docs/images/prompt.svg gained
   `photos := glob("photos/*")` and `?photos`, in green, with its output, and
   the loop after it ranges over `photos`. It is seven lines taller. The text
