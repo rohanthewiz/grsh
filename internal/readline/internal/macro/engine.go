@@ -123,7 +123,8 @@ func (e *Engine) RunLastMacro() {
 		return
 	}
 
-	e.keys.Feed(false, []rune(macro)...)
+	// In front of the keys left, as any macro is (see core.Feed).
+	e.keys.Feed(true, []rune(macro)...)
 }
 
 // RunMacro runs a given macro, injecting its key sequence back into the shell key stack.
@@ -142,7 +143,8 @@ func (e *Engine) RunMacro(key rune) {
 	}
 
 	macro = strings.ReplaceAll(macro, `\e`, "\x1b")
-	e.keys.Feed(false, []rune(macro)...)
+	// In front of the keys left, as any macro is (see core.Feed).
+	e.keys.Feed(true, []rune(macro)...)
 }
 
 // PrintLastMacro dumps the last recorded macro sequence to the screen.

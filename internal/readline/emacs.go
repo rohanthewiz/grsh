@@ -1358,12 +1358,13 @@ func (rl *Shell) doLowercaseVersion() {
 
 	keys[0] = unicode.ToLower(keys[0])
 
-	// Feed back the keys with meta prefix or encoding
+	// Feed back the keys with meta prefix or encoding. They are the next
+	// keys to run, so they go in front of any key left (see core.Feed).
 	if escapePrefix {
 		input := append([]rune{inputrc.Esc}, keys...)
-		rl.Keys.Feed(false, input...)
+		rl.Keys.Feed(true, input...)
 	} else {
-		rl.Keys.Feed(false, inputrc.Enmeta(keys[0]))
+		rl.Keys.Feed(true, inputrc.Enmeta(keys[0]))
 	}
 }
 

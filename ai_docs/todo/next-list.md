@@ -36,12 +36,6 @@ Earlier closures live in the session docs.
 
 ## Open
 
-- **N-093** · raised `2026-1223-1654-n086-the-keys-behind-the-key` · value low
-  **[rel] Keys typed right behind a macro run before it.** With
-  `"\C-xm": "hello"` in inputrc, Ctrl+X `m!` in one read gives `!hello`. The
-  last recorded macro (Ctrl+X `e`) does the same. Macro keys have a queue of
-  their own, and the dispatcher empties the typed one first.
-
 - **N-094** · raised `2026-1223-2236-n089-n091-n092-f3-vi-find-and-insert` · value low
   **[ux] An unbound function key leaves its tail in the line.** The
   dispatcher matches a key sequence while it is a prefix of some bind and
@@ -164,6 +158,17 @@ Wanted, but not next.
 ## Closed
 
 Newest first. Earlier closures live in the session docs.
+
+- **N-093** · raised `2026-1223-1654-n086-the-keys-behind-the-key` · closed 2026-12-23, `SESSDOC2`
+  **Macro keys go before the keys typed behind them.** Every function that
+  takes a key from the stack reads the macro queue first. The macro
+  commands (a macro bind, Ctrl+X e, vi `@`, do-lowercase-version) feed in
+  front of what is left, so a macro run by another one goes before the
+  rest of it. Keys a local keymap hands back go to the front of the queue
+  read first (`putBack`). Checked by TestMacroKeysGoFirst,
+  TestPutBackKeepsTheOrder and TestReefMacroKeysGoFirstEndToEnd (Ctrl+X m z
+  gives `helloz`, a nested macro gives `ahellobz`, Ctrl+X e z gives
+  `ababz`). All three fail on the old code.
 
 - **N-090** · raised `2026-1223-1654-n086-the-keys-behind-the-key` · closed 2026-12-23, `SESSDOC2`
   **Ctrl+V inserts the key itself.** `quotedInsert` puts the key in the

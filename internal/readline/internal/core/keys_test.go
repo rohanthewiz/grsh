@@ -278,3 +278,95 @@ func TestAKeyThatLooksLikeACursorAnswer(t *testing.T) {
 		}
 	})
 }
+
+// TestMacroKeysGoFirst is N-093: macro keys had a queue of their own, read
+// after the typed one, so a key typed behind the one that ran a macro went
+// before the macro, and a macro run by another went after the rest of it.
+func TestMacroKeysGoFirst(t *testing.T) {
+	// drain takes every key in the stack, the way the dispatcher does.
+	drain := func(keys *Keys) string {
+		var got []byte
+
+		for {
+			if char, empty := PeekChar(keys); !empty && len(char) > 1 {
+				PopChar(keys)
+				got = append(got, char...)
+
+				continue
+			}
+
+			key, empty := PopKey(keys)
+			if empty {
+				return string(got)
+			}
+
+			got = append(got, key)
+		}
+	}
+
+	t.Run("a key typed behind the macro", func(t *testing.T) {
+		keys := &Keys{buf: []byte("z")}
+		keys.Feed(true, []rune("hello")...)
+
+		if got := drain(keys); got != "helloz" {
+			t.Errorf("keys = %q, want %q", got, "helloz")
+		}
+	})
+
+	t.Run("a macro run by a macro", func(t *testing.T) {
+		// The outer macro was "a", the inner one, "b": a and the inner
+		// macro's key are used, b is left, and the inner macro is fed.
+		keys := &Keys{buf: []byte("z"), macroKeys: []rune("b")}
+		keys.Feed(true, []rune("héllo")...)
+
+		if got := drain(keys); got != "héllobz" {
+			t.Errorf("keys = %q, want %q", got, "héllobz")
+		}
+	})
+
+	t.Run("the other ways to take a key", func(t *testing.T) {
+		for name, take := range map[string]func(*Keys) (byte, bool){
+			"PeekKey":  PeekKey,
+			"PopForce": PopForce,
+			"Pop":      (*Keys).Pop,
+		} {
+			keys := &Keys{buf: []byte("z"), macroKeys: []rune("m")}
+
+			if key, empty := take(keys); empty || key != 'm' {
+				t.Errorf("%s = %q, %v, want 'm'", name, key, empty)
+			}
+		}
+	})
+}
+
+// TestPutBackKeepsTheOrder covers the keys a local keymap reads and does not
+// use, which MatchedKeys puts back. They go back ahead of the keys behind
+// them, in whichever queue is read first.
+func TestPutBackKeepsTheOrder(t *testing.T) {
+	tests := []struct {
+		name         string
+		macro, typed string // The stack once the keys were taken.
+		back         string // The keys taken, in the order taken.
+		want         string // Every key, in the order it will be taken.
+	}{
+		{"typed only", "", "yz", "x", "xyz"},
+		{"from a macro, with more of it left", "c", "z", "ab", "abcz"},
+		{"the end of a macro, then typed", "", "yz", "ax", "axyz"},
+		{"a wide character from a macro", "c", "", "é", "éc"},
+		{"a meta byte from a macro", "c", "", "\xe6", "æc"},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			keys := &Keys{buf: []byte(test.typed), macroKeys: []rune(test.macro)}
+			MatchedKeys(keys, nil, []byte(test.back)...)
+
+			// A meta byte put back among macro keys becomes the rune it was
+			// read from (U+00E6), not an invalid one.
+			got := string(keys.macroKeys) + string(keys.buf)
+			if got != test.want {
+				t.Errorf("stack = %q, want %q", got, test.want)
+			}
+		})
+	}
+}

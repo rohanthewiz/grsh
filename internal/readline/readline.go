@@ -225,7 +225,7 @@ func (rl *Shell) run(main bool, bind inputrc.Bind, command func()) (bool, string
 	// bound sequence back to the key stack.
 	if bind.Macro {
 		macro := inputrc.Unescape(bind.Action)
-		rl.Keys.Feed(false, []rune(macro)...)
+		rl.Keys.Feed(true, []rune(macro)...)
 	}
 
 	// The completion system might have control of the

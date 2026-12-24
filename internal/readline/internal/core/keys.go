@@ -155,13 +155,22 @@ func (k *Keys) ReadError() error {
 	return k.readErr
 }
 
+// The keys of a macro come before the typed keys in the stack (N-093). A
+// macro runs when the key that calls it is dispatched, so the keys behind that
+// one were typed after it: Ctrl+X m z, with Ctrl+X m bound to "hello", is
+// "helloz". The two queues used to be read typed first, which made it
+// "zhello". Every function that takes a key from the stack reads them in this
+// order, and MatchedKeys puts keys back in it. Feed puts a macro in front of
+// the macro keys left, so a macro run by another one goes before the rest of
+// that one, as in GNU readline.
+
 // PeekKey returns the first key in the stack, without removing it.
 func PeekKey(keys *Keys) (key byte, empty bool) {
 	switch {
-	case len(keys.buf) > 0:
-		key = keys.buf[0]
 	case len(keys.macroKeys) > 0:
 		key = byte(keys.macroKeys[0]) //nolint:gosec // G115: byte-keyed API; macro keys are control bytes, truncation is intentional.
+	case len(keys.buf) > 0:
+		key = keys.buf[0]
 	default:
 		return byte(0), true
 	}
@@ -173,12 +182,12 @@ func PeekKey(keys *Keys) (key byte, empty bool) {
 // yet marking this key as having matched a bind command.
 func PopKey(keys *Keys) (key byte, empty bool) {
 	switch {
-	case len(keys.buf) > 0:
-		key = keys.buf[0]
-		keys.buf = keys.buf[1:]
 	case len(keys.macroKeys) > 0:
 		key = byte(keys.macroKeys[0]) //nolint:gosec // G115: byte-keyed API; macro keys are control bytes, truncation is intentional.
 		keys.macroKeys = keys.macroKeys[1:]
+	case len(keys.buf) > 0:
+		key = keys.buf[0]
+		keys.buf = keys.buf[1:]
 	default:
 		return byte(0), true
 	}
@@ -190,16 +199,16 @@ func PopKey(keys *Keys) (key byte, empty bool) {
 // removing it (in order to provide Unicode support).
 func PeekChar(keys *Keys) (char []byte, empty bool) {
 	switch {
-	case len(keys.buf) > 0:
-		// Use the uniseg library to correctly determine where each characters stop.
-		char, _, _, _ = uniseg.FirstGraphemeCluster(keys.buf, -1)
-		return char, false
-
 	case len(keys.macroKeys) > 0:
 		// Macros already store keys as runes, just pick one.
 		// Maybe long-term we should find a remedy to this: storing
 		// macro keys as runes is inconsistent with the rest of our code.
 		return []byte(string(keys.macroKeys[0])), false
+
+	case len(keys.buf) > 0:
+		// Use the uniseg library to correctly determine where each characters stop.
+		char, _, _, _ = uniseg.FirstGraphemeCluster(keys.buf, -1)
+		return char, false
 
 	default:
 		return nil, true
@@ -210,11 +219,11 @@ func PeekChar(keys *Keys) (char []byte, empty bool) {
 // yet marking this key as having matched a bind command.
 func PopChar(keys *Keys) (char []byte, empty bool) {
 	switch {
-	case len(keys.buf) > 0:
-		char, keys.buf, _, _ = uniseg.FirstGraphemeCluster(keys.buf, -1)
 	case len(keys.macroKeys) > 0:
 		char = []byte(string(keys.macroKeys[0]))
 		keys.macroKeys = keys.macroKeys[1:]
+	case len(keys.buf) > 0:
+		char, keys.buf, _, _ = uniseg.FirstGraphemeCluster(keys.buf, -1)
 	default:
 		return nil, true
 	}
@@ -231,10 +240,45 @@ func MatchedKeys(keys *Keys, matched []byte, args ...byte) {
 	}
 
 	if len(args) > 0 {
-		keys.buf = append(args, keys.buf...)
+		keys.putBack(args)
 	}
 
 	keys.mustWait = false
+}
+
+// putBack returns keys that were taken from the stack, and not used, to the
+// front of it, ahead of every key that came behind them.
+//
+// Keys are taken macro keys first, then typed ones. So while macro keys are
+// left, all those taken were macro keys, and they go back in front of those
+// left. Once the macro keys are used up, those taken may be the end of a
+// macro and then typed keys, in that order, and they go back in front of the
+// typed keys. Either way the order they were taken in is kept:
+//
+//	macro  [a b c]  typed [x]    take a, b      put back: macro [a b c] typed [x]
+//	macro  [a]      typed [x y]  take a, x      put back: macro []      typed [a x y]
+func (k *Keys) putBack(keys []byte) {
+	if len(k.macroKeys) == 0 {
+		k.buf = append(append([]byte{}, keys...), k.buf...)
+		return
+	}
+
+	// Macro keys are runes, and these were read as bytes: one byte per key,
+	// or the bytes of one character (PeekChar). Decode what is valid UTF-8,
+	// and take any other byte as the key it was read as.
+	runes := make([]rune, 0, len(keys))
+
+	for len(keys) > 0 {
+		r, size := utf8.DecodeRune(keys)
+		if r == utf8.RuneError && size <= 1 {
+			r, size = rune(keys[0]), 1
+		}
+
+		runes = append(runes, r)
+		keys = keys[size:]
+	}
+
+	k.macroKeys = append(runes, k.macroKeys...)
 }
 
 // MatchedPrefix is similar to MatchedKeys, except that the provided keys
@@ -261,12 +305,12 @@ func MatchedPrefix(keys *Keys, prefix ...byte) {
 // escape has been handled specially as a Vim escape.
 func PopForce(keys *Keys) (key byte, empty bool) {
 	switch {
-	case len(keys.buf) > 0:
-		key = keys.buf[0]
-		keys.buf = keys.buf[1:]
 	case len(keys.macroKeys) > 0:
 		key = byte(keys.macroKeys[0]) //nolint:gosec // G115: byte-keyed API; macro keys are control bytes, truncation is intentional.
 		keys.macroKeys = keys.macroKeys[1:]
+	case len(keys.buf) > 0:
+		key = keys.buf[0]
+		keys.buf = keys.buf[1:]
 	default:
 		return byte(0), true
 	}
@@ -436,12 +480,12 @@ func (k *Keys) readOnce() []byte {
 // to select-inside. This function Pop() will thus return the quote.)
 func (k *Keys) Pop() (key byte, empty bool) {
 	switch {
-	case len(k.buf) > 0:
-		key = k.buf[0]
-		k.buf = k.buf[1:]
 	case len(k.macroKeys) > 0:
 		key = byte(k.macroKeys[0]) //nolint:gosec // G115: byte-keyed API; macro keys are control bytes, truncation is intentional.
 		k.macroKeys = k.macroKeys[1:]
+	case len(k.buf) > 0:
+		key = k.buf[0]
+		k.buf = k.buf[1:]
 	default:
 		return byte(0), true
 	}
@@ -459,6 +503,10 @@ func (k *Keys) Caller() (keys []rune) {
 // Feed can be used to directly add keys to the stack.
 // If begin is true, the keys are added on the top of
 // the stack, otherwise they are being appended to it.
+//
+// Fed keys are macro keys, which come before any typed key still in the
+// stack. A macro is fed with begin set, so that it also goes before the rest
+// of a macro that ran it (N-093).
 func (k *Keys) Feed(begin bool, keys ...rune) {
 	if len(keys) == 0 {
 		return

@@ -36,6 +36,10 @@ Apache 2.0 ([LICENSE](LICENSE)), and MIT for `inputrc/`
   (`^A`). The display draws a control character in caret notation and counts
   it as two columns (`strutil.QuoteControls`, used by `displayLine` and
   `LineSpan`) (N-090).
+- A macro's keys are taken before the typed keys still queued, and a macro is
+  fed in front of what is left of the one that ran it, as in GNU readline.
+  Keys a local keymap reads and does not use go back where they came from
+  (`putBack`) (N-093).
 - Left out: upstream's README, go.mod, go.sum, `.gitignore`, `.golangci.yml` and
   `.github/`.
 

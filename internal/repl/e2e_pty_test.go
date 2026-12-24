@@ -600,6 +600,45 @@ func TestReefQuotedInsertPutsTheCharacterEndToEnd(t *testing.T) {
 	p.waitFor("58 01 59")
 }
 
+// TestReefMacroKeysGoFirstEndToEnd is N-093: the keys of a macro had a queue of
+// their own, behind the keys typed and not yet used. A key typed in the same
+// read as the one that ran the macro went first, and so did the rest of a
+// macro that ran another one.
+//
+//	Ctrl+X m z in one read, Ctrl+X m is "hello"    before zhello, since helloz
+//	Ctrl+X n is "a", Ctrl+X m, "b"                 before abhello, since ahellob
+func TestReefMacroKeysGoFirstEndToEnd(t *testing.T) {
+	if testing.Short() {
+		t.Skip("builds a binary and drives a pty")
+	}
+	inputrc := filepath.Join(t.TempDir(), "inputrc")
+	conf := "set cursor-position-probe off\n" +
+		"\"\\C-xm\": \"hello\"\n" +
+		"\"\\C-xn\": \"a\\C-xmb\"\n"
+	if err := os.WriteFile(inputrc, []byte(conf), 0o644); err != nil {
+		t.Fatalf("write inputrc: %v", err)
+	}
+	p := startShell(t, "INPUTRC="+inputrc)
+	p.waitFor("Ctrl+D to quit")
+	p.waitFor("grsh ")
+
+	// The result is printed in brackets, which the echo of the line never
+	// has right after a word.
+	p.send("printf '[%s]\\n' \x18mz\r")
+	p.waitFor("[helloz]")
+
+	p.waitFor("grsh ")
+	p.send("printf '[%s]\\n' \x18nz\r")
+	p.waitFor("[ahellobz]")
+
+	// The last recorded macro, Ctrl+X e. Recording types its keys too.
+	p.waitFor("grsh ")
+	p.send("printf '[%s]\\n' \x18(ab\x18)")
+	p.waitFor("ab")
+	p.send("\x18ez\r")
+	p.waitFor("[ababz]")
+}
+
 // TestReefHighlightAndIndentEndToEnd drives the Round 2 display features
 // through a real pty: syntax-highlight SGR sequences in the repaint
 // stream (color is live — the pty makes colorEnabled true), auto-indent
