@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/rohanthewiz/grsh/internal/readline/internal/core"
+	"github.com/rohanthewiz/grsh/internal/readline/internal/keymap"
 )
 
 // TestViFindReadsItsCharacterOnce is N-091: the find commands looped over the
@@ -85,5 +86,48 @@ func TestViCharSearchReadsItsCharacterOnce(t *testing.T) {
 
 	if key, empty := core.PopKey(rl.Keys); empty || key != 'Z' {
 		t.Errorf("next key = %q (empty %v), want 'Z'", key, empty)
+	}
+}
+
+// TestViLineStartsInInsertMode is N-092: a line accepted from vi command mode
+// left the next prompt in command mode, so the next line typed there ran as
+// commands. Readline calls viStartInsert before it draws each prompt.
+func TestViLineStartsInInsertMode(t *testing.T) {
+	tests := []struct {
+		main, local keymap.Mode // The keymaps the last line was accepted in.
+		want        keymap.Mode // The main keymap the next line starts in.
+	}{
+		{keymap.ViCommand, "", keymap.ViInsert},
+		{keymap.ViMove, "", keymap.ViInsert},
+		{keymap.Vi, "", keymap.ViInsert},
+		{keymap.ViCommand, keymap.Visual, keymap.ViInsert},
+		{keymap.ViInsert, "", keymap.ViInsert},
+		{keymap.Emacs, "", keymap.Emacs},
+		{keymap.EmacsStandard, "", keymap.EmacsStandard},
+	}
+
+	for _, test := range tests {
+		t.Run(string(test.main)+"/"+string(test.local), func(t *testing.T) {
+			rl := NewShell()
+			rl.Keymap.SetMain(string(test.main))
+			rl.Keymap.SetLocal(string(test.local))
+
+			rl.viStartInsert()
+
+			if got := rl.Keymap.Main(); got != test.want {
+				t.Errorf("main keymap = %q, want %q", got, test.want)
+			}
+
+			// Only a vi line is touched, and then nothing of the mode it was in
+			// is left.
+			wantLocal := test.local
+			if test.want == keymap.ViInsert && test.main != keymap.ViInsert {
+				wantLocal = ""
+			}
+
+			if got := rl.Keymap.Local(); got != wantLocal {
+				t.Errorf("local keymap = %q, want %q", got, wantLocal)
+			}
+		})
 	}
 }

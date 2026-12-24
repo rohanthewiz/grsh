@@ -68,6 +68,11 @@ func (rl *Shell) Readline() (string, error) {
 		defer term.DisableBracketedPaste()
 	}
 
+	// A line edited in vi starts in insert mode, whatever mode the last one
+	// was accepted in. This goes before the prompt: show-mode-in-prompt
+	// draws the mode as part of it.
+	rl.viStartInsert()
+
 	// Prompts and cursor styles
 	rl.Display.PrintPrimaryPrompt()
 	defer rl.Display.RefreshTransient()
@@ -163,6 +168,24 @@ func (rl *Shell) Readline() (string, error) {
 		// been dispatched down to a command: therefore this key is
 		// undefined for the current local/main keymaps.
 		rl.handleUndefined(bind, command)
+	}
+}
+
+// viStartInsert puts the editor in vi insert mode if it is in vi command
+// mode, as bash does at the start of every line. A line accepted from command
+// mode (Esc, then Enter) used to leave the next prompt in command mode, so
+// the next line typed ran as commands (N-092). An emacs keymap is left as it
+// is, and so is the editing mode: it only changes with set -o or the
+// editing-mode commands.
+//
+// The local keymap (vi-opp, visual) is cleared with it, as viInsertMode does.
+// That function is not called here: it also saves an undo point and marks
+// the insertion point, in a line that init is about to reset.
+func (rl *Shell) viStartInsert() {
+	switch rl.Keymap.Main() {
+	case keymap.ViCommand, keymap.ViMove, keymap.Vi:
+		rl.Keymap.SetLocal("")
+		rl.Keymap.SetMain(keymap.ViInsert)
 	}
 }
 

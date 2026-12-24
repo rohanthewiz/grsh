@@ -547,6 +547,41 @@ func TestReefFunctionKeyLikeAProbeAnswerEndToEnd(t *testing.T) {
 	}
 }
 
+// TestReefViLineStartsInInsertModeEndToEnd is N-092: a line accepted from vi
+// command mode left the next prompt in command mode, so the next line typed
+// there ran as commands. In bash each prompt starts in insert mode.
+//
+//	Esc, Enter       the line runs from command mode
+//	before           the next prompt is in command mode, and `p` puts
+//	since            the next prompt is in insert mode, and `p` is a p
+func TestReefViLineStartsInInsertModeEndToEnd(t *testing.T) {
+	if testing.Short() {
+		t.Skip("builds a binary and drives a pty")
+	}
+	inputrc := filepath.Join(t.TempDir(), "inputrc")
+	conf := "set cursor-position-probe off\nset editing-mode vi\n"
+	if err := os.WriteFile(inputrc, []byte(conf), 0o644); err != nil {
+		t.Fatalf("write inputrc: %v", err)
+	}
+	p := startShell(t, "INPUTRC="+inputrc)
+	p.waitFor("Ctrl+D to quit")
+	p.waitFor("grsh ")
+
+	// Esc goes alone, and the block cursor says command mode has it.
+	p.send("printf 'one%s\\n' -from-command-mode")
+	p.send("\x1b")
+	p.waitFor("\x1b[1 q")
+	p.send("\r")
+	p.waitFor("one-from-command-mode")
+
+	// The next prompt draws the insert-mode cursor, and a line typed at it
+	// is text. %s keeps the result out of the echo of the line.
+	p.waitFor("grsh ")
+	p.waitFor("\x1b[5 q")
+	p.send("printf 'two%s\\n' -typed-as-text\r")
+	p.waitFor("two-typed-as-text")
+}
+
 // TestReefHighlightAndIndentEndToEnd drives the Round 2 display features
 // through a real pty: syntax-highlight SGR sequences in the repaint
 // stream (color is live — the pty makes colorEnabled true), auto-indent

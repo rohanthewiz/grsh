@@ -43,11 +43,6 @@ Earlier closures live in the session docs.
   makes for display. `selfInsert` has the exception for `é` (`output-meta`).
   How the line draws a real control character was not looked at.
 
-- **N-092** · raised `2026-1223-1654-n086-the-keys-behind-the-key` · value low
-  **[ux] vi: a line entered from command mode leaves the next prompt in
-  command mode.** The next line typed there runs as commands. In bash each
-  prompt starts in insert mode.
-
 - **N-093** · raised `2026-1223-1654-n086-the-keys-behind-the-key` · value low
   **[rel] Keys typed right behind a macro run before it.** With
   `"\C-xm": "hello"` in inputrc, Ctrl+X `m!` in one read gives `!hello`. The
@@ -176,6 +171,15 @@ Wanted, but not next.
 ## Closed
 
 Newest first. Earlier closures live in the session docs.
+
+- **N-092** · raised `2026-1223-1654-n086-the-keys-behind-the-key` · closed 2026-12-23, `SESSDOC1`
+  **vi: each line starts in insert mode.** `Readline` calls
+  `viStartInsert` before it draws the prompt (show-mode-in-prompt draws
+  the mode as part of it). It moves vi-command, vi-move and vi to
+  vi-insert and clears a local keymap left over. Emacs keymaps are not
+  touched. TestViLineStartsInInsertMode covers the keymaps, and
+  TestReefViLineStartsInInsertModeEndToEnd does Esc, Enter, and a line at
+  the next prompt. The end-to-end test fails on the old code.
 
 - **N-091** · raised `2026-1223-1654-n086-the-keys-behind-the-key` · closed 2026-12-23, `SESSDOC1`
   **vi: a counted find reads its character once.** The four commands and

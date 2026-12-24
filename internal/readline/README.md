@@ -30,6 +30,8 @@ Apache 2.0 ([LICENSE](LICENSE)), and MIT for `inputrc/`
   answer, and taking one with no probe waiting blocked the key reader for good.
 - vi's `f`, `F`, `t` and `T` read their character once and apply the count
   in one place, stepping from one occurrence to the next (N-091).
+- Each line edited in vi starts in insert mode, as in bash, whatever mode the
+  last one was accepted in (N-092).
 - Left out: upstream's README, go.mod, go.sum, `.gitignore`, `.golangci.yml` and
   `.github/`.
 
