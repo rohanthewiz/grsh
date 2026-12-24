@@ -35,4 +35,15 @@ var emacsKeys = map[string]inputrc.Bind{
 	unescape(`\M-u`):     {Action: "up-case-word"},
 	unescape(`\M-w`):     {Action: "kill-region"},
 	unescape(`\M-|`):     {Action: "vi-goto-column"},
+
+	// Delete, and Home and End as terminals send them in their ~ forms: VT220
+	// style (1~, 4~: tmux, screen, the Linux console) and rxvt (7~, 8~). The
+	// GNU defaults bind none of them, and bash gets them from terminfo, which
+	// this library does not read. Unbound, they did nothing (N-096). The
+	// ESC[H and ESC[F forms are bound in the defaults already.
+	unescape(`\e[3~`): {Action: "delete-char"},
+	unescape(`\e[1~`): {Action: "beginning-of-line"},
+	unescape(`\e[7~`): {Action: "beginning-of-line"},
+	unescape(`\e[4~`): {Action: "end-of-line"},
+	unescape(`\e[8~`): {Action: "end-of-line"},
 }

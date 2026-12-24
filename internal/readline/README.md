@@ -43,6 +43,9 @@ Apache 2.0 ([LICENSE](LICENSE)), and MIT for `inputrc/`
 - A function key nothing is bound to is dropped whole in the main keymap: the
   dispatcher reads a CSI sequence to its final byte (`unboundCSI`) instead of
   leaving its tail to run as typed keys (N-094).
+- Delete (`ESC[3~`) is bound in emacs, and Home and End in their `~` forms
+  (`ESC[1~`, `ESC[7~`, `ESC[4~`, `ESC[8~`) in emacs, vi-insert and vi-command
+  (N-096).
 - Left out: upstream's README, go.mod, go.sum, `.gitignore`, `.golangci.yml` and
   `.github/`.
 

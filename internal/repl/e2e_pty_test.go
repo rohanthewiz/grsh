@@ -676,6 +676,33 @@ func TestReefUnboundFunctionKeyEndToEnd(t *testing.T) {
 	}
 }
 
+// TestReefDeleteHomeAndEndEndToEnd is N-096: in grsh's default emacs mode,
+// Delete (ESC[3~) and Home and End in their ~ forms (ESC[1~, ESC[4~) did
+// nothing, because no bind had them.
+func TestReefDeleteHomeAndEndEndToEnd(t *testing.T) {
+	if testing.Short() {
+		t.Skip("builds a binary and drives a pty")
+	}
+	p := startShell(t)
+	p.waitFor("Ctrl+D to quit")
+	p.waitFor("grsh ")
+
+	// One key per read, each once the line before it is drawn. The line is
+	// typed without its first letter, which Home then goes back for; End
+	// comes back to finish it. Delete takes out the x left before the end.
+	keys := []string{
+		"rintf '[%s]\\n' abxc",
+		"\x1b[1~", "p",
+		"\x1b[4~", "\x1b[D\x1b[D", "\x1b[3~",
+		"\x1b[4~", "d\r",
+	}
+	for _, key := range keys {
+		p.send(key)
+		time.Sleep(100 * time.Millisecond)
+	}
+	p.waitFor("[abcd]")
+}
+
 // TestReefHighlightAndIndentEndToEnd drives the Round 2 display features
 // through a real pty: syntax-highlight SGR sequences in the repaint
 // stream (color is live — the pty makes colorEnabled true), auto-indent

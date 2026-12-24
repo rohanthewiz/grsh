@@ -24,6 +24,10 @@ var viinsKeys = map[string]inputrc.Bind{
 	unescape(`\M-[3~`): {Action: "delete-char"},
 	unescape(`\M-[H`):  {Action: "beginning-of-line"},
 	unescape(`\M-[F`):  {Action: "end-of-line"},
+	unescape(`\M-[1~`): {Action: "beginning-of-line"}, // Home and End in their
+	unescape(`\M-[7~`): {Action: "beginning-of-line"}, // ~ forms, as in emacs
+	unescape(`\M-[4~`): {Action: "end-of-line"},       // (see emacsKeys, N-096).
+	unescape(`\M-[8~`): {Action: "end-of-line"},
 	unescape(`\M-[A`):  {Action: "up-line-or-search"},
 	unescape(`\M-[B`):  {Action: "down-line-or-search"},
 	unescape(`\M-@`):   {Action: "macro-run"},
@@ -46,6 +50,10 @@ var vicmdKeys = map[string]inputrc.Bind{
 	unescape(`\e[5~`):   {Action: "up-line-or-history"},
 	unescape(`\e[H`):    {Action: "beginning-of-line"},
 	unescape(`\e[F`):    {Action: "end-of-line"},
+	unescape(`\e[1~`):   {Action: "beginning-of-line"}, // Home and End in their
+	unescape(`\e[7~`):   {Action: "beginning-of-line"}, // ~ forms, as in emacs
+	unescape(`\e[4~`):   {Action: "end-of-line"},       // (see emacsKeys, N-096).
+	unescape(`\e[8~`):   {Action: "end-of-line"},
 	unescape(`\e[A`):    {Action: "history-search-backward"},
 	unescape(`\e[B`):    {Action: "menu-select"},
 	unescape(`\e[C`):    {Action: "vi-forward-char"},

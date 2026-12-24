@@ -44,15 +44,6 @@ Earlier closures live in the session docs.
   the character to find), where bash deletes the second `b`. The last find
   (character, direction, skip) is not kept anywhere yet.
 
-- **N-096** · raised `2026-1224-0857-n090-n093-n094-control-chars-macros-function-keys` · value medium
-  **[ux] emacs: Delete, and Home and End in their `~` forms, do nothing.**
-  The emacs keymap has no bind for `ESC[3~` (Delete), `ESC[1~` / `ESC[7~`
-  (Home) or `ESC[4~` / `ESC[8~` (End); vi-insert binds `ESC[3~` to
-  `delete-char`. Measured on a pty in grsh's default emacs mode: `abc`,
-  Left twice, Delete, `X` gives `aXbc`. Before N-094, `ESC[4~` also left a
-  `~` in the line. Bash gets these from terminfo; the fix here is binds in
-  the emacs overlay (internal/keymap/emacs.go).
-
 ## Validate
 
 Items whose remaining work is purely testing — run, measure, or write or
@@ -157,6 +148,15 @@ Wanted, but not next.
 ## Closed
 
 Newest first. Earlier closures live in the session docs.
+
+- **N-096** · raised `2026-1224-0857-n090-n093-n094-control-chars-macros-function-keys` · closed 2026-12-24, `SESSDOC3`
+  **emacs: Delete, Home and End work.** The emacs overlay binds `ESC[3~`
+  to `delete-char`, and `ESC[1~` / `ESC[7~` and `ESC[4~` / `ESC[8~` to
+  beginning- and end-of-line. vi-insert and vi-command, which lacked the
+  same `~` forms of Home and End, get them too. Checked by
+  TestDeleteHomeAndEndAreBound (seven sequences in three modes; 13 of 21
+  fail on the old code) and TestReefDeleteHomeAndEndEndToEnd (Home, End
+  and Delete at grsh's default prompt, fails on the old code).
 
 - **N-094** · raised `2026-1223-2236-n089-n091-n092-f3-vi-find-and-insert` · closed 2026-12-23, `2026-1224-0857-n090-n093-n094-control-chars-macros-function-keys`
   **An unbound function key is dropped whole.** `MatchMain` asks
