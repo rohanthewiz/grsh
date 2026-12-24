@@ -36,13 +36,7 @@ Earlier closures live in the session docs.
 
 ## Open
 
-- **N-095** · raised `2026-1223-2236-n089-n091-n092-f3-vi-find-and-insert` · value low
-  **[ux] vi: `;` and `,` read a character instead of repeating the last
-  find.** In the vi-command keymap both are bound to `vi-char-search`, and
-  `viCharSearch` treats any key but `F`, `t` and `T` as `f`. Measured on a
-  pty: `abcabc`, Esc, `0fb;x` leaves the line as it was (`;` takes `x` as
-  the character to find), where bash deletes the second `b`. The last find
-  (character, direction, skip) is not kept anywhere yet.
+None.
 
 ## Validate
 
@@ -148,6 +142,16 @@ Wanted, but not next.
 ## Closed
 
 Newest first. Earlier closures live in the session docs.
+
+- **N-095** · raised `2026-1223-2236-n089-n091-n092-f3-vi-find-and-insert` · closed 2026-12-24, `SESSDOC3`
+  **vi: `;` and `,` repeat the last find.** `viFindChar` keeps the search
+  in `Shell.lastFind`, and `viCharSearch` sends `;` and `,` to
+  `viRepeatFind`, which replays it in the same or the other direction
+  without reading a key. A repeated `t` or `T` starts one place further
+  on, so it moves past the character it stopped beside (Vim's way; GNU
+  readline stays put). Checked by TestViRepeatFind (seven sequences, all
+  fail on the old code) and TestReefViRepeatFindEndToEnd (`Bfb;;,x` on
+  `abcabcabc` gives `abcacabc`, fails on the old code).
 
 - **N-096** · raised `2026-1224-0857-n090-n093-n094-control-chars-macros-function-keys` · closed 2026-12-24, `SESSDOC3`
   **emacs: Delete, Home and End work.** The emacs overlay binds `ESC[3~`

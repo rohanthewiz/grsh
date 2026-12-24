@@ -67,6 +67,10 @@ type Shell struct {
 	// It takes the readline line ([]rune) and cursor pos as parameters,
 	// and returns completions with their associated metadata/settings.
 	Completer func(line []rune, cursor int) Completions
+
+	// The last vi character search (f, F, t or T), which ; and , repeat.
+	// It is kept from one line to the next, as in GNU readline.
+	lastFind viFind
 }
 
 // NewShell returns a readline shell instance initialized with a default

@@ -703,6 +703,32 @@ func TestReefDeleteHomeAndEndEndToEnd(t *testing.T) {
 	p.waitFor("[abcd]")
 }
 
+// TestReefViRepeatFindEndToEnd is N-095: vi's ; and , read a character to find,
+// as f does, where they should repeat the last find. `0fb;x` on abcabc left
+// the line as it was (; took x as its character). It deletes the second b.
+func TestReefViRepeatFindEndToEnd(t *testing.T) {
+	if testing.Short() {
+		t.Skip("builds a binary and drives a pty")
+	}
+	inputrc := filepath.Join(t.TempDir(), "inputrc")
+	conf := "set cursor-position-probe off\nset editing-mode vi\n"
+	if err := os.WriteFile(inputrc, []byte(conf), 0o644); err != nil {
+		t.Fatalf("write inputrc: %v", err)
+	}
+	p := startShell(t, "INPUTRC="+inputrc)
+	p.waitFor("Ctrl+D to quit")
+	p.waitFor("grsh ")
+
+	// Esc goes alone, and the block cursor says command mode has it. Then
+	// f, ; and , from the start of the last word: , comes back to the b
+	// that ; left behind, so the x takes the second b of abcabc.
+	p.send("printf '[%s]\\n' abcabcabc")
+	p.send("\x1b")
+	p.waitFor("\x1b[1 q")
+	p.send("Bfb;;,x\r")
+	p.waitFor("[abcacabc]")
+}
+
 // TestReefHighlightAndIndentEndToEnd drives the Round 2 display features
 // through a real pty: syntax-highlight SGR sequences in the repaint
 // stream (color is live — the pty makes colorEnabled true), auto-indent

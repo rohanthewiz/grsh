@@ -1340,6 +1340,12 @@ func (rl *Shell) viCharSearch() {
 	keys := rl.Keys.Caller()
 
 	switch keys[0] {
+	case ';':
+		rl.viRepeatFind(false)
+		return
+	case ',':
+		rl.viRepeatFind(true)
+		return
 	case 'F':
 		forward = false
 		skip = false
@@ -1450,8 +1456,57 @@ func (rl *Shell) viFindChar(forward, skip bool) {
 		return
 	}
 
+	// Kept for ; and , to repeat (N-095).
+	rl.lastFind = viFind{char: char, forward: forward, skip: skip, set: true}
+
+	rl.viFindTo(char, forward, skip, false)
+}
+
+// viFind is a vi character search: the character, the direction, and whether
+// the cursor stops one short of it (t and T).
+type viFind struct {
+	char    rune
+	forward bool
+	skip    bool
+	set     bool // A search has been made.
+}
+
+// viRepeatFind repeats the last character search: ; in the direction it went,
+// and , (reverse) the other way. The search kept is not changed, so , then ;
+// go back and forth. With no search made yet it does nothing.
+//
+// Both keys were bound to vi-char-search, which took any key but F, t and T
+// for f: ; read a character to find instead of repeating (N-095).
+func (rl *Shell) viRepeatFind(reverse bool) {
+	rl.History.SkipSave()
+
+	if !rl.lastFind.set {
+		rl.Iterations.Reset()
+		return
+	}
+
+	last := rl.lastFind
+	rl.viFindTo(last.char, last.forward != reverse, last.skip, true)
+}
+
+// viFindTo moves the cursor to the count-th occurrence of char, as viFindChar
+// describes, and is the part of it that ; and , repeat.
+//
+// A repeated t or T starts one place further on. The cursor is beside the
+// occurrence the last one stopped at, and a search from there would find that
+// one again and not move. Vim steps past it (unless cpo has ;), and so does
+// this. GNU readline does not, and ; after t stays where it is.
+func (rl *Shell) viFindTo(char rune, forward, skip, repeat bool) {
 	times := rl.Iterations.Get()
 	from := rl.cursor.Pos()
+
+	if repeat && skip {
+		if forward {
+			from++
+		} else {
+			from--
+		}
+	}
 
 	for i := 1; i <= times; i++ {
 		// Find starts one place past from, so it never returns from itself.

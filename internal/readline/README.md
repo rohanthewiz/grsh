@@ -46,6 +46,9 @@ Apache 2.0 ([LICENSE](LICENSE)), and MIT for `inputrc/`
 - Delete (`ESC[3~`) is bound in emacs, and Home and End in their `~` forms
   (`ESC[1~`, `ESC[7~`, `ESC[4~`, `ESC[8~`) in emacs, vi-insert and vi-command
   (N-096).
+- vi's `;` and `,` repeat the last `f`, `F`, `t` or `T`, forward and back. A
+  repeated `t` or `T` steps past the character it stopped beside, as Vim does
+  (N-095).
 - Left out: upstream's README, go.mod, go.sum, `.gitignore`, `.golangci.yml` and
   `.github/`.
 

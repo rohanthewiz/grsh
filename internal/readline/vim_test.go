@@ -131,3 +131,61 @@ func TestViLineStartsInInsertMode(t *testing.T) {
 		})
 	}
 }
+
+// TestViRepeatFind is N-095: ; and , are bound to vi-char-search, which took
+// any key but F, t and T for f, so ; read a character to find instead of
+// repeating the last find. Each step here runs one command from where the
+// last left the cursor, as typed one after another.
+func TestViRepeatFind(t *testing.T) {
+	// Occurrences of c in the line are at 2, 5 and 8.
+	const line = "abcabcabc"
+
+	type step struct {
+		key    string // The key that runs vi-char-search, and its character.
+		count  string
+		cursor int // Where the cursor is after it.
+	}
+
+	tests := []struct {
+		name  string
+		start int
+		steps []step
+	}{
+		{"f, then ; and ,", 0, []step{{"fc", "", 2}, {";", "", 5}, {";", "", 8}, {",", "", 5}}},
+		{"F, then ; and ,", 8, []step{{"Fc", "", 5}, {";", "", 2}, {",", "", 5}}},
+		{"t steps past the c it stopped at", 0, []step{{"tc", "", 1}, {";", "", 4}, {";", "", 7}, {",", "", 6}}},
+		{"T steps past the c it stopped at", 8, []step{{"Tc", "", 6}, {";", "", 3}, {",", "", 4}}},
+		{"a count", 0, []step{{"fc", "", 2}, {";", "2", 8}}},
+		{"none to repeat", 3, []step{{";", "", 3}, {",", "", 3}}},
+		{"none left in that direction", 0, []step{{"fc", "", 2}, {",", "", 2}}},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			rl := NewShell()
+			rl.line.Set([]rune(line)...)
+			rl.cursor.Set(test.start)
+
+			for _, step := range test.steps {
+				rl.Iterations.Add(step.count)
+				core.MatchedKeys(rl.Keys, []byte(step.key[:1]))
+
+				// The character for f, F, t or T, then a key that must still
+				// be waiting after it: ; and , read nothing.
+				rl.Keys.Feed(false, []rune(step.key[1:]+"Z")...)
+
+				rl.viCharSearch()
+
+				if got := rl.cursor.Pos(); got != step.cursor {
+					t.Errorf("after %q: cursor = %d, want %d", step.key, got, step.cursor)
+				}
+
+				if key, empty := core.PopKey(rl.Keys); empty || key != 'Z' {
+					t.Errorf("after %q: next key = %q (empty %v), want 'Z'", step.key, key, empty)
+				}
+
+				core.FlushUsed(rl.Keys)
+			}
+		})
+	}
+}
