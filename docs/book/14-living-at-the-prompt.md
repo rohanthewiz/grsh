@@ -30,7 +30,8 @@ Type an alias, and it shows what the alias stands for.
 
 Colours help too. The name of a command is green if there is such a command
 and red if there isn't, so you can often see a typing mistake before you
-press Enter.
+press Enter. `?name` is coloured the same way: green if the variable exists,
+red if it doesn't.
 
 ## Typing less
 
@@ -42,6 +43,40 @@ have typed before. Press → to accept one, or keep typing to ignore it.
 
 **↑** brings back earlier lines, and **Ctrl+R** searches them. `history` lists
 what you have entered in this session. A whole function counts as one entry.
+
+## Editing the line
+
+The keys you know from bash work here too.
+
+| Key | Does |
+|---|---|
+| Home, End, or Ctrl+A, Ctrl+E | go to the start or the end of the line |
+| Alt+B, Alt+F | go back or forward a word |
+| Ctrl+W | cut the word before the cursor |
+| Ctrl+U, Ctrl+K | cut everything before the cursor, or after it |
+| Ctrl+Y | put back what you cut |
+| Ctrl+_ | undo |
+| Ctrl+X Ctrl+E | open what you are typing in your `$EDITOR` |
+
+If your fingers know vi better, put this in `~/.inputrc`:
+
+```
+set editing-mode vi
+```
+
+From the next time you start grsh, each line begins in insert mode, and Esc
+takes you to command mode. The cursor tells you which one you are in: a bar
+for insert, a block for command.
+
+`~/.inputrc` is not grsh's own file. Bash reads it too, along with other
+programs that edit lines the same way. To change grsh and leave the rest
+alone, say so:
+
+```
+$if grsh
+set editing-mode vi
+$endif
+```
 
 ## Looking at things
 

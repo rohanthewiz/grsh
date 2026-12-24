@@ -821,6 +821,14 @@ shell sees 40
   strings, and comments. `{go interpolations}` inside shell lines stay
   plain. `?name` is green if the variable exists and red if it doesn't.
   Disabled under `NO_COLOR`, `TERM=dumb`, or a non-terminal.
+- **Line editing** — emacs keys by default, as in bash. `set
+  editing-mode vi` in the inputrc file switches to vi keys: each line
+  starts in insert mode, and the cursor is a bar there and a block in
+  command mode. The file is the first that exists of `$INPUTRC`,
+  `~/.inputrc` and `/etc/inputrc`, read when grsh starts. It is the one
+  GNU readline programs share, bash among them; settings between
+  `$if grsh` and `$endif` are for grsh alone. `Ctrl+X Ctrl+E` opens the
+  input in `$VISUAL`, or else `$EDITOR` (emacs mode).
 - **Ghost text** — fish-style inline autosuggestion: the most recent
   unit in `~/.grsh_units` that starts with what you've typed is shown
   dimmed after the cursor. `→` or `Ctrl+F` (at the end of the line)
