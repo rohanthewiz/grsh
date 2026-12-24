@@ -101,3 +101,63 @@ func TestMatchBindResolvesDeterministically(t *testing.T) {
 		}
 	}
 }
+
+// TestUnboundFunctionKeyIsDroppedWhole is N-094: the dispatcher stopped at the
+// first key of a function key's sequence that was no bind's prefix, and the
+// keys behind it ran as typed. F5 left ~ in the line, and in vi insert mode
+// its Esc went to command mode first, where the ~ changed case.
+func TestUnboundFunctionKeyIsDroppedWhole(t *testing.T) {
+	tests := []struct {
+		name, mode, input string
+		action            string // What runs: "" for nothing.
+	}{
+		{"F5", "emacs", "\x1b[15~", ""},
+		{"F12", "emacs", "\x1b[24~", ""},
+		{"Shift+F3", "emacs", "\x1b[1;2R", ""},
+		{"Shift+F1", "emacs", "\x1b[1;2P", ""},
+		{"Ctrl+F3", "emacs", "\x1b[1;5R", ""},
+		{"F5 in vi insert", "vi-insert", "\x1b[15~", ""},
+		{"Shift+F3 in vi insert", "vi-insert", "\x1b[1;2R", ""},
+
+		// Bound sequences still run.
+		{"Right", "emacs", "\x1b[C", "forward-char"},
+		{"Ctrl+Right", "emacs", "\x1b[1;5C", "forward-word"},
+		{"Ctrl+Delete", "emacs", "\x1b[3;5~", "kill-word"},
+		{"Delete in vi insert", "vi-insert", "\x1b[3~", "delete-char"},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			keys := &core.Keys{}
+			eng, _ := NewEngine(keys, &core.Iterations{})
+			eng.main = Mode(test.mode)
+
+			// A key typed behind the function key, in the same read.
+			keys.Feed(true, []rune(test.input+"z")...)
+
+			bind, _, prefix := MatchMain(eng)
+			if prefix {
+				t.Fatalf("matched only a prefix")
+			}
+
+			if bind.Action != test.action {
+				t.Errorf("action = %q, want %q", bind.Action, test.action)
+			}
+
+			var left []byte
+
+			for {
+				key, empty := core.PopKey(keys)
+				if empty {
+					break
+				}
+
+				left = append(left, key)
+			}
+
+			if string(left) != "z" {
+				t.Errorf("keys left = %q, want %q", left, "z")
+			}
+		})
+	}
+}

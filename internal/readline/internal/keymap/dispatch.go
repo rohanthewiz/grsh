@@ -64,6 +64,18 @@ func MatchMain(eng *Engine) (bind inputrc.Bind, command func(), prefix bool) {
 	// Find the target action, macro or command.
 	bind, prefix, read, _ := eng.dispatchKeys(binds)
 
+	// A function key that nothing is bound to is dropped whole (N-094).
+	dropped := false
+
+	if !prefix {
+		if rest, ok := eng.unboundCSI(read, binds); ok {
+			read = append(read, rest...)
+			bind = inputrc.Bind{}
+			eng.active = bind
+			dropped = true
+		}
+	}
+
 	if !bind.Macro {
 		command = eng.commands[bind.Action]
 	}
@@ -79,7 +91,7 @@ func MatchMain(eng *Engine) (bind inputrc.Bind, command func(), prefix bool) {
 
 	// Non-incremental search mode should always insert the keys
 	// if they did not exactly match one of the valid commands.
-	if eng.nonIncSearch && (command == nil || prefix) {
+	if eng.nonIncSearch && (command == nil || prefix) && !dropped {
 		bind = inputrc.Bind{Action: "self-insert"}
 		eng.active = bind
 		command = eng.resolve(bind)
@@ -176,6 +188,67 @@ func (m *Engine) dispatchKeys(binds map[string]inputrc.Bind) (bind inputrc.Bind,
 	}
 
 	return m.active, prefix, read, matched
+}
+
+// unboundCSI reports whether the keys read, and not matched, are the start of
+// a CSI sequence that no bind has: a function key nothing is bound to. If so,
+// it takes the rest of the sequence from the stack and returns it, so that the
+// caller can drop all of it.
+//
+// The dispatcher reads keys while they are the prefix of some bind and stops
+// at the first that is not. Without this, the keys behind that one ran as if
+// typed, and in vi insert mode the bind of the Esc ran first:
+//
+//	F5        ESC [ 1 5 ~     ESC[1 is a prefix (of ESC[1;5C), 5 is not: ~ was left
+//	Shift+F3  ESC [ 1 ; 2 R   ESC[1; is a prefix, 2 is not: R was left
+//	vi insert                 Esc went to command mode, and ~ changed case
+//
+// A CSI sequence has a known form: ESC [, parameter and intermediate bytes
+// (0x20 to 0x3f), and one final byte (0x40 to 0x7e). Bash leaves the same
+// tail in the line. zsh drops the whole sequence, and so does this.
+//
+// It applies to the main keymap only. A local keymap (menu-select, isearch)
+// hands the keys it does not match on to the main one, which may bind them.
+// The rest of a sequence is taken only from keys already in the stack: a
+// terminal writes a function key in one piece, and nothing waits here for a
+// final byte that may never come.
+func (m *Engine) unboundCSI(read []byte, binds map[string]inputrc.Bind) (rest []byte, ok bool) {
+	if len(read) < 3 || rune(read[0]) != inputrc.Esc || read[1] != '[' {
+		return nil, false
+	}
+
+	isFinal := func(key byte) bool { return key >= 0x40 && key <= 0x7e }
+	isParam := func(key byte) bool { return key >= 0x20 && key <= 0x3f }
+
+	// What follows the introducer must be the bytes of one sequence, with a
+	// final byte at most, and last. Anything else is not a function key.
+	for i, key := range read[2:] {
+		if isFinal(key) && i == len(read)-3 {
+			continue
+		}
+
+		if !isParam(key) {
+			return nil, false
+		}
+	}
+
+	// The dispatcher stops on a bound sequence too: that one runs.
+	if match, _ := m.matchBind(read, binds); match.Action != "" {
+		return nil, false
+	}
+
+	for last := read[len(read)-1]; !isFinal(last); {
+		key, empty := core.PeekKey(m.keys)
+		if empty || !(isParam(key) || isFinal(key)) {
+			break
+		}
+
+		core.PopKey(m.keys)
+		rest = append(rest, key)
+		last = key
+	}
+
+	return rest, true
 }
 
 func (m *Engine) matchBind(keys []byte, binds map[string]inputrc.Bind) (inputrc.Bind, []inputrc.Bind) {

@@ -528,8 +528,9 @@ func TestReefFunctionKeyLikeAProbeAnswerEndToEnd(t *testing.T) {
 			// Each key goes in a read of its own, once the line before it is
 			// drawn: drawn means the probe for that repaint has its answer.
 			// Neither key is bound, and what an unbound key leaves in the line
-			// is not this test's business (N-094), so only the start of the
-			// result is matched. %s keeps it out of the echo of the line.
+			// is TestReefUnboundFunctionKeyEndToEnd's business (N-094), so
+			// only the start of the result is matched. %s keeps it out of the
+			// echo of the line.
 			p.send("printf 'f3%s\\n' -alive")
 			p.waitFor("-alive")
 			p.send(shiftF3)
@@ -637,6 +638,42 @@ func TestReefMacroKeysGoFirstEndToEnd(t *testing.T) {
 	p.waitFor("ab")
 	p.send("\x18ez\r")
 	p.waitFor("[ababz]")
+}
+
+// TestReefUnboundFunctionKeyEndToEnd is N-094: the editor matched a function
+// key's sequence while it was the prefix of some bind, and the keys behind
+// the first one that was not ran as typed. F5 left ~ in the line. In vi insert
+// mode the Esc went to command mode first, where that ~ changed case.
+func TestReefUnboundFunctionKeyEndToEnd(t *testing.T) {
+	if testing.Short() {
+		t.Skip("builds a binary and drives a pty")
+	}
+	const f5, f12, shiftF3 = "\x1b[15~", "\x1b[24~", "\x1b[1;2R"
+
+	for _, mode := range []string{"emacs", "vi"} {
+		t.Run(mode, func(t *testing.T) {
+			inputrc := filepath.Join(t.TempDir(), "inputrc")
+			conf := "set cursor-position-probe off\nset editing-mode " + mode + "\n"
+			if err := os.WriteFile(inputrc, []byte(conf), 0o644); err != nil {
+				t.Fatalf("write inputrc: %v", err)
+			}
+			p := startShell(t, "INPUTRC="+inputrc)
+			p.waitFor("Ctrl+D to quit")
+			p.waitFor("grsh ")
+
+			// One key per read, as a terminal sends them, each once the line
+			// before it is drawn. The brackets keep the result apart from the
+			// echo of the line.
+			p.send("printf '[%s]\\n' ab")
+			p.waitFor("ab")
+			for _, key := range []string{f5, f12, shiftF3} {
+				p.send(key)
+				time.Sleep(100 * time.Millisecond)
+			}
+			p.send("cd\r")
+			p.waitFor("[abcd]")
+		})
+	}
 }
 
 // TestReefHighlightAndIndentEndToEnd drives the Round 2 display features

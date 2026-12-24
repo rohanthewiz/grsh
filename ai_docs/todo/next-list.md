@@ -32,19 +32,9 @@ Earlier closures live in the session docs.
   performance, **[ux]** usability — so the list reads by concern as well
   as by ID.
 
-**Next ID: N-096**
+**Next ID: N-097**
 
 ## Open
-
-- **N-094** · raised `2026-1223-2236-n089-n091-n092-f3-vi-find-and-insert` · value low
-  **[ux] An unbound function key leaves its tail in the line.** The
-  dispatcher matches a key sequence while it is a prefix of some bind and
-  stops at the first byte that is not. What follows that byte is then
-  dispatched as typed keys. Measured on a pty: F5 (`ESC[15~`) and F12 leave
-  `~`, Shift+F3 (`ESC[1;2R`) leaves `R`, Shift+F1 leaves `P`, and Ctrl+F3
-  leaves nothing. Bash does much the same, but zsh drops the whole sequence.
-  A CSI sequence has a known form (parameters, then one final byte from `@`
-  to `~`), so an unbound one could be read to its end and dropped.
 
 - **N-095** · raised `2026-1223-2236-n089-n091-n092-f3-vi-find-and-insert` · value low
   **[ux] vi: `;` and `,` read a character instead of repeating the last
@@ -53,6 +43,15 @@ Earlier closures live in the session docs.
   pty: `abcabc`, Esc, `0fb;x` leaves the line as it was (`;` takes `x` as
   the character to find), where bash deletes the second `b`. The last find
   (character, direction, skip) is not kept anywhere yet.
+
+- **N-096** · raised `SESSDOC2` · value medium
+  **[ux] emacs: Delete, and Home and End in their `~` forms, do nothing.**
+  The emacs keymap has no bind for `ESC[3~` (Delete), `ESC[1~` / `ESC[7~`
+  (Home) or `ESC[4~` / `ESC[8~` (End); vi-insert binds `ESC[3~` to
+  `delete-char`. Measured on a pty in grsh's default emacs mode: `abc`,
+  Left twice, Delete, `X` gives `aXbc`. Before N-094, `ESC[4~` also left a
+  `~` in the line. Bash gets these from terminfo; the fix here is binds in
+  the emacs overlay (internal/keymap/emacs.go).
 
 ## Validate
 
@@ -158,6 +157,18 @@ Wanted, but not next.
 ## Closed
 
 Newest first. Earlier closures live in the session docs.
+
+- **N-094** · raised `2026-1223-2236-n089-n091-n092-f3-vi-find-and-insert` · closed 2026-12-23, `SESSDOC2`
+  **An unbound function key is dropped whole.** `MatchMain` asks
+  `unboundCSI` whether the keys read are the start of a CSI sequence that
+  no bind has. If so, it reads the rest of the sequence to its final byte,
+  from keys already in the stack, and drops all of it with no command, so
+  the Esc's own bind no longer runs in vi insert mode. Local keymaps still
+  hand unmatched keys on to the main one. Checked by
+  TestUnboundFunctionKeyIsDroppedWhole (seven unbound keys in emacs and
+  vi-insert, three bound ones) and TestReefUnboundFunctionKeyEndToEnd (F5,
+  F12, Shift+F3 in emacs and vi). The pty test fails on the old code.
+  Found N-096.
 
 - **N-093** · raised `2026-1223-1654-n086-the-keys-behind-the-key` · closed 2026-12-23, `SESSDOC2`
   **Macro keys go before the keys typed behind them.** Every function that

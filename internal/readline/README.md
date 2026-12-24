@@ -40,6 +40,9 @@ Apache 2.0 ([LICENSE](LICENSE)), and MIT for `inputrc/`
   fed in front of what is left of the one that ran it, as in GNU readline.
   Keys a local keymap reads and does not use go back where they came from
   (`putBack`) (N-093).
+- A function key nothing is bound to is dropped whole in the main keymap: the
+  dispatcher reads a CSI sequence to its final byte (`unboundCSI`) instead of
+  leaving its tail to run as typed keys (N-094).
 - Left out: upstream's README, go.mod, go.sum, `.gitignore`, `.golangci.yml` and
   `.github/`.
 
