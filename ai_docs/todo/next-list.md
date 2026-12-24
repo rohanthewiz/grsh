@@ -49,7 +49,7 @@ Earlier closures live in the session docs.
   last recorded macro (Ctrl+X `e`) does the same. Macro keys have a queue of
   their own, and the dispatcher empties the typed one first.
 
-- **N-094** · raised `SESSDOC1` · value low
+- **N-094** · raised `2026-1223-2236-n089-n091-n092-f3-vi-find-and-insert` · value low
   **[ux] An unbound function key leaves its tail in the line.** The
   dispatcher matches a key sequence while it is a prefix of some bind and
   stops at the first byte that is not. What follows that byte is then
@@ -59,7 +59,7 @@ Earlier closures live in the session docs.
   A CSI sequence has a known form (parameters, then one final byte from `@`
   to `~`), so an unbound one could be read to its end and dropped.
 
-- **N-095** · raised `SESSDOC1` · value low
+- **N-095** · raised `2026-1223-2236-n089-n091-n092-f3-vi-find-and-insert` · value low
   **[ux] vi: `;` and `,` read a character instead of repeating the last
   find.** In the vi-command keymap both are bound to `vi-char-search`, and
   `viCharSearch` treats any key but `F`, `t` and `T` as `f`. Measured on a
@@ -172,7 +172,7 @@ Wanted, but not next.
 
 Newest first. Earlier closures live in the session docs.
 
-- **N-092** · raised `2026-1223-1654-n086-the-keys-behind-the-key` · closed 2026-12-23, `SESSDOC1`
+- **N-092** · raised `2026-1223-1654-n086-the-keys-behind-the-key` · closed 2026-12-23, `2026-1223-2236-n089-n091-n092-f3-vi-find-and-insert`
   **vi: each line starts in insert mode.** `Readline` calls
   `viStartInsert` before it draws the prompt (show-mode-in-prompt draws
   the mode as part of it). It moves vi-command, vi-move and vi to
@@ -181,7 +181,7 @@ Newest first. Earlier closures live in the session docs.
   TestReefViLineStartsInInsertModeEndToEnd does Esc, Enter, and a line at
   the next prompt. The end-to-end test fails on the old code.
 
-- **N-091** · raised `2026-1223-1654-n086-the-keys-behind-the-key` · closed 2026-12-23, `SESSDOC1`
+- **N-091** · raised `2026-1223-1654-n086-the-keys-behind-the-key` · closed 2026-12-23, `2026-1223-2236-n089-n091-n092-f3-vi-find-and-insert`
   **vi: a counted find reads its character once.** The four commands and
   `viCharSearch` call `viFindChar` once, and it alone applies the count.
   The search now steps from one occurrence to the next, not from the
@@ -191,7 +191,7 @@ Newest first. Earlier closures live in the session docs.
   and TestViCharSearchReadsItsCharacterOnce fail on the old code. Found
   N-095.
 
-- **N-089** · raised `2026-1223-1654-n086-the-keys-behind-the-key` · closed 2026-12-23, `SESSDOC1`
+- **N-089** · raised `2026-1223-1654-n086-the-keys-behind-the-key` · closed 2026-12-23, `2026-1223-2236-n089-n091-n092-f3-vi-find-and-insert`
   **Shift+F3 no longer freezes the prompt.** The key reader took a cursor
   answer out of every read, and sent it on a channel that only a waiting
   probe reads. Now it does that only while a probe waits for an answer
