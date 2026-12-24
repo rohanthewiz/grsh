@@ -28,6 +28,8 @@ Apache 2.0 ([LICENSE](LICENSE)), and MIT for `inputrc/`
 - A cursor answer is taken out of the input only while a probe waits for one
   (N-089). Shift+F3 (`ESC[1;2R`) and Ctrl+F3 (`ESC[1;5R`) have the form of an
   answer, and taking one with no probe waiting blocked the key reader for good.
+- vi's `f`, `F`, `t` and `T` read their character once and apply the count
+  in one place, stepping from one occurrence to the next (N-091).
 - Left out: upstream's README, go.mod, go.sum, `.gitignore`, `.golangci.yml` and
   `.github/`.
 

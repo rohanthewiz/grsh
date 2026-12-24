@@ -1356,11 +1356,8 @@ func (rl *Shell) viCharSearch() {
 		skip = false
 	}
 
-	vii := rl.Iterations.Get()
-
-	for i := 1; i <= vii; i++ {
-		rl.viFindChar(forward, skip)
-	}
+	// One character, read once: viFindChar applies the count (N-091).
+	rl.viFindChar(forward, skip)
 }
 
 // Set the specified mark at the cursor position.
@@ -1405,40 +1402,42 @@ func (rl *Shell) viEditCommandLine() {
 
 // Read a character from the keyboard, and move to the next occurrence of it in the line.
 func (rl *Shell) viFindNextChar() {
-	vii := rl.Iterations.Get()
-
-	for i := 1; i <= vii; i++ {
-		rl.viFindChar(true, false)
-	}
+	rl.viFindChar(true, false)
 }
 
 // Read a character from the keyboard, and move to the position just before the next occurrence of it in the line.
 func (rl *Shell) viFindNextCharSkip() {
-	vii := rl.Iterations.Get()
-
-	for i := 1; i <= vii; i++ {
-		rl.viFindChar(true, true)
-	}
+	rl.viFindChar(true, true)
 }
 
 // Read a character from the keyboard, and move to the previous occurrence of it in the line.
 func (rl *Shell) viFindPrevChar() {
-	vii := rl.Iterations.Get()
-
-	for i := 1; i <= vii; i++ {
-		rl.viFindChar(false, false)
-	}
+	rl.viFindChar(false, false)
 }
 
 // Read a character from the keyboard, and move to the position just after the previous occurrence of it in the line.
 func (rl *Shell) viFindPrevCharSkip() {
-	vii := rl.Iterations.Get()
-
-	for i := 1; i <= vii; i++ {
-		rl.viFindChar(false, true)
-	}
+	rl.viFindChar(false, true)
 }
 
+// viFindChar reads one character and moves to its count-th occurrence, ahead
+// of the cursor when forward is set and behind it otherwise. With skip (t and
+// T), the cursor stops one short of the occurrence, on the side it came from.
+//
+// The count is applied here and only here. The commands that call this used to
+// loop over the count as well, and since Get resets it, each pass read a
+// character of its own: 2fb waited for a second b (N-091).
+//
+// The search steps from one occurrence to the next, not from the cursor. With
+// skip, the cursor is left beside the occurrence it found, so a search from
+// the cursor would find that one again, and 2tb would stop at the first b:
+//
+//	line        x b x b x        2tb from the start
+//	occurrence     1   2         the search steps 0 -> 1 -> 3
+//	cursor        0   2          and the cursor ends one short of the 2nd
+//
+// As in GNU readline, the cursor moves to each occurrence as it is found, so
+// with fewer occurrences than the count it ends at the last one there is.
 func (rl *Shell) viFindChar(forward, skip bool) {
 	rl.History.SkipSave()
 
@@ -1452,13 +1451,16 @@ func (rl *Shell) viFindChar(forward, skip bool) {
 	}
 
 	times := rl.Iterations.Get()
+	from := rl.cursor.Pos()
 
 	for i := 1; i <= times; i++ {
-		pos := rl.line.Find(char, rl.cursor.Pos(), forward)
-
-		if pos == rl.cursor.Pos() || pos == -1 {
+		// Find starts one place past from, so it never returns from itself.
+		pos := rl.line.Find(char, from, forward)
+		if pos == -1 {
 			break
 		}
+
+		from = pos
 
 		if forward && skip {
 			pos--

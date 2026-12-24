@@ -32,7 +32,7 @@ Earlier closures live in the session docs.
   performance, **[ux]** usability — so the list reads by concern as well
   as by ID.
 
-**Next ID: N-095**
+**Next ID: N-096**
 
 ## Open
 
@@ -42,12 +42,6 @@ Earlier closures live in the session docs.
   and Ctrl+V `é` gives `^[i`. `quotedInsert` inserts what `strutil.Quote`
   makes for display. `selfInsert` has the exception for `é` (`output-meta`).
   How the line draws a real control character was not looked at.
-
-- **N-091** · raised `2026-1223-1654-n086-the-keys-behind-the-key` · value low
-  **[ux] vi: a counted find wants its character once per count.** `2fb` waits
-  for a second `b`, and takes whatever is typed next as that. The four
-  commands (`f`, `F`, `t`, `T`) loop over the count and read a key each time;
-  `viFindChar`, which they call, has a loop over the count of its own.
 
 - **N-092** · raised `2026-1223-1654-n086-the-keys-behind-the-key` · value low
   **[ux] vi: a line entered from command mode leaves the next prompt in
@@ -69,6 +63,14 @@ Earlier closures live in the session docs.
   leaves nothing. Bash does much the same, but zsh drops the whole sequence.
   A CSI sequence has a known form (parameters, then one final byte from `@`
   to `~`), so an unbound one could be read to its end and dropped.
+
+- **N-095** · raised `SESSDOC1` · value low
+  **[ux] vi: `;` and `,` read a character instead of repeating the last
+  find.** In the vi-command keymap both are bound to `vi-char-search`, and
+  `viCharSearch` treats any key but `F`, `t` and `T` as `f`. Measured on a
+  pty: `abcabc`, Esc, `0fb;x` leaves the line as it was (`;` takes `x` as
+  the character to find), where bash deletes the second `b`. The last find
+  (character, direction, skip) is not kept anywhere yet.
 
 ## Validate
 
@@ -174,6 +176,16 @@ Wanted, but not next.
 ## Closed
 
 Newest first. Earlier closures live in the session docs.
+
+- **N-091** · raised `2026-1223-1654-n086-the-keys-behind-the-key` · closed 2026-12-23, `SESSDOC1`
+  **vi: a counted find reads its character once.** The four commands and
+  `viCharSearch` call `viFindChar` once, and it alone applies the count.
+  The search now steps from one occurrence to the next, not from the
+  cursor, because `2tb` also stopped at the first `b`. With fewer
+  occurrences than the count, the cursor ends at the last one, as in GNU
+  readline. TestViFindReadsItsCharacterOnce (f, t, F, T with counts 1 to 3)
+  and TestViCharSearchReadsItsCharacterOnce fail on the old code. Found
+  N-095.
 
 - **N-089** · raised `2026-1223-1654-n086-the-keys-behind-the-key` · closed 2026-12-23, `SESSDOC1`
   **Shift+F3 no longer freezes the prompt.** The key reader took a cursor
