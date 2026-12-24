@@ -44,7 +44,7 @@ Earlier closures live in the session docs.
   the character to find), where bash deletes the second `b`. The last find
   (character, direction, skip) is not kept anywhere yet.
 
-- **N-096** · raised `SESSDOC2` · value medium
+- **N-096** · raised `2026-1224-0857-n090-n093-n094-control-chars-macros-function-keys` · value medium
   **[ux] emacs: Delete, and Home and End in their `~` forms, do nothing.**
   The emacs keymap has no bind for `ESC[3~` (Delete), `ESC[1~` / `ESC[7~`
   (Home) or `ESC[4~` / `ESC[8~` (End); vi-insert binds `ESC[3~` to
@@ -158,7 +158,7 @@ Wanted, but not next.
 
 Newest first. Earlier closures live in the session docs.
 
-- **N-094** · raised `2026-1223-2236-n089-n091-n092-f3-vi-find-and-insert` · closed 2026-12-23, `SESSDOC2`
+- **N-094** · raised `2026-1223-2236-n089-n091-n092-f3-vi-find-and-insert` · closed 2026-12-23, `2026-1224-0857-n090-n093-n094-control-chars-macros-function-keys`
   **An unbound function key is dropped whole.** `MatchMain` asks
   `unboundCSI` whether the keys read are the start of a CSI sequence that
   no bind has. If so, it reads the rest of the sequence to its final byte,
@@ -170,7 +170,7 @@ Newest first. Earlier closures live in the session docs.
   F12, Shift+F3 in emacs and vi). The pty test fails on the old code.
   Found N-096.
 
-- **N-093** · raised `2026-1223-1654-n086-the-keys-behind-the-key` · closed 2026-12-23, `SESSDOC2`
+- **N-093** · raised `2026-1223-1654-n086-the-keys-behind-the-key` · closed 2026-12-23, `2026-1224-0857-n090-n093-n094-control-chars-macros-function-keys`
   **Macro keys go before the keys typed behind them.** Every function that
   takes a key from the stack reads the macro queue first. The macro
   commands (a macro bind, Ctrl+X e, vi `@`, do-lowercase-version) feed in
@@ -181,7 +181,7 @@ Newest first. Earlier closures live in the session docs.
   gives `helloz`, a nested macro gives `ahellobz`, Ctrl+X e z gives
   `ababz`). All three fail on the old code.
 
-- **N-090** · raised `2026-1223-1654-n086-the-keys-behind-the-key` · closed 2026-12-23, `SESSDOC2`
+- **N-090** · raised `2026-1223-1654-n086-the-keys-behind-the-key` · closed 2026-12-23, `2026-1224-0857-n090-n093-n094-control-chars-macros-function-keys`
   **Ctrl+V inserts the key itself.** `quotedInsert` puts the key in the
   line, so the command gets 0x01 for Ctrl+V Ctrl+A, and é for Ctrl+V é.
   The display had never drawn a control character, so `displayLine` now
