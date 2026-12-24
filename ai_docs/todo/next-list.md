@@ -143,7 +143,7 @@ Wanted, but not next.
 
 Newest first. Earlier closures live in the session docs.
 
-- **N-095** · raised `2026-1223-2236-n089-n091-n092-f3-vi-find-and-insert` · closed 2026-12-24, `SESSDOC3`
+- **N-095** · raised `2026-1223-2236-n089-n091-n092-f3-vi-find-and-insert` · closed 2026-12-24, `2026-1224-1134-n096-n095-delete-home-end-and-vi-repeat-find`
   **vi: `;` and `,` repeat the last find.** `viFindChar` keeps the search
   in `Shell.lastFind`, and `viCharSearch` sends `;` and `,` to
   `viRepeatFind`, which replays it in the same or the other direction
@@ -153,7 +153,7 @@ Newest first. Earlier closures live in the session docs.
   fail on the old code) and TestReefViRepeatFindEndToEnd (`Bfb;;,x` on
   `abcabcabc` gives `abcacabc`, fails on the old code).
 
-- **N-096** · raised `2026-1224-0857-n090-n093-n094-control-chars-macros-function-keys` · closed 2026-12-24, `SESSDOC3`
+- **N-096** · raised `2026-1224-0857-n090-n093-n094-control-chars-macros-function-keys` · closed 2026-12-24, `2026-1224-1134-n096-n095-delete-home-end-and-vi-repeat-find`
   **emacs: Delete, Home and End work.** The emacs overlay binds `ESC[3~`
   to `delete-char`, and `ESC[1~` / `ESC[7~` and `ESC[4~` / `ESC[8~` to
   beginning- and end-of-line. vi-insert and vi-command, which lacked the
