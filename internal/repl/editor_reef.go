@@ -222,8 +222,8 @@ func newReefReader(sess *runner.Session, comp *completer, hist *historyStore) *r
 	// into a LATER prompt. Since N-093 the stack serves macro keys first,
 	// but the override stays the better design: it makes the newline and its
 	// indent one synchronous buffer edit during the Enter dispatch — no
-	// ordering to depend on, nothing for a fed space to trigger (completion,
-	// abbreviations), and it works in every keymap, vi-command included.
+	// key order to depend on, and it works in every keymap, vi-command
+	// included, where fed spaces would run as commands.
 	//
 	// The stock command (captured before the override lands in the same
 	// registry) still runs for everything this doesn't own: complete units,
