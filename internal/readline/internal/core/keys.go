@@ -8,6 +8,7 @@ import (
 	"os"
 	"regexp"
 	"sync"
+	"sync/atomic"
 	"unicode/utf8"
 
 	"github.com/rivo/uniseg"
@@ -33,15 +34,16 @@ var errInputWake = errors.New("readline: input wake")
 
 // Keys is used to read, manage and use keys input by the shell user.
 type Keys struct {
-	buf       []byte      // Keys read and waiting to be used.
-	matched   []rune      // Keys that have been successfully matched against a bind.
-	macroKeys []rune      // Keys that have been fed by a macro.
-	mustWait  bool        // Keys are in the stack, but we must still read stdin.
-	waiting   bool        // Currently waiting for keys on stdin.
-	reading   bool        // Currently reading keys out of the main loop.
-	keysOnce  chan []byte // Passing keys from the main routine.
-	cursor    chan []byte // Cursor coordinates has been read on stdin.
-	resize    chan bool   //nolint:unused // Resize events on Windows are sent on stdin; consumed only by the windows build.
+	buf       []byte       // Keys read and waiting to be used.
+	matched   []rune       // Keys that have been successfully matched against a bind.
+	macroKeys []rune       // Keys that have been fed by a macro.
+	mustWait  bool         // Keys are in the stack, but we must still read stdin.
+	waiting   bool         // Currently waiting for keys on stdin.
+	reading   bool         // Currently reading keys out of the main loop.
+	keysOnce  chan []byte  // Passing keys from the main routine.
+	cursor    chan []byte  // Cursor coordinates has been read on stdin.
+	cursorDue atomic.Int32 // Probes waiting for a cursor answer (see cursorAnswer).
+	resize    chan bool    //nolint:unused // Resize events on Windows are sent on stdin; consumed only by the windows build.
 
 	wakeMu    sync.Mutex // Guards the wake fields against RequestRefresh (other goroutine).
 	wakeR     int        // Read end of the async-refresh wake pipe.
@@ -472,6 +474,33 @@ func (k *Keys) Feed(begin bool, keys ...rune) {
 	} else {
 		k.macroKeys = append(k.macroKeys, keyBuf...)
 	}
+}
+
+// cursorAnswer takes a cursor answer out of a read of stdin, for the probe
+// that waits for it on k.cursor, and returns the keys that are left.
+//
+// An answer is taken only while a probe is waiting for one. Some keys look
+// exactly like an answer: xterm sends Shift+F3 as ESC[1;2R and Ctrl+F3 as
+// ESC[1;5R, which a terminal could equally send for row 1, column 2 or 5.
+// Taking such a key for an answer when no probe asked for one used to send
+// it on a channel that nobody reads, and the read blocked for good, Ctrl+C
+// included (N-089). With no probe waiting, the bytes are keys.
+//
+// While a probe does wait, such a key still reads as an answer, as it always
+// has: nothing in the bytes tells them apart. That window is one round trip
+// to the terminal per repaint, and the probe's own reads (GetCursorPos, when
+// no other routine is reading) share it.
+func (k *Keys) cursorAnswer(input []byte) (keys []byte) {
+	if k.cursorDue.Load() == 0 {
+		return input
+	}
+
+	cursor, keys := k.extractCursorPos(input)
+	if len(cursor) > 0 {
+		k.cursor <- cursor
+	}
+
+	return keys
 }
 
 func (k *Keys) extractCursorPos(keys []byte) (cursor, remain []byte) {

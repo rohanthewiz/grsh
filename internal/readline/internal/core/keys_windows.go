@@ -89,15 +89,10 @@ func (k *Keys) readInputFiltered() (keys []byte, err error) {
 			continue
 		}
 
-		// Always attempt to extract cursor position info.
-		// If found, strip it and keep the remaining keys.
-		cursor, keys := k.extractCursorPos(input)
-
-		if len(cursor) > 0 {
-			k.cursor <- cursor
-		}
-
-		return keys, nil
+		// GetCursorPos asks the console API on Windows, not the terminal, so
+		// no probe ever waits for an answer here, and cursorAnswer leaves a
+		// key like Shift+F3 (ESC[1;2R) to be a key.
+		return k.cursorAnswer(input), nil
 	}
 }
 

@@ -51,6 +51,12 @@ func (k *Keys) GetCursorPos() (x, y int) {
 	// screen, not still sitting in the output buffer.
 	term.FlushBuffer()
 
+	// From here until it returns, this probe waits for an answer, so the key
+	// reader takes one out of what it reads (cursorAnswer). The count goes up
+	// before the query is sent: no answer can be read before that.
+	k.cursorDue.Add(1)
+	defer k.cursorDue.Add(-1)
+
 	// Echo the query and wait for the main key
 	// reading routine to send us the response back.
 	fmt.Print("\x1b[6n")
@@ -133,15 +139,9 @@ func (k *Keys) readInputFiltered() (keys []byte, err error) {
 		return nil, err
 	}
 
-	// Always attempt to extract cursor position info.
-	// If found, strip it and keep the remaining keys.
-	cursor, keys := k.extractCursorPos(buf[:read])
-
-	if len(cursor) > 0 {
-		k.cursor <- cursor
-	}
-
-	return keys, nil
+	// A cursor answer, if a probe waits for one, goes to the probe. Whatever
+	// else was read is keys.
+	return k.cursorAnswer(buf[:read]), nil
 }
 
 // readStdin reads one chunk of input, but first waits (via poll) for stdin to

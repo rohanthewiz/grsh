@@ -496,6 +496,57 @@ func TestReefKeyArgumentKeepsKeysEndToEnd(t *testing.T) {
 	})
 }
 
+// TestReefFunctionKeyLikeAProbeAnswerEndToEnd is N-089: xterm sends Shift+F3 as
+// ESC[1;2R and Ctrl+F3 as ESC[1;5R, which have the form of an answer to the
+// cursor probe. The key reader took one for an answer with no probe waiting,
+// sent it on a channel that nobody reads, and blocked for good. The prompt
+// stopped, and Ctrl+C did not bring it back.
+//
+//	terminal writes   ESC[1;2R            the prompt is idle, no probe asked
+//	before            taken for an answer, the read blocks
+//	since             a key, dispatched like any other
+//
+// It is checked with the probe off, as the fault was found, and on, where the
+// prompt probes before each repaint but is idle when the key comes.
+func TestReefFunctionKeyLikeAProbeAnswerEndToEnd(t *testing.T) {
+	if testing.Short() {
+		t.Skip("builds a binary and drives a pty")
+	}
+	const shiftF3, ctrlF3 = "\x1b[1;2R", "\x1b[1;5R"
+
+	for _, probe := range []string{"off", "on"} {
+		t.Run("probe "+probe, func(t *testing.T) {
+			inputrc := filepath.Join(t.TempDir(), "inputrc")
+			conf := "set cursor-position-probe " + probe + "\n"
+			if err := os.WriteFile(inputrc, []byte(conf), 0o644); err != nil {
+				t.Fatalf("write inputrc: %v", err)
+			}
+			p := startShell(t, "INPUTRC="+inputrc)
+			p.waitFor("Ctrl+D to quit")
+			p.waitFor("grsh ")
+
+			// Each key goes in a read of its own, once the line before it is
+			// drawn: drawn means the probe for that repaint has its answer.
+			// Neither key is bound, and what an unbound key leaves in the line
+			// is not this test's business (N-094), so only the start of the
+			// result is matched. %s keeps it out of the echo of the line.
+			p.send("printf 'f3%s\\n' -alive")
+			p.waitFor("-alive")
+			p.send(shiftF3)
+			time.Sleep(100 * time.Millisecond)
+			p.send(ctrlF3)
+			time.Sleep(100 * time.Millisecond)
+			p.send("\r")
+			p.waitFor("f3-alive")
+
+			// The prompt is back, and takes a line.
+			p.waitFor("grsh ")
+			p.send("printf 'still%s\\n' -here\r")
+			p.waitFor("still-here")
+		})
+	}
+}
+
 // TestReefHighlightAndIndentEndToEnd drives the Round 2 display features
 // through a real pty: syntax-highlight SGR sequences in the repaint
 // stream (color is live — the pty makes colorEnabled true), auto-indent

@@ -25,6 +25,9 @@ Apache 2.0 ([LICENSE](LICENSE)), and MIT for `inputrc/`
   (N-086). An arrow or function key cancels the command and is then run.
   Ctrl+V (`quoted-insert`) reads with the new `ReadLiteral`, where Esc is a key
   like any other, and `prefix-meta` puts its key in front of those behind it.
+- A cursor answer is taken out of the input only while a probe waits for one
+  (N-089). Shift+F3 (`ESC[1;2R`) and Ctrl+F3 (`ESC[1;5R`) have the form of an
+  answer, and taking one with no probe waiting blocked the key reader for good.
 - Left out: upstream's README, go.mod, go.sum, `.gitignore`, `.golangci.yml` and
   `.github/`.
 

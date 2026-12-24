@@ -230,3 +230,51 @@ func TestReadKeyWhileAnotherRoutineWaits(t *testing.T) {
 		t.Errorf("stack = %q, want %q", got, "\x18bc")
 	}
 }
+
+// TestAKeyThatLooksLikeACursorAnswer is N-089. xterm sends Shift+F3 as
+// ESC[1;2R, which has the form of an answer to the cursor probe. With no probe
+// waiting, the key reader took it for one anyway, and sent it on a channel that
+// nobody reads: the read blocked for good, and the prompt with it.
+func TestAKeyThatLooksLikeACursorAnswer(t *testing.T) {
+	const shiftF3 = "\x1b[1;2R"
+
+	t.Run("no probe waits, so it is a key", func(t *testing.T) {
+		withStubStdin(t, readStep{data: []byte("a" + shiftF3 + "b")})
+
+		keys := &Keys{}
+		done := make(chan struct{})
+
+		go func() {
+			WaitAvailableKeys(keys, inputrc.NewDefaultConfig())
+			close(done)
+		}()
+
+		select {
+		case <-done:
+		case <-time.After(2 * time.Second):
+			t.Fatal("the key reader is blocked on a key it took for a cursor answer")
+		}
+
+		if got := string(keys.buf); got != "a"+shiftF3+"b" {
+			t.Errorf("stack = %q, want %q", got, "a"+shiftF3+"b")
+		}
+	})
+
+	t.Run("a probe waits, so it is the answer", func(t *testing.T) {
+		keys := &Keys{cursor: make(chan []byte, 1)}
+		keys.cursorDue.Add(1)
+
+		if got := string(keys.cursorAnswer([]byte("a" + shiftF3 + "b"))); got != "ab" {
+			t.Errorf("keys = %q, want %q", got, "ab")
+		}
+
+		select {
+		case got := <-keys.cursor:
+			if string(got) != shiftF3 {
+				t.Errorf("answer = %q, want %q", got, shiftF3)
+			}
+		default:
+			t.Error("the probe was sent no answer")
+		}
+	})
+}

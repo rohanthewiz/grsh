@@ -32,17 +32,9 @@ Earlier closures live in the session docs.
   performance, **[ux]** usability — so the list reads by concern as well
   as by ID.
 
-**Next ID: N-094**
+**Next ID: N-095**
 
 ## Open
-
-- **N-089** · raised `2026-1223-1654-n086-the-keys-behind-the-key` · value medium
-  **[rel] Shift+F3 freezes the prompt.** xterm-style terminals send it as
-  `ESC[1;2R`, which has the form of an answer to the cursor probe. The
-  editor's `readInputFiltered` takes it for one and sends it on a channel
-  that nobody reads, so it blocks for good, Ctrl+C included. Reproduced on a
-  pty with the probe off, with a stack dump; Ctrl+F3 and the like have the
-  same form. The likely fix is to look for an answer only while one is due.
 
 - **N-090** · raised `2026-1223-1654-n086-the-keys-behind-the-key` · value low
   **[ux] Ctrl+V inserts a picture of the key.** Ctrl+V Ctrl+A puts the two
@@ -67,6 +59,16 @@ Earlier closures live in the session docs.
   `"\C-xm": "hello"` in inputrc, Ctrl+X `m!` in one read gives `!hello`. The
   last recorded macro (Ctrl+X `e`) does the same. Macro keys have a queue of
   their own, and the dispatcher empties the typed one first.
+
+- **N-094** · raised `SESSDOC1` · value low
+  **[ux] An unbound function key leaves its tail in the line.** The
+  dispatcher matches a key sequence while it is a prefix of some bind and
+  stops at the first byte that is not. What follows that byte is then
+  dispatched as typed keys. Measured on a pty: F5 (`ESC[15~`) and F12 leave
+  `~`, Shift+F3 (`ESC[1;2R`) leaves `R`, Shift+F1 leaves `P`, and Ctrl+F3
+  leaves nothing. Bash does much the same, but zsh drops the whole sequence.
+  A CSI sequence has a known form (parameters, then one final byte from `@`
+  to `~`), so an unbound one could be read to its end and dropped.
 
 ## Validate
 
@@ -172,6 +174,17 @@ Wanted, but not next.
 ## Closed
 
 Newest first. Earlier closures live in the session docs.
+
+- **N-089** · raised `2026-1223-1654-n086-the-keys-behind-the-key` · closed 2026-12-23, `SESSDOC1`
+  **Shift+F3 no longer freezes the prompt.** The key reader took a cursor
+  answer out of every read, and sent it on a channel that only a waiting
+  probe reads. Now it does that only while a probe waits for an answer
+  (`cursorAnswer`, counted by `cursorDue`). Otherwise `ESC[1;2R` and
+  `ESC[1;5R` are keys. On Windows the probe asks the console and never
+  waits, so there they are always keys. Checked by
+  TestAKeyThatLooksLikeACursorAnswer and
+  TestReefFunctionKeyLikeAProbeAnswerEndToEnd, with the probe off and on.
+  Both fail on the old code. Found N-094.
 
 - **N-086** · raised `2026-1223-1435-n082-the-prompt-keeps-typed-keys` · closed 2026-12-23, `2026-1223-1654-n086-the-keys-behind-the-key`
   **Commands that read one more key keep the keys behind it.** `ReadKey`
