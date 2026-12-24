@@ -415,9 +415,12 @@ func (rl *Shell) quotedInsert() {
 		return
 	}
 
-	quoted, _ := strutil.Quote(key)
-
-	rl.cursor.InsertAt(quoted...)
+	// The key goes in as itself, as in bash: Ctrl+V Ctrl+A puts 0x01 in the
+	// line, and the command gets 0x01. It used to put the two characters ^A,
+	// strutil.Quote's picture of the key, and Ctrl+V é put ^[i (N-090). The
+	// display draws a control character's picture (strutil.QuoteControls),
+	// and keeps the cursor in step with it (strutil.LineSpan).
+	rl.cursor.InsertAt(key)
 }
 
 // Insert a tab character.

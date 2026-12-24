@@ -32,6 +32,10 @@ Apache 2.0 ([LICENSE](LICENSE)), and MIT for `inputrc/`
   in one place, stepping from one occurrence to the next (N-091).
 - Each line edited in vi starts in insert mode, as in bash, whatever mode the
   last one was accepted in (N-092).
+- Ctrl+V (`quoted-insert`) puts the key itself in the line, not its picture
+  (`^A`). The display draws a control character in caret notation and counts
+  it as two columns (`strutil.QuoteControls`, used by `displayLine` and
+  `LineSpan`) (N-090).
 - Left out: upstream's README, go.mod, go.sum, `.gitignore`, `.golangci.yml` and
   `.github/`.
 

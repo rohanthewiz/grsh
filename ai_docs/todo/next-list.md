@@ -36,13 +36,6 @@ Earlier closures live in the session docs.
 
 ## Open
 
-- **N-090** · raised `2026-1223-1654-n086-the-keys-behind-the-key` · value low
-  **[ux] Ctrl+V inserts a picture of the key.** Ctrl+V Ctrl+A puts the two
-  characters `^A` in the line, not the control character that bash inserts,
-  and Ctrl+V `é` gives `^[i`. `quotedInsert` inserts what `strutil.Quote`
-  makes for display. `selfInsert` has the exception for `é` (`output-meta`).
-  How the line draws a real control character was not looked at.
-
 - **N-093** · raised `2026-1223-1654-n086-the-keys-behind-the-key` · value low
   **[rel] Keys typed right behind a macro run before it.** With
   `"\C-xm": "hello"` in inputrc, Ctrl+X `m!` in one read gives `!hello`. The
@@ -171,6 +164,18 @@ Wanted, but not next.
 ## Closed
 
 Newest first. Earlier closures live in the session docs.
+
+- **N-090** · raised `2026-1223-1654-n086-the-keys-behind-the-key` · closed 2026-12-23, `SESSDOC2`
+  **Ctrl+V inserts the key itself.** `quotedInsert` puts the key in the
+  line, so the command gets 0x01 for Ctrl+V Ctrl+A, and é for Ctrl+V é.
+  The display had never drawn a control character, so `displayLine` now
+  draws each one in caret notation once the colors are in
+  (`strutil.QuoteControls`, which keeps the highlighter's SGR sequences as
+  escapes), and `LineSpan` counts it as two columns. Checked by
+  TestQuoteControls, TestLineSpanCountsAControlCharacterAsTwoColumns,
+  TestQuotedInsertDrawsAControlCharacter (screen and cursor column in a
+  vt10x emulator) and TestReefQuotedInsertPutsTheCharacterEndToEnd (od
+  shows `58 01 59`). Both pty tests fail on the old code.
 
 - **N-092** · raised `2026-1223-1654-n086-the-keys-behind-the-key` · closed 2026-12-23, `2026-1223-2236-n089-n091-n092-f3-vi-find-and-insert`
   **vi: each line starts in insert mode.** `Readline` calls

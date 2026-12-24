@@ -303,6 +303,10 @@ func (e *Engine) displayLine() {
 	// there can erase the edge glyph, so skip it in that case.
 	wrappedAtRightEdge := e.lineCol == 0 && e.line.Len() > 0
 	line = strutil.FormatTabs(line)
+	// Control characters the line holds are drawn as ^A and the like, after
+	// every color is in, so that a selection or highlight still finds its
+	// place by rune (N-090). LineSpan counts them the same way.
+	line = strutil.QuoteControls(line)
 	if !wrappedAtRightEdge {
 		line += term.ClearLineAfter
 	}

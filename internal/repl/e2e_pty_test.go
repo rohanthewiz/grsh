@@ -582,6 +582,24 @@ func TestReefViLineStartsInInsertModeEndToEnd(t *testing.T) {
 	p.waitFor("two-typed-as-text")
 }
 
+// TestReefQuotedInsertPutsTheCharacterEndToEnd is N-090: Ctrl+V Ctrl+A put the
+// two characters ^A in the line, so a command got a caret and a letter where
+// bash gives it the control character. od shows the bytes the command got.
+func TestReefQuotedInsertPutsTheCharacterEndToEnd(t *testing.T) {
+	if testing.Short() {
+		t.Skip("builds a binary and drives a pty")
+	}
+	p := startShell(t)
+	p.waitFor("Ctrl+D to quit")
+	p.waitFor("grsh ")
+
+	// The line draws the character as ^A (the editor's display test checks
+	// that), and the command gets 0x01 between X (58) and Y (59). tr squeezes
+	// the spaces, of which od puts more than one between bytes on macOS.
+	p.send("printf %s 'X\x16\x01Y' | od -An -tx1 | tr -s ' '\r")
+	p.waitFor("58 01 59")
+}
+
 // TestReefHighlightAndIndentEndToEnd drives the Round 2 display features
 // through a real pty: syntax-highlight SGR sequences in the repaint
 // stream (color is live — the pty makes colorEnabled true), auto-indent
