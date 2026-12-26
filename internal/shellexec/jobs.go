@@ -11,6 +11,7 @@ package shellexec
 // and stdin comes from /dev/null so they cannot steal interactive input.
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"os"
@@ -45,14 +46,21 @@ type Job struct {
 	pgid      int
 	pgidSet   chan struct{}
 	readyOnce sync.Once
-	// away closes when the job's first pipeline can do without this process:
-	// every stage of it is started and has been fed, or the job is over.
-	// pgidSet is too early for that, with a stage or more still to come.
-	away     chan struct{}
-	awayOnce sync.Once
+	// away closes when the job's pipeline at can do without this process: every
+	// stage of it is started and has been fed, or it is over. pgidSet is too
+	// early for that, with a stage or more still to come. Each pipeline of the
+	// chain has an away of its own (advance), and isAway says that it is closed.
+	away   chan struct{}
+	isAway bool
+	at     int // index in chain.Pipes
+	// chain is what the job runs, for Settle to say what is left of it. It is
+	// nil for an adopted job, which is one pipeline.
+	chain *Step
+	// stay is set by Settle, and keeps the job from starting another pipeline
+	// until it closes (Unsettle).
+	stay chan struct{}
 	// held is the recorder's Verdict.After, nil for a job that starts at once.
 	held     <-chan struct{}
-	lost     bool // Settle has given up on it
 	state    JobState
 	status   int
 	notified bool
@@ -150,13 +158,45 @@ func (t *JobTable) finish(j *Job, status int) {
 	t.mu.Lock()
 	j.state = JobDone
 	j.status = status
+	j.setAway()
 	t.mu.Unlock()
 	j.readyOnce.Do(func() { close(j.pgidSet) })
-	j.setAway()
 	close(j.Done)
 }
 
-func (j *Job) setAway() { j.awayOnce.Do(func() { close(j.away) }) }
+// setAway closes away. The caller has the lock.
+func (j *Job) setAway() {
+	if !j.isAway {
+		j.isAway = true
+		close(j.away)
+	}
+}
+
+// pipelineAway is setAway for pipeline i. It does nothing if the job has gone on
+// to the next one, which has its own way to go.
+func (t *JobTable) pipelineAway(j *Job, i int) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if j.at == i {
+		j.setAway()
+	}
+}
+
+// advance is called by the job's goroutine before it starts pipeline i. After a
+// Settle it does not return, unless there is an Unsettle: what Settle has called
+// not started is not started a moment later, while the process is on its way out.
+func (t *JobTable) advance(j *Job, i int) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	for j.stay != nil {
+		stay := j.stay
+		t.mu.Unlock()
+		<-stay
+		t.mu.Lock()
+	}
+	j.setAway() // whoever waits for the last pipeline looks again, and finds this one
+	j.at, j.away, j.isAway = i, make(chan struct{}), false
+}
 
 // settleWait is how long Settle waits. A job is on its way in milliseconds, also
 // on a busy machine. The one thing that takes longer is opening a fifo that has
@@ -164,8 +204,8 @@ func (j *Job) setAway() { j.awayOnce.Do(func() { close(j.away) }) }
 const settleWait = time.Second
 
 // Settle waits until every job can go on without this process, which is about to
-// end or to become another one. It returns the command lines of those that were
-// not started in time, for a message.
+// end or to become another one. It returns a message for each job that has
+// something left to start, which is lost.
 //
 //	launchJob ──▶ goroutine: open redirects, start stages, feed ──▶ away
 //	    │                       ▲
@@ -179,21 +219,33 @@ const settleWait = time.Second
 //
 // The job is stuck in opening its end until the script has got to its next line.
 //
-// Only the first pipeline of `a && b &` is waited for. The rest is lost if a is
-// not done by then, since b is for the job's goroutine to start (N-104).
+// Only the pipeline that a job has got to is waited for. In `a && b &` it is the
+// job's goroutine that starts b, so b is lost if a is still running:
+//
+//	a runs ─────────────────────────▶ a ends ──▶ b, in bash
+//	      ▲
+//	      └ Settle: "not started, as a is still running: && b &"
+//
+// Waiting for a is not an option, since `sleep 3600 && b &` would keep the script,
+// and whoever called it, for an hour. Going on without this process would take a
+// grsh for each such job, as bash forks a subshell. So it is said, and the script
+// can `wait` (N-104). It is said about `a || b &` too, though b is only missed if
+// a fails: nobody is there to see how a ends. The && or || in the message tells
+// the two apart.
+//
+// From here on no job starts another pipeline (advance), so that what has been
+// said stays true. A job that is over but for that ends as ever, and one that this
+// has been said about is not looked at again.
 //
 // A job that the recorder holds back is passed over: it is not certain that it
-// may ever start. So is one that an earlier Settle has given up on.
+// may ever start.
 func (t *JobTable) Settle() (lost []string) {
 	t.mu.Lock()
 	jobs := slices.Clone(t.jobs)
 	t.mu.Unlock()
-	late := time.After(settleWait) // for all of them together
-	var timedOut bool
+	late, cancel := context.WithTimeout(context.Background(), settleWait) // for all of them together
+	defer cancel()
 	for _, j := range jobs {
-		if j.lost {
-			continue
-		}
 		if j.held != nil {
 			select {
 			case <-j.held:
@@ -201,28 +253,59 @@ func (t *JobTable) Settle() (lost []string) {
 				continue
 			}
 		}
-		if !timedOut {
-			select {
-			case <-j.away:
-				continue
-			case <-late:
-				timedOut = true
-			}
-		}
-		select {
-		case <-j.away:
-		default:
-			j.lost = true
-			lost = append(lost, j.Cmdline)
+		if msg := t.settle(j, late); msg != "" {
+			lost = append(lost, msg)
 		}
 	}
 	return lost
 }
 
+// settle is Settle for one job. It returns "" if nothing of the job is lost.
+func (t *JobTable) settle(j *Job, late context.Context) string {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	// A loop, since the job can have gone on to its next pipeline when the one
+	// that was waited for is away: `echo x && b &` has no process to wait for in
+	// front of b, and b is started like the only pipeline of another job.
+	for !j.isAway && j.stay == nil && late.Err() == nil {
+		away := j.away
+		t.mu.Unlock()
+		select {
+		case <-away:
+		case <-late.Done():
+		}
+		t.mu.Lock()
+	}
+	if j.stay != nil || j.state == JobDone {
+		return ""
+	}
+	j.stay = make(chan struct{})
+	switch {
+	case !j.isAway:
+		return "not started, as it still waits to open a file: " + j.chain.from(j.at)
+	case j.chain != nil && j.at+1 < len(j.chain.Pipes):
+		running := Step{Pipes: j.chain.Pipes[j.at : j.at+1]}
+		return "not started, as " + running.Line() + " is still running: " + opText(j.chain.Ops[j.at]) + " " + j.chain.from(j.at+1)
+	}
+	return ""
+}
+
+// Unsettle lets the jobs go on after a Settle, for a process that did not end.
+func (t *JobTable) Unsettle() {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	for _, j := range t.jobs {
+		if j.stay != nil {
+			close(j.stay)
+			j.stay = nil
+		}
+	}
+}
+
 // SettleJobs is Settle, and says on w what has been lost.
 func (st *State) SettleJobs(w io.Writer) {
-	for _, line := range st.Jobs.Settle() {
-		fmt.Fprintf(w, "grsh: not started, as it still waits to open a file: %s\n", line)
+	for _, msg := range st.Jobs.Settle() {
+		fmt.Fprintf(w, "grsh: %s\n", msg)
 	}
 }
 
@@ -358,9 +441,9 @@ func (t *JobTable) AdoptStopped(cmdline string, pgid int, pids []int, order map[
 	j.statuses = statuses
 	j.pipefail = pipefail
 	j.stopNotified = true
+	j.setAway() // it was a foreground pipeline, so all of it is running
 	t.mu.Unlock()
 	j.readyOnce.Do(func() { close(j.pgidSet) })
-	j.setAway() // it was a foreground pipeline, so all of it is running
 	return j
 }
 
@@ -526,7 +609,7 @@ func launchJob(st *State, ao *shellparse.AndOr, ev WordEvaluator, stdio Stdio) (
 		st.Jobs.finish(job, v.Status)
 		return 0, nil
 	}
-	job.held = v.After
+	job.held, job.chain = v.After, step
 	// The End is the job's to report, from its goroutine, and to the recorder
 	// that saw it begin.
 	var ended func(status int)
@@ -566,7 +649,8 @@ func runJob(jt *JobTable, job *Job, pipes [][]preparedCmd, ops []shellparse.Logi
 				continue
 			}
 		}
-		status = runPreparedPipeline(jt, job, pl, stdio, pipefail)
+		jt.advance(job, i)
+		status = runPreparedPipeline(jt, job, i, pl, stdio, pipefail)
 	}
 	// Before finish, which is what lets a `wait` return: when the script goes
 	// on, the job's end has been recorded.
@@ -578,8 +662,8 @@ func runJob(jt *JobTable, job *Job, pipes [][]preparedCmd, ops []shellparse.Logi
 
 // runPreparedPipeline mirrors runPipes for pre-expanded commands, adding
 // job-control process semantics: the pipeline runs in its own process
-// group and reads stdin from /dev/null.
-func runPreparedPipeline(jt *JobTable, job *Job, cmds []preparedCmd, stdio Stdio, pipefail bool) int {
+// group and reads stdin from /dev/null. at is its place in the job's chain.
+func runPreparedPipeline(jt *JobTable, job *Job, at int, cmds []preparedCmd, stdio Stdio, pipefail bool) int {
 	n := len(cmds)
 	execs := make([]*exec.Cmd, n)
 	statuses := make([]int, n)
@@ -655,10 +739,14 @@ func runPreparedPipeline(jt *JobTable, job *Job, cmds []preparedCmd, stdio Stdio
 		}
 	}
 	closeAll(parentFiles)
-	go func() {
-		wiring.feeding.Wait()
-		job.setAway()
-	}()
+	// With no process to wait for the pipeline is over, and the job goes on to the
+	// next one at once. Calling it away would have Settle cut the chain here.
+	if pgid != 0 {
+		go func() {
+			wiring.feeding.Wait()
+			jt.pipelineAway(job, at)
+		}()
+	}
 
 	for i, c := range execs {
 		if !started[i] {

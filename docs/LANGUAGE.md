@@ -279,9 +279,18 @@ Deliberate v1 semantics (each differs from bash — see §8):
 - The interactive prompt announces finished jobs (`[1]  Done    cmd &`);
   scripts exit without waiting for jobs to finish (use `wait`). A job on the
   last line still runs. In `a && b &`, though, `b` is started by grsh when `a`
-  is done, and is lost if the script has ended by then: end it with `wait`, or
-  write `command sh -c 'a && b' &`. `$!` is the pid of
-  the last job started with `&`; `wait %N` + `status()` collects one.
+  is done, and is lost if the script has ended by then. grsh says so on stderr
+  as it leaves, and the exit status stays what it was:
+
+  ```
+  grsh: not started, as sleep 60 is still running: && ./deploy &
+  ```
+
+  With `||` in front, it is only missed if what is running fails. To have it
+  run, end the script with `wait`, or write `command sh -c 'a && b' &`. A signal
+  that ends grsh leaves it no time for the message.
+- `$!` is the pid of the last job started with `&`; `wait %N` + `status()`
+  collects one.
 
 ### Suspending with Ctrl+Z (interactive only)
 
@@ -1163,7 +1172,7 @@ the two is a grsh bug worth reporting with both outputs.
 | a builtin pipeline stage runs in a subshell, concurrently | it runs to completion as the pipeline is set up and its output is fed in; shell-changing builtins are refused there | no fork and no pid, so job control stays the processes' |
 | `$!` | `$!` (pid); `wait %N` + `status()` to collect | job specs are the handle; the pid is there for `kill -0 $!` and friends |
 | bg job shares tty stdin | stdin is `/dev/null` | jobs can't steal interactive input |
-| `a && b &` goes on after the script has ended | `b` does not run | there is no subshell to start it |
+| `a && b &` goes on after the script has ended | `b` does not run, and grsh says so on stderr | there is no subshell to start it |
 | `wait` blocks on stopped jobs | warns and skips them | a blocked shell could never resume them |
 | heredoc bodies expand `` ` `` and `{`...`}` freely | `$VAR`/`$(...)` only; `{expr}` stays literal | JSON/config bodies survive; quote the delimiter for fully raw |
 | heredocs inside `$(...)` | not supported | rarely needed; keeps one-line substitution |

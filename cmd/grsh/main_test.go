@@ -238,6 +238,9 @@ func TestJobAtTheEnd(t *testing.T) {
 		{"builtin into a pipe", "type ls | command cat > y &", nil},
 		{"several", "command true &\ncommand true &\ncommand sh -c 'echo x > y' &", nil},
 		{"recorded", `command sh -c "echo x > y" &`, []string{"--journal"}},
+		// Nothing has to end before y is made, so it is on its way like any other.
+		{"after a builtin", "echo a && command sh -c 'echo x > y' &", nil},
+		{"after what does not run", "false && command nosuch || command sh -c 'echo x > y' &", nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -278,11 +281,91 @@ func TestJobAtTheEnd(t *testing.T) {
 		writeScript(t, dir, "s.grsh", "command cat < fifo &\necho on\n")
 		begin := time.Now()
 		r := run(t, bin, dir, "--journal", "s.grsh")
-		if r.code != 0 || r.stdout != "on\n" || r.stderr != "grsh: not started, as it still waits to open a file: cat &\n" {
+		if r.code != 0 || r.stdout != "on\n" || r.stderr != "grsh: not started, as it still waits to open a file: command cat < fifo &\n" {
 			t.Errorf("%+v", r)
 		}
 		if took := time.Since(begin); took > 5*time.Second {
 			t.Errorf("it took %s", took)
+		}
+	})
+}
+
+// TestChainAtTheEnd: in `a && b &`, b is not started if a is still running when
+// grsh leaves. grsh does not stay for it, and says so.
+func TestChainAtTheEnd(t *testing.T) {
+	bin := buildBinary(t)
+	t.Setenv("HOME", t.TempDir())
+	const slow = 1500 * time.Millisecond // `command sleep 1.5`
+	for _, tc := range []struct {
+		name, src string
+		args      []string
+		stderr    string
+		code      int
+		y         bool // whether y is made
+	}{
+		{name: "and", src: "command sleep 1.5 && command touch y &",
+			stderr: "grsh: not started, as command sleep 1.5 is still running: && command touch y &\n"},
+		{name: "or", src: "command sleep 1.5 || command touch y > 'a b' &",
+			stderr: "grsh: not started, as command sleep 1.5 is still running: || command touch y > 'a b' &\n"},
+		{name: "in the middle", src: "true && command sleep 1.5 | command cat && command touch y || command touch z &",
+			stderr: "grsh: not started, as command sleep 1.5 | command cat is still running: && command touch y || command touch z &\n"},
+		{name: "several", src: "command sleep 1.5 && command touch y &\ncommand sleep 1.5 &\ncommand sleep 1.5 && command touch z &",
+			stderr: "grsh: not started, as command sleep 1.5 is still running: && command touch y &\n" +
+				"grsh: not started, as command sleep 1.5 is still running: && command touch z &\n"},
+		{name: "exit status", src: "command sleep 1.5 && command touch y &\nexit 3", code: 3,
+			stderr: "grsh: not started, as command sleep 1.5 is still running: && command touch y &\n"},
+		{name: "exec", src: "command sleep 1.5 && command touch y &\nexec sh -c 'echo in >&2'",
+			stderr: "grsh: not started, as command sleep 1.5 is still running: && command touch y &\nin\n"},
+		// Two calls of Settle, and one message.
+		{name: "recorded", src: "command sleep 1.5 && command touch y &", args: []string{"--journal"},
+			stderr: "grsh: not started, as command sleep 1.5 is still running: && command touch y &\n"},
+		{name: "passed over", src: "false && command touch y &"},
+		{name: "nothing left", src: "true && command sleep 1.5 &"},
+		{name: "wait", src: "command sleep 0.1 && command touch y &\nwait", y: true},
+		{name: "over in time", src: "command true && command touch y &\ncommand sleep 0.7", y: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			writeScript(t, dir, "s.grsh", tc.src+"\n")
+			// A file and not a pipe, which the job would keep open, and Run waits
+			// for the end of a pipe.
+			errs, err := os.Create(filepath.Join(dir, "stderr"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer errs.Close()
+			cmd := exec.Command(bin, append(tc.args, "s.grsh")...)
+			cmd.Dir, cmd.Stderr = dir, errs
+			begin := time.Now()
+			_ = cmd.Run()
+			took := time.Since(begin)
+			stderr, err := os.ReadFile(errs.Name())
+			if code := cmd.ProcessState.ExitCode(); err != nil || string(stderr) != tc.stderr || code != tc.code {
+				t.Errorf("exit %d, %v, stderr:\n%swant %d:\n%s", code, err, stderr, tc.code, tc.stderr)
+			}
+			if !tc.y {
+				// Long enough for what is running to end, and for y to be made after.
+				time.Sleep(time.Until(begin.Add(slow + 500*time.Millisecond)))
+			}
+			if _, err := os.Stat(filepath.Join(dir, "y")); (err == nil) != tc.y {
+				t.Errorf("y: %v", err)
+			}
+			if took >= slow {
+				t.Errorf("grsh stayed for %s", took)
+			}
+		})
+	}
+
+	// grsh is still there after an exec that fails, and so is the job.
+	t.Run("failed exec", func(t *testing.T) {
+		t.Parallel()
+		dir := t.TempDir()
+		writeScript(t, dir, "bad", "#!/nosuch/interpreter\n")
+		writeScript(t, dir, "s.grsh", "command sleep 0.5 && command touch y &\nexec ./bad\nwait\n")
+		r := run(t, bin, dir, "s.grsh")
+		if _, err := os.Stat(filepath.Join(dir, "y")); err != nil || !strings.Contains(r.stderr, "not started") {
+			t.Errorf("y: %v, %+v", err, r)
 		}
 	})
 }

@@ -138,7 +138,9 @@ logic has to run in the background, put it in a script and start that:
 
 **A script doesn't wait on its way out.** When it reaches the end, it ends,
 whether its jobs have finished or not. If their work matters, end with
-`wait`.
+`wait`. A job like `make && ./deploy &` needs it most: with the script gone,
+nobody is left to start `./deploy` when `make` is done. grsh tells you what it
+did not start.
 
 ## Try it
 

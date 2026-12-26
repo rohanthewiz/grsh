@@ -2,7 +2,9 @@ package shellexec
 
 import (
 	"bytes"
+	"os"
 	"os/exec"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -147,5 +149,113 @@ func TestSettlePassesOver(t *testing.T) {
 	begin := time.Now()
 	if lost := st.Jobs.Settle(); len(lost) != 0 || time.Since(begin) > settleWait/2 {
 		t.Errorf("lost %q after %s", lost, time.Since(begin))
+	}
+}
+
+// TestSettleHoldsTheRest: what Settle has called not started stays that way, also if
+// the pipeline before it ends while the process is still there. Unsettle lets it go.
+func TestSettleHoldsTheRest(t *testing.T) {
+	st := NewState()
+	t.Chdir(t.TempDir())
+	runLine(t, st, "sleep 0.2 && touch y &")
+	want := []string{"not started, as sleep 0.2 is still running: && touch y &"}
+	if lost := st.Jobs.Settle(); !slices.Equal(lost, want) {
+		t.Fatalf("lost %q, want %q", lost, want)
+	}
+	time.Sleep(600 * time.Millisecond)
+	if _, err := os.Stat("y"); err == nil {
+		t.Error("started after all")
+	}
+	// It is not over either, so a journal does not get an end for it.
+	if n := len(st.Jobs.Running()); n != 1 {
+		t.Errorf("%d jobs running", n)
+	}
+	if lost := st.Jobs.Settle(); len(lost) != 0 {
+		t.Errorf("said again: %q", lost)
+	}
+	st.Jobs.Unsettle()
+	runLine(t, st, "wait")
+	if _, err := os.Stat("y"); err != nil {
+		t.Error(err)
+	}
+}
+
+// TestSettleLetsAJobEnd: a job with nothing left to start ends as ever after a
+// Settle, and that includes one whose rest is passed over.
+func TestSettleLetsAJobEnd(t *testing.T) {
+	st := NewState()
+	runLine(t, st, "sleep 0.1 &")
+	runLine(t, st, "sleep 0.1 || sleep 60 &")
+	if lost := st.Jobs.Settle(); len(lost) != 1 {
+		t.Errorf("lost %q", lost)
+	}
+	for _, j := range st.Jobs.All() {
+		select {
+		case <-j.Done:
+		case <-time.After(5 * time.Second):
+			t.Errorf("job %d does not end", j.ID)
+		}
+	}
+}
+
+// TestSettleStuckInTheMiddle: the pipeline that waits for a fifo is not the first.
+func TestSettleStuckInTheMiddle(t *testing.T) {
+	st := NewState()
+	t.Chdir(t.TempDir())
+	if err := syscall.Mkfifo("fifo", 0o600); err != nil {
+		t.Fatal(err)
+	}
+	runLine(t, st, "true && cat < fifo && touch y &")
+	want := []string{"not started, as it still waits to open a file: cat < fifo && touch y &"}
+	if lost := st.Jobs.Settle(); !slices.Equal(lost, want) {
+		t.Errorf("lost %q, want %q", lost, want)
+	}
+	// Let the goroutine go.
+	st.Jobs.Unsettle()
+	if err := os.WriteFile("fifo", nil, 0); err != nil {
+		t.Fatal(err)
+	}
+	runLine(t, st, "wait")
+}
+
+// TestSettleFollowsTheChain: a job goes on to its next pipeline while Settle waits
+// for the one before. That one is over and must not be waited for until the time is
+// up, and what is late from it (its feeder) says nothing about the new one.
+func TestSettleFollowsTheChain(t *testing.T) {
+	jt := NewJobTable()
+	j := jt.Add("a && b &")
+	go func() {
+		time.Sleep(50 * time.Millisecond) // Settle is waiting by now
+		jt.advance(j, 1)
+		jt.pipelineAway(j, 0)
+		jt.mu.Lock()
+		early := j.isAway
+		jt.mu.Unlock()
+		if early {
+			t.Error("the second pipeline is away because the first one is")
+		}
+		jt.finish(j, 0)
+	}()
+	begin := time.Now()
+	if lost := jt.Settle(); len(lost) != 0 || time.Since(begin) > settleWait/2 {
+		t.Errorf("lost %q after %s", lost, time.Since(begin))
+	}
+	<-j.Done
+}
+
+// TestNoProcessIsNotAway: a pipeline of builtins leaves nothing running, so the job
+// is about to go on. If it counted as away, Settle could cut the chain there, and b
+// of `echo x && b &` would be lost now and then. A script hits that too rarely to
+// be a test.
+func TestNoProcessIsNotAway(t *testing.T) {
+	jt := NewJobTable()
+	j := jt.Add("echo x &")
+	jt.advance(j, 0)
+	runPreparedPipeline(jt, j, 0, []preparedCmd{{argv: []string{"echo", "x"}, rec: &recording{}}}, Stdio{}, false)
+	time.Sleep(50 * time.Millisecond) // it would be a goroutine that says so
+	jt.mu.Lock()
+	defer jt.mu.Unlock()
+	if j.isAway {
+		t.Error("away, with the next pipeline still to be started")
 	}
 }

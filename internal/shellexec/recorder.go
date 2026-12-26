@@ -394,15 +394,24 @@ func (s *Step) Line() string {
 	return line
 }
 
+// from is Line for what is left of a job's chain at pipeline i.
+func (s *Step) from(i int) string {
+	rest := Step{Pipes: s.Pipes[i:], Ops: s.Ops[i:], Background: s.Background}
+	return rest.Line()
+}
+
+func opText(op shellparse.LogicOp) string {
+	if op == shellparse.OrOp {
+		return "||"
+	}
+	return "&&"
+}
+
 func (s *Step) render() (line, bodies string) {
 	var b, here strings.Builder
 	for i, pipe := range s.Pipes {
 		if i > 0 {
-			op := " && "
-			if s.Ops[i-1] == shellparse.OrOp {
-				op = " || "
-			}
-			b.WriteString(op)
+			b.WriteString(" " + opText(s.Ops[i-1]) + " ")
 		}
 		for j, stage := range pipe {
 			if j > 0 {
