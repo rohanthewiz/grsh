@@ -141,8 +141,8 @@ func showRun(root, name string, out io.Writer) error {
 	if len(r.Held) > 0 {
 		fmt.Fprintf(out, "waiting  not run yet, and run by grsh abandon %s:\n%s", r.short(), heldList(r.Held))
 	}
-	if p, err := r.point(); err == nil {
-		fmt.Fprintf(out, "resume   grsh resume %s would %s\n", r.short(), r.goesOn(p))
+	if _, _, err := r.propose(); err == nil {
+		fmt.Fprintf(out, "resume   grsh resume %s would %s\n", r.short(), r.goesOn())
 	}
 
 	fmt.Fprintln(out)
@@ -168,7 +168,7 @@ func showRun(root, name string, out io.Writer) error {
 		if !e.Ended.IsZero() {
 			took = roundTime(e.Ended.Sub(e.Started)).String()
 		}
-		fmt.Fprintf(w, "%s\t%s\t%s\t%s\n", locText(e.Loc), state, took, e.Text)
+		fmt.Fprintf(w, "%s\t%s\t%s\t%s\n", r.specText(e), state, took, e.Text)
 	}
 	if err := w.Flush(); err != nil {
 		return err
@@ -273,5 +273,6 @@ func Report(w io.Writer, runID string, passed []Failure) {
 	if n := len(ls) - reportMax; n > 0 {
 		fmt.Fprintf(w, "  and %d more\n", n)
 	}
-	fmt.Fprintf(w, "  All of it: grsh runs show %s\n", runID[strings.LastIndexByte(runID, '-')+1:])
+	id := runID[strings.LastIndexByte(runID, '-')+1:]
+	fmt.Fprintf(w, "  All of it:               grsh runs show %s\n  Again from one of them:  grsh resume %s --from LINE\n", id, id)
 }

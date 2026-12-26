@@ -357,8 +357,8 @@ warning are there now. Where it differs from this plan, or adds to it:
 - **The error is followed back to its command** by identity: the error at the
   bottom of the chain is the same value however it is wrapped, joined or given
   to `panic`. No attribute is added, since `%v` of an error would show it.
-- **A Go error is refused if commands other than prints ran since** the one it
-  came from. Those would run twice. N-100 can ask.
+- **A Go error asks if commands other than prints ran since** the one it came
+  from. Those would run twice. (N-099 refused it, N-100 asks.)
 - **A run whose defers ran because of the failure is refused** (`cleaned`): one
   that might have recovered and did not, or one that failed itself on the way.
 - **`abandon` runs the saved copies** of the script and of what it sources, so it
@@ -377,6 +377,38 @@ warning are there now. Where it differs from this plan, or adds to it:
   start, so a run that succeeds says nothing extra.
 - `time.Time` values lose their monotonic clock reading in the first run too, or
   a difference between two would not be the same again.
+
+*As built (N-100, `resume.go`, `note.go`, `cmd/grsh/resume.go`):*
+
+- **A question is data** (`question`): a text, and answers that each have a flag.
+  At a terminal it is asked. Without one it is the error, with the flags listed,
+  so the two cannot say different things.
+- **`--from` is exact.** A line where several commands ran is not enough, and grsh
+  lists them as `12.1`, `12.2` ... `runs show` numbers them in the same way.
+  `--from end` is after the last command. Lines are those of the script when the
+  commands ran, and a resume moves the rows it goes over to the new lines, so a
+  run never has lines of two versions.
+- **The invariant needs two numbers.** `defer_reg` is when the deferred call was
+  registered and `defer_at` the first event in it. A point P is refused for a
+  command with `defer_reg <= P < defer_at`. With `defer_reg` alone, going on in
+  the middle of a cleanup would be refused too. If nothing before P is skipped,
+  any P is safe.
+- **`exit N` with no failed command** goes on at the `exit`, and not after it: by
+  then the script may not have it any more.
+- **A script whose last line failed** goes on at that line. The table above does
+  not have that case.
+- **"Done" cannot be said of a command in a `$(...)`**, since nobody knows what it
+  printed. A capture is marked in the fingerprint for that.
+- **A job that is started again waits until the replay is over**
+  (`Verdict.After`), so that a resume refused later on has started nothing. It
+  is not offered if the script has read `$!`: the script would go on with the
+  old number, and may `kill` it.
+- **A restart of the machine is known by the boot ID.** With a command in doubt it
+  only changes the words of the question. Without one it asks whether to go on
+  after the last command known.
+- **Prints may repeat after `kill -9`**, those since the last command. A row for
+  each would cost more than the commands do. A builtin like `echo` has no row
+  until it is over, so one that was running at that moment runs again.
 
 `xtrace`, `--plan`, recording and replay are four implementations of this one
 interface. That is why `xtrace` is phase 0: it proves the hook is in the right

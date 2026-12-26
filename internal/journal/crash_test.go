@@ -30,6 +30,9 @@ import (
 //	stop at command k ──▶ resume    ──▶ files B, output B1+B2, status B    A = B
 //	stop at command k ──▶ abandon   ──▶ what stopping there does without holding
 //
+// Stopping is one of five things: the command fails, Ctrl+C, or kill -9 before the
+// command, right after it, and once its end is written.
+//
 // So it makes its own cases, and whatever a script does is a test of resuming
 // in the middle of that.
 
@@ -38,6 +41,8 @@ const (
 	stopFail      = "fail"      // the command fails, and errexit ends the script
 	stopInterrupt = "interrupt" // Ctrl+C while it runs
 	stopCrash     = "crash"     // kill -9 before it runs
+	stopDone      = "done"      // kill -9 after it has run, before its end is written
+	stopAfter     = "after"     // kill -9 after that
 	stopUnwind    = "unwind"    // Ctrl+C, in a shell that it does not end, so that the cleanups run
 )
 
@@ -58,7 +63,7 @@ func (s *stopper) Begin(step *shellexec.Step) (shellexec.Verdict, error) {
 	if s.how == stopUnwind && step.Event >= s.at && !*s.done && s.InDefer() {
 		return v, err // it is a cleanup, and is completed first
 	}
-	if err != nil || step.Event < s.at || *s.done {
+	if err != nil || step.Event < s.at || *s.done || s.how == stopDone || s.how == stopAfter {
 		return v, err
 	}
 	*s.done = true
@@ -78,6 +83,20 @@ func (s *stopper) Begin(step *shellexec.Step) (shellexec.Verdict, error) {
 		runtime.Goexit()
 	}
 	panic("unknown way to stop")
+}
+
+func (s *stopper) End(step *shellexec.Step, res shellexec.Result) {
+	hit := step.Event == s.at && !step.Background
+	if hit && s.how == stopAfter {
+		s.Journal.End(step, res)
+	}
+	if hit && (s.how == stopDone || s.how == stopAfter) {
+		*s.done = true
+		s.WaitJobs()
+		s.Crash()
+		runtime.Goexit()
+	}
+	s.Journal.End(step, res)
 }
 
 // tracer keeps what really runs.
@@ -126,6 +145,7 @@ type attempt struct {
 	trace     []string
 	id        string
 	ended     bool // and not killed on the way
+	how       string
 }
 
 // run runs the script. start puts the journal in the session, and may be nil.
@@ -211,12 +231,17 @@ func (w *world) first(k int64, how string, noHold bool) (a attempt, ok bool) {
 }
 
 func (w *world) again(id string, abandon bool) attempt {
+	return w.resume(id, journal.Options{Abandon: abandon})
+}
+
+func (w *world) resume(id string, opt journal.Options) attempt {
 	return w.run(func(sess *runner.Session, warn *bytes.Buffer) (*journal.Journal, error) {
 		r, err := journal.Find(id)
 		if err != nil {
 			return nil, err
 		}
-		return sess.ResumeJournal(r, journal.Options{Warn: warn, Abandon: abandon})
+		opt.Warn = warn
+		return sess.ResumeJournal(r, opt)
 	})
 }
 
@@ -227,6 +252,31 @@ func (w *world) recorded(id string) *journal.Run {
 		w.t.Fatal(err)
 	}
 	return r
+}
+
+// save copies the world, and returns a function that puts it back as it was. The
+// directories stay the same ones, since their names are in the journal.
+func (w *world) save() (restore func()) {
+	saved := []string{w.t.TempDir(), w.t.TempDir()}
+	dirs := []string{w.dir, w.home}
+	check := func(err error) {
+		if err != nil {
+			w.t.Fatal(err)
+		}
+	}
+	for i := range dirs {
+		check(os.CopyFS(saved[i], os.DirFS(dirs[i])))
+	}
+	return func() {
+		for i := range dirs {
+			names, err := os.ReadDir(dirs[i])
+			check(err)
+			for _, n := range names {
+				check(os.RemoveAll(filepath.Join(dirs[i], n.Name())))
+			}
+			check(os.CopyFS(dirs[i], os.DirFS(saved[i])))
+		}
+	}
 }
 
 // files is everything in the directory, with what is in it.
@@ -259,11 +309,23 @@ func same(t *testing.T, what, got, want string) {
 	}
 }
 
+// unrepeat returns want if that is got without a block that comes twice in a row,
+// and otherwise got.
+func unrepeat(got, want string) string {
+	n := len(got) - len(want)
+	for i := 0; n > 0 && i+2*n <= len(got); i++ {
+		if got[i:i+n] == got[i+n:i+2*n] && got[:i]+got[i+n:] == want {
+			return want
+		}
+	}
+	return got
+}
+
 // crashShards is how many processes the crash test is split over. The working
 // directory and the environment belong to a process, and scripts change both, so
 // t.Parallel is out. Most of the time goes into fsync, so a few of them do not
 // need as many processors.
-const crashShards = 6
+const crashShards = 8
 
 // TestCrash runs itself in several processes, each with a part of the cases.
 func TestCrash(t *testing.T) {
@@ -327,69 +389,127 @@ func crash(t *testing.T, script string, mine func() bool) {
 	// A script that turns the trace on takes the place of ours.
 	traced := !strings.Contains(string(src), "xtrace(")
 	for _, e := range w.recorded(plain.id).Events {
-		if !e.Command() || e.Kind == "act" || e.Kind == "job" {
+		if !e.Command() || e.Kind == "act" || e.Kind == "job" || !mine() {
 			continue
 		}
-		for _, how := range []string{stopFail, stopInterrupt} {
-			if !mine() {
-				continue
+		at := fmt.Sprintf("line %d, %s", e.Loc.Line, e.Text)
+		// These get a row when they are over. If kill -9 comes before that, what
+		// Go code had printed since the last row is printed once more, and one
+		// that changes the shell is run once more, which it is in any case.
+		late := e.Kind == "quick" || e.Kind == "shell"
+		// check compares a run that was stopped and resumed with the plain one.
+		check := func(t *testing.T, w *world, one, two attempt) {
+			t.Helper()
+			same(t, "error, stopped at "+at, two.err, plain.err)
+			got, files := one.out+two.out, w.files()
+			if late && (one.how == stopCrash || one.how == stopDone) {
+				got, files = unrepeat(got, plain.out), unrepeat(files, filesA)
 			}
-			t.Run(fmt.Sprintf("%d %s", e.Seq, how), func(t *testing.T) {
-				at := fmt.Sprintf("line %d, %s", e.Loc.Line, e.Text)
-				w := newWorld(t, script)
-				one, ok := w.first(e.Seq, how, false)
-				if !ok {
-					t.Fatalf("never got to %s", at)
-				}
-				if r := w.recorded(one.id); how == stopFail && r.State == "ok" {
-					t.Skipf("the failure of %s went to the script as a value", at)
-				}
-				if w.recorded(one.id).Cleaned() {
-					// It failed in a cleanup that ran because of an error. See
-					// TestResumePoint for the refusal.
-					return
-				}
-				two := w.again(one.id, false)
-				same(t, "error, stopped at "+at, two.err, plain.err)
-				same(t, "output, stopped at "+at, one.out+two.out, plain.out)
-				same(t, "files, stopped at "+at, w.files(), filesA)
-				if traced {
-					same(t, "what ran, stopped at "+at, strings.Join(slices.Concat(one.trace, two.trace), "\n"), strings.Join(plain.trace, "\n"))
-				}
-				if two.status != plain.status || !two.ended {
-					t.Errorf("status %d, ended: %v, want %d", two.status, two.ended, plain.status)
-				}
-				if t.Failed() {
-					t.Logf("the journal said:\n%s---\n%s", one.warn, two.warn)
-				}
+			if n := len(one.trace) - 1; late && one.how == stopDone && len(two.trace) > 0 && one.trace[n] == two.trace[0] {
+				one.trace = one.trace[:n]
+			}
+			same(t, "output, stopped at "+at, got, plain.out)
+			same(t, "files, stopped at "+at, files, filesA)
+			if traced {
+				same(t, "what ran, stopped at "+at, strings.Join(slices.Concat(one.trace, two.trace), "\n"), strings.Join(plain.trace, "\n"))
+			}
+			if two.status != plain.status || !two.ended {
+				t.Errorf("status %d, ended: %v, want %d", two.status, two.ended, plain.status)
+			}
+			if t.Failed() {
+				t.Logf("the journal said:\n%s---\n%s", one.warn, two.warn)
+			}
+		}
+		// The same for one that was abandoned: its cleanups run, as they would
+		// have at once.
+		abandoned := func(t *testing.T, w *world, one attempt, v *world, atOnce attempt) {
+			t.Helper()
+			two := w.again(one.id, true)
+			got := one.out + two.out
+			if late && one.how == stopCrash {
+				got = unrepeat(got, atOnce.out)
+			}
+			same(t, "abandoned at "+at+": output", got, atOnce.out)
+			same(t, "abandoned at "+at+": files", w.files(), v.files())
+			if traced {
+				same(t, "abandoned at "+at+": what ran", strings.Join(slices.Concat(one.trace, two.trace), "\n"), strings.Join(atOnce.trace, "\n"))
+			}
+			if r := w.recorded(one.id); r.State != "abandoned" || len(r.Held) > 0 {
+				t.Errorf("abandoned at %s: it is %s, with %d cleanups waiting", at, r.State, len(r.Held))
+			}
+			if t.Failed() {
+				t.Logf("the journal said:\n%s---\n%s", one.warn, two.warn)
+			}
+		}
+		stop := func(t *testing.T, how string) (*world, attempt) {
+			t.Helper()
+			w := newWorld(t, script)
+			one, ok := w.first(e.Seq, how, false)
+			if !ok {
+				t.Fatalf("never got to %s", at)
+			}
+			one.how = how
+			return w, one
+		}
 
-				if how == stopInterrupt && e.Kind == "source" {
+		t.Run(fmt.Sprintf("%d %s", e.Seq, stopFail), func(t *testing.T) {
+			w, one := stop(t, stopFail)
+			r := w.recorded(one.id)
+			if r.State == "ok" {
+				t.Skipf("the failure of %s went to the script as a value", at)
+			}
+			if r.Cleaned() {
+				// It failed in a cleanup that ran because of an error. See
+				// TestResumePoint for the refusal.
+				return
+			}
+			restore := w.save()
+			check(t, w, one, w.again(one.id, false))
+			restore()
+			v := newWorld(t, script)
+			atOnce, _ := v.first(e.Seq, stopFail, true)
+			abandoned(t, w, one, v, atOnce)
+		})
+
+		// Ctrl+C and kill -9 before the command: the reference is the same.
+		v := newWorld(t, script)
+		atOnce, _ := v.first(e.Seq, stopUnwind, true)
+		for _, how := range []string{stopInterrupt, stopCrash} {
+			t.Run(fmt.Sprintf("%d %s", e.Seq, how), func(t *testing.T) {
+				w, one := stop(t, how)
+				restore := w.save()
+				opt := journal.Options{}
+				if how == stopCrash {
+					opt.InDoubt = journal.Rerun
+				}
+				check(t, w, one, w.resume(one.id, opt))
+				if e.Kind == "source" {
 					// Its file may have begun, for all the journal knows, so
 					// what is deferred at the top of it is run.
 					return
 				}
-				// And abandoned. The cleanups run, as they would have at once.
-				w = newWorld(t, script)
-				one, _ = w.first(e.Seq, how, false)
-				two = w.again(one.id, true)
-				v := newWorld(t, script)
-				ref := stopFail
-				if how == stopInterrupt {
-					ref = stopUnwind
-				}
-				atOnce, _ := v.first(e.Seq, ref, true)
-				same(t, "abandoned at "+at+": output", one.out+two.out, atOnce.out)
-				same(t, "abandoned at "+at+": files", w.files(), v.files())
-				if traced {
-					same(t, "abandoned at "+at+": what ran", strings.Join(slices.Concat(one.trace, two.trace), "\n"), strings.Join(atOnce.trace, "\n"))
-				}
-				if r := w.recorded(one.id); r.State != "abandoned" || len(r.Held) > 0 {
-					t.Errorf("abandoned at %s: it is %s, with %d cleanups waiting", at, r.State, len(r.Held))
-				}
-				if t.Failed() {
-					t.Logf("the journal said:\n%s---\n%s", one.warn, two.warn)
-				}
+				restore()
+				abandoned(t, w, one, v, atOnce)
 			})
 		}
+
+		// A quick command has no row until it is over. If grsh is killed in the
+		// microseconds between, it runs a second time, and there is no telling.
+		if e.Kind != "quick" {
+			t.Run(fmt.Sprintf("%d %s", e.Seq, stopDone), func(t *testing.T) {
+				w, one := stop(t, stopDone)
+				if e.Kind == "run" && (e.Status != 0 || e.Captured()) {
+					// "Done" is for one that went well, and whose output nobody
+					// needs. Of this one, all there is to say is that it asks.
+					w.refused(one.id, false, "--in-doubt=rerun")
+					return
+				}
+				check(t, w, one, w.resume(one.id, journal.Options{InDoubt: journal.Done}))
+			})
+		}
+		t.Run(fmt.Sprintf("%d %s", e.Seq, stopAfter), func(t *testing.T) {
+			w, one := stop(t, stopAfter)
+			check(t, w, one, w.again(one.id, false))
+		})
 	}
 }

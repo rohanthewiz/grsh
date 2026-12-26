@@ -42,7 +42,7 @@ type Run struct {
 	event, said     int64
 	unwound         int64 // the first event of an `abandon` that did not get to its end, or 0
 	cleaned, noHold bool
-	input           string
+	input, boot     string
 	copies          map[string]string // the kept copies of sourced files, with their paths
 }
 
@@ -68,7 +68,13 @@ type Event struct {
 	Out         []byte // for a `source`, the name of the kept copy
 	outfile     string
 	// See eventColumns. 0 is null.
-	Said, Until, DeferReg int64
+	Said, Until, DeferReg, DeferAt int64
+
+	// What a resume decides about an event before it begins, and writes down
+	// when it goes live. assumed is one with no end that is taken as done, and
+	// rerun a job with none that is started again. changed is set for one that
+	// is not quite what its row says, assumed ones included.
+	assumed, rerun, changed bool
 }
 
 // Command reports whether the event is something the script did, and not a
@@ -213,7 +219,7 @@ func (r *Run) readFacts(db *bytdb.Engine) error {
 	num := func(name string) int64 { n, _ := strconv.ParseInt(facts[name], 10, 64); return n }
 	r.Status, r.format, r.Attempt = int(num("status")), int(num("format")), max(num("attempt"), 1)
 	r.Name, r.how, r.input, r.event, r.said = facts["name"], facts["how"], facts["input"], num("event"), num("said")
-	r.unwound = num("unwound")
+	r.unwound, r.boot = num("unwound"), facts["boot"]
 	r.cleaned, r.noHold = facts["cleaned"] != "", facts["nohold"] != ""
 	r.copies = map[string]string{}
 	for k, v := range facts {
@@ -246,7 +252,7 @@ func (r *Run) readEvents(db *bytdb.Engine, dir string) error {
 		e := Event{Seq: num("seq"), Kind: str("kind"), Loc: shellexec.Loc{File: str("file"), Line: int(num("line"))},
 			Text: str("text"), Fingerprint: str("fingerprint"), Cwd: str("cwd"),
 			Started: time.UnixMicro(num("started")), Status: int(num("status")), Out: []byte(str("out")), outfile: str("outfile"),
-			Said: num("said"), Until: num("until"), DeferReg: num("defer_reg")}
+			Said: num("said"), Until: num("until"), DeferReg: num("defer_reg"), DeferAt: num("defer_at")}
 		if end := num("ended"); end != 0 { // null while it runs
 			e.Ended = time.UnixMicro(end)
 		}

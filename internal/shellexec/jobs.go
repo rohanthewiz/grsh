@@ -451,7 +451,13 @@ func launchJob(st *State, ao *shellparse.AndOr, ev WordEvaluator, stdio Stdio) (
 		ended = func(status int) { rec.End(step, Result{Status: status}) }
 	}
 	// PipeFail is captured at launch, like the rest of the expansion.
-	go runJob(st.Jobs, job, pipes, ao.Ops, stdio, st.PipeFail, ended)
+	pipefail := st.PipeFail
+	go func() {
+		if v.After != nil {
+			<-v.After
+		}
+		runJob(st.Jobs, job, pipes, ao.Ops, stdio, pipefail, ended)
+	}()
 	return 0, nil
 }
 

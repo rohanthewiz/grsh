@@ -1,9 +1,13 @@
 package main
 
 import (
+	"errors"
 	"flag"
 	"fmt"
 	"os"
+	"strings"
+
+	"golang.org/x/term"
 
 	"github.com/rohanthewiz/grsh/internal/journal"
 	"github.com/rohanthewiz/grsh/internal/runner"
@@ -25,6 +29,9 @@ func resumeCommand(verb string, args []string, xtrace, debug bool) int {
 		what = "run the deferred calls of a script that failed, and close the run"
 	} else {
 		fs.BoolVar(&opt.NoHold, "no-hold", false, "if it fails again, run the deferred calls. The run cannot be resumed then")
+		fs.StringVar(&opt.From, "from", "", "go on from this `line`, as in grsh runs show: 12, lib.grsh:12, 12.3 for the third\ncommand there, or end for after the last one")
+		fs.StringVar(&opt.InDoubt, "in-doubt", "", "what to do about a command that had no end: `rerun` it, or take it as done")
+		opt.Ask = terminal()
 	}
 	fs.Usage = func() {
 		fmt.Fprintf(os.Stderr, "usage: grsh %s [flags] SCRIPT\n   or: grsh %s [flags] RUN\n\n%s. SCRIPT stands for its newest run, and RUN is a name from grsh runs.\n", verb, verb, what)
@@ -39,6 +46,10 @@ func resumeCommand(verb string, args []string, xtrace, debug bool) int {
 	}
 	if name == "" {
 		fs.Usage()
+		return 2
+	}
+	if opt.InDoubt != "" && opt.InDoubt != journal.Rerun && opt.InDoubt != journal.Done {
+		fmt.Fprintf(os.Stderr, "grsh: --in-doubt is %s or %s\n", journal.Rerun, journal.Done)
 		return 2
 	}
 
@@ -63,6 +74,10 @@ func resumeCommand(verb string, args []string, xtrace, debug bool) int {
 	}
 	sess := runner.NewSession(runner.Options{ScriptName: r.Name, ScriptArgs: r.Args, XTrace: xtrace})
 	j, err := sess.ResumeJournal(r, opt)
+	if errors.Is(err, journal.ErrQuit) {
+		fmt.Fprintln(os.Stderr, "Nothing was run, and the run is as it was.")
+		return 2
+	}
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "grsh: %s: run %s: %s\n", verb, r.ID, shellexec.UserText(err))
 		return 2
@@ -75,6 +90,50 @@ func resumeCommand(verb string, args []string, xtrace, debug bool) int {
 		return finish(j, 0, err)
 	}
 	return finish(j, exitCode(sess, err, debug), err)
+}
+
+// terminal returns the function that asks a question at the terminal, for
+// journal.Options, or nil if there is none. Both ways have to be one: a question
+// that goes to a log file is not going to be answered.
+func terminal() func(question string, answers []string) int {
+	if !term.IsTerminal(int(os.Stdin.Fd())) || !term.IsTerminal(int(os.Stderr.Fd())) {
+		return nil
+	}
+	return func(question string, answers []string) int {
+		fmt.Fprintf(os.Stderr, "grsh: %s\n", question)
+		for {
+			for _, a := range answers {
+				fmt.Fprintf(os.Stderr, "  [%s]%s", a[:1], a[1:])
+			}
+			fmt.Fprint(os.Stderr, ": ")
+			line, ok := readTypedLine()
+			for i, a := range answers {
+				// The letter, or as much of the answer as somebody cares to type.
+				if line != "" && strings.HasPrefix(a, strings.ToLower(line)) {
+					return i
+				}
+			}
+			if !ok {
+				fmt.Fprintln(os.Stderr)
+				return len(answers) - 1 // Ctrl+D is to quit
+			}
+		}
+	}
+}
+
+// readTypedLine reads a line from stdin, and not a byte more. What is typed ahead
+// is for the script.
+func readTypedLine() (line string, ok bool) {
+	var b [1]byte
+	for {
+		if n, err := os.Stdin.Read(b[:]); n == 0 || err != nil {
+			return "", false
+		}
+		if b[0] == '\n' {
+			return strings.TrimSpace(line), true
+		}
+		line += string(b[:])
+	}
 }
 
 // parseAround parses args with flags before and after the one name in them:

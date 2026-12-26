@@ -871,8 +871,9 @@ everything it asked of the world gets the answer it got the first time:
 A script can be edited in between. After the failure anything can change.
 Before it, the commands have to stay the same. Comments and other lines do not
 matter, nor does what a command's words are made from, as long as they come out
-the same. If a command does not match, grsh says what it was and what it is
-now, and stops. Nothing has run by then, and the recorded run is as it was.
+the same. If a command does not match, grsh shows what it was and what it is
+now, and you can go on from there, or keep the old result. Nothing has run by
+then. If you quit, the recorded run is as it was.
 
 `defer`s wait. If the script made a temp directory with
 `defer func() { ... }()` to remove it, what is in it is needed again. So when a
@@ -885,23 +886,43 @@ that calls `recover()` works as always.
 With `--no-hold` the deferred calls run at once, also after `grsh resume`. The
 run cannot be resumed then. That is for a script that nobody is watching.
 
-The script goes on
+Where it goes on:
 
-- at the command that failed, if `errexit(true)` ended it, or an error that
-  came from a command: `if err != nil { panic(err) }`;
-- after the last command, if any other Go error did;
-- at the command that was cut off, after Ctrl+C.
+| The run ended by | It goes on |
+|---|---|
+| `errexit(true)`, or its last line failed | at the command that failed |
+| an error that came from a command, `if err != nil { panic(err) }` | at that command |
+| `exit N` | at the last command that failed, or if none did, at the `exit` |
+| any other Go error | after the last command |
+| Ctrl+C, `kill` | at the command that was cut off |
+| a crash, `kill -9` | at the command that was running |
 
-Other runs are refused, with the reason: one that ended by `exit N`, that
-crashed, that had other commands after the one that failed, or that left a
-background job running. They can still be abandoned, as long as their `defer`s
-have not run.
+grsh asks if this may do harm: when other commands have run after the one that
+failed, since they would run a second time, when a command was running at a
+crash and may have done its work, and when a background job was still going at
+the end. When nobody is at the terminal, it does nothing and says which flag
+would answer the question.
+
+| Flag | |
+|---|---|
+| `--from LINE` | go on from the command at this line, as `grsh runs show` numbers them. `lib.grsh:12` is a line of a sourced file, `12.3` the third command that ran at line 12, and `end` is after the last command |
+| `--in-doubt=rerun` | run a command that has no end again |
+| `--in-doubt=done` | take it as done |
+
+`--from` also works for a run that got to its end. It is refused for a place
+that a `defer` has made impossible: one between making a temp directory and
+using it, when the directory is gone. grsh then names the nearest line before
+that.
 
 - "Done" means that the command ended. Whether what it did is still there, grsh
   does not look at.
 - The command that failed or was cut off runs again from its start.
 - What had been read from a pipe on stdin (`cat list | grsh --journal ...`) is
   gone. grsh says so when it matters.
+- After `kill -9`, what Go code had printed since the last command may come
+  once more. So may an `echo` or a `test`, if it was running at that moment.
+- A script that has read `$!` gets the same number again, which may be some
+  other process by then.
 - `grsh resume` takes the name of a script, for its newest run, or of a run. It
   runs in the directory that the run was started in, with the arguments that it
   had.

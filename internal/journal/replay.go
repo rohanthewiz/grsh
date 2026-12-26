@@ -7,6 +7,7 @@ import (
 	"reflect"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/rohanthewiz/bytdb"
@@ -28,10 +29,12 @@ import (
 //	         the old value    │
 //
 // Each event has to be the one that is recorded, by its fingerprint. If it is
-// not, the script has changed in a part that has run, and nothing can be said
-// about what comes after. Then the journal ends the process, there and then
-// (refuse). It has done nothing yet, and it must do nothing more: an error on
-// its way up would run deferred calls, and might be caught.
+// not, the script has changed in a part that has run. There is no looking ahead
+// for a later event that matches: a wrong guess would skip a command that never
+// ran. The user can say what to do (differs), and if nobody is there, the journal
+// ends the process, there and then (refuse). It has done nothing yet, and it must
+// do nothing more: an error on its way up would run deferred calls, and might be
+// caught.
 //
 // The run in the journal is left alone until the first new event (goLive). So a
 // resume that is refused, or interrupted during the replay, has changed nothing,
@@ -43,7 +46,11 @@ type replay struct {
 	events []Event // the ones to go over again: all those before at
 	next   int     // the first of them that has not been asked for
 	at     int64   // the number that the first new event gets
-	done   int     // how many of events are commands
+
+	// live is closed when the replay is over. The jobs that are started again
+	// wait for it (Verdict.After), so that a resume that is refused later on has
+	// not started any.
+	live chan struct{}
 
 	// sources are the files of the script as they are now, for keeping if the
 	// resume gets as far as doing something.
@@ -94,15 +101,20 @@ func (j *Journal) next(k kind, at shellexec.Loc, text, full string) *Event {
 	}
 	old := &re.events[re.next]
 	cwd, _ := os.Getwd()
-	if old.Fingerprint != fingerprint(k, cwd, full) {
-		then, now := old.Text, text
-		if then == now {
-			then, now = then+"   in "+old.Cwd, now+"   in "+cwd
+	if fp := fingerprint(k, cwd, full); old.Fingerprint != fp {
+		if !j.differs(old, k, at, text, cwd, fp) {
+			re.events = re.events[:re.next]
+			re.at = old.Seq
+			j.goLive(at)
+			return nil
 		}
-		if then == now { // `ls` and `x := $(ls)`, or a heredoc
-			now += "   used in another way, or with other input"
-		}
-		j.refuse(at, "has changed since it ran\n  then   %s\n  now    %s", then, now)
+		old.Text, old.Fingerprint, old.Cwd, old.changed = text, fp, cwd, true
+	}
+	if old.Loc != at {
+		// An edit further up has moved it. The row gets the new line, or the
+		// lines of this run would be of two versions of the script, and --from
+		// could not tell them apart.
+		old.Loc, old.changed = at, true
 	}
 	if j.abandon && len(j.begun) > 0 && old.cutOff() {
 		// A cleanup that was cut off is run again.
@@ -117,24 +129,73 @@ func (j *Journal) next(k kind, at shellexec.Loc, text, full string) *Event {
 	return old
 }
 
+// differs is called when the script does something else than it did. It asks what
+// to do, and returns true if the old event is to stand for the new one, and false
+// if the run is to go on from here. Callers have the lock.
+func (j *Journal) differs(old *Event, k kind, at shellexec.Loc, text, cwd, fp string) (keep bool) {
+	then, now := old.Text, text
+	if then == now {
+		then, now = then+"   in "+old.Cwd, now+"   in "+cwd
+	}
+	if then == now { // `ls` and `x := $(ls)`, or a heredoc
+		now += "   used in another way, or with other input"
+	}
+	msg := fmt.Sprintf("%s has changed since it ran\n  then   %s\n  now    %s", locText(at), then, now)
+	if j.abandon { // it runs the script as it was, so it is one that never does the same twice
+		j.refuse("%s", msg)
+	}
+	var q question
+	err := j.re.run.safe(old.Seq)
+	if err == nil {
+		q.answers = append(q.answers, answer{"run from here", "--from " + j.re.run.spec(old)})
+	} else {
+		msg += "\n  As for running the new one, " + err.Error()
+	}
+	// The old result will do for the same sort of thing only. `cd` and `source`
+	// have none: the script needs what they do to the shell.
+	callee := func(s string) string { return s[:strings.IndexAny(s+"(", "( ")] }
+	switch {
+	case old.Kind != string(k), k == kindShell, k == kindSource:
+	case strings.HasPrefix(fp, captureMark) != old.captured():
+	case (k == kindObserve || k == kindAct) && callee(old.Text) != callee(text):
+	default:
+		q.answers = append(q.answers, answer{"keep the old result", ""})
+	}
+	if j.ask == nil || len(q.answers) == 0 {
+		j.refuse("%s\n%s", msg, strings.TrimSuffix(q.flags(), "\n"))
+	}
+	texts := make([]string, 0, 3)
+	for _, a := range q.answers {
+		texts = append(texts, a.text)
+	}
+	j.mu.Unlock() // for Ctrl+C, which has to get at the run to let go of it
+	n := j.ask(msg, append(texts, "quit"))
+	j.mu.Lock()
+	if n == len(q.answers) {
+		j.refuse("")
+	}
+	return q.answers[n].flag == ""
+}
+
 // again answers for a step that is recorded.
 func (j *Journal) again(step *shellexec.Step, k kind, old *Event) (shellexec.Verdict, error) {
 	j.said = 0
 	step.Event = old.Seq
-	// These two are only gone over again in a run that is abandoned: where
-	// Ctrl+C came, or the crash, and the command that errexit ended the script
-	// after.
 	if old.cutOff() {
+		// Only in a run that is abandoned: Ctrl+C was here, or the crash.
 		return shellexec.Verdict{}, shellexec.ErrInterrupted
 	}
-	if r := j.re.run; r.how == howErrexit && r.event == old.Seq {
+	if r := j.re.run; j.abandon && r.how == howErrexit && r.event == old.Seq {
 		return shellexec.Verdict{}, shellexec.ExitErr{Code: old.Status}
 	}
 	if k == kindJob {
+		if old.rerun {
+			j.open[step] = &event{Event: *old, inTable: true} // its End is still to come
+			return shellexec.Verdict{After: j.re.live}, nil
+		}
 		return shellexec.Verdict{Skip: true, Status: old.Status}, nil // it is over, and has no End
 	}
 	e := &event{Event: *old, inTable: true, passedBefore: len(j.passed), old: old}
-	e.Loc = step.Loc // an edit further up may have moved it
 	j.open[step] = e
 	v := shellexec.Verdict{Skip: true, Status: old.Status, Output: old.Out}
 	switch k {
@@ -162,7 +223,7 @@ func (j *Journal) sameAgain(e *event, res shellexec.Result) {
 	if res.Skipped || res.Unwound || e.old == nil || e.old.Status == res.Status || e.old.unfinishedAt(j.re.at) {
 		return
 	}
-	j.refuse(e.Loc, "does not do again what it did\n  %s\n  had status %d, and has status %d now", e.Text, e.old.Status, res.Status)
+	j.refuse("%s does not do again what it did\n  %s\n  had status %d, and has status %d now", locText(e.Loc), e.Text, e.old.Status, res.Status)
 }
 
 // cutOff reports whether the event is a command that has no end. A `source` is
@@ -181,9 +242,12 @@ func (e *Event) unfinishedAt(at int64) bool {
 // recorded is what the event returned, for a function of type t. Callers have
 // the lock.
 func (j *Journal) recorded(t reflect.Type, old *Event) []reflect.Value {
+	if old.assumed {
+		return zeros(t) // it is taken as done, and that is: no error
+	}
 	outs, err := decodeValues(t, old.Out)
 	if err != nil {
-		j.refuse(old.Loc, "cannot be gone over again: %s", serr.WrapAsSErr(err).GetError())
+		j.refuse("%s cannot be gone over again: %s", locText(old.Loc), serr.WrapAsSErr(err).GetError())
 	}
 	for _, o := range outs {
 		if o.Type() == errorType && !o.IsNil() {
@@ -194,9 +258,11 @@ func (j *Journal) recorded(t reflect.Type, old *Event) []reflect.Value {
 }
 
 // refuse ends the process before anything has been done, with the run as it was.
-// It does not return.
-func (j *Journal) refuse(at shellexec.Loc, format string, args ...any) {
-	fmt.Fprintf(j.warn, "grsh: %s "+format+"\n", append([]any{locText(at)}, args...)...)
+// format is why, or empty if the user knows. It does not return.
+func (j *Journal) refuse(format string, args ...any) {
+	if format != "" {
+		fmt.Fprintf(j.warn, "grsh: %s\n", strings.TrimSuffix(fmt.Sprintf(format, args...), "\n"))
+	}
 	fmt.Fprintln(j.warn, "Nothing was run, and the run is as it was.")
 	j.release()
 	j.exit(2)
@@ -216,6 +282,13 @@ func (j *Journal) goLive(at shellexec.Loc) {
 	re := j.re
 	j.re = nil
 	j.seq = re.at - 1
+	defer close(re.live)
+	done := 0
+	for i := range re.events {
+		if e := &re.events[i]; e.Command() && !e.unfinishedAt(re.at) {
+			done++
+		}
+	}
 	attempt := j.attempt - 1 // the one whose rows are superseded
 	err := j.db.WriteTxn(func(tx *bytdb.Txn) error {
 		for i := range re.run.Events {
@@ -233,12 +306,30 @@ func (j *Journal) goLive(at shellexec.Loc) {
 		if err := putHeld(tx, nil); err != nil {
 			return err
 		}
-		unwound := re.run.unwound
-		if j.abandon && unwound == 0 {
-			unwound = re.at
+		for i := range re.events {
+			e := &re.events[i]
+			if !e.changed {
+				continue
+			}
+			row, set := e.row(), map[string]any{}
+			for i, c := range eventColumns {
+				switch c.Name {
+				case "file", "line", "text", "fingerprint", "cwd", "ended", "status":
+					set[c.Name] = row[i]
+				}
+			}
+			if _, err := tx.Update(eventsTable, []any{e.Seq}, set); err != nil {
+				return err
+			}
+		}
+		unwound := int64(0)
+		if j.abandon {
+			if unwound = re.run.unwound; unwound == 0 {
+				unwound = re.at
+			}
 		}
 		// Without an outcome the run is going on, or has crashed.
-		return putFacts(tx, map[string]string{"unwound": strconv.FormatInt(unwound, 10),
+		return putFacts(tx, map[string]string{"unwound": strconv.FormatInt(unwound, 10), "boot": bootID(),
 			"attempt": strconv.FormatInt(j.attempt, 10), "pid": strconv.Itoa(os.Getpid()),
 			"resumed": strconv.FormatInt(time.Now().UnixMicro(), 10),
 			"outcome": "", "status": "", "error": "", "how": "", "event": "", "said": "", "ended": "", "cleaned": ""})
@@ -270,10 +361,10 @@ func (j *Journal) goLive(at shellexec.Loc) {
 	}
 	switch {
 	case at.Line == 0:
-	case re.done == 0:
+	case done == 0:
 		fmt.Fprintf(j.warn, "grsh: starting again at %s\n", re.run.place(at))
 	default:
-		fmt.Fprintf(j.warn, "grsh: %s already done, continuing at %s\n", plural(re.done, "command"), re.run.place(at))
+		fmt.Fprintf(j.warn, "grsh: %s already done, continuing at %s\n", plural(done, "command"), re.run.place(at))
 	}
 }
 

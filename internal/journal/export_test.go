@@ -7,6 +7,7 @@ import (
 	"reflect"
 	"slices"
 	"syscall"
+	"testing"
 	"time"
 
 	"github.com/rohanthewiz/btypedb"
@@ -96,3 +97,13 @@ func (j *Journal) WaitJobs() {
 
 // Cleaned reports whether deferred calls have run because of the failure.
 func (r *Run) Cleaned() bool { return r.cleaned }
+
+// Captured reports whether the command is in a $(...).
+func (e *Event) Captured() bool { return e.captured() }
+
+// SetBoot makes it look as if the machine had been started again.
+func SetBoot(t *testing.T, id string) {
+	was := bootID
+	bootID = func() string { return id }
+	t.Cleanup(func() { bootID = was })
+}

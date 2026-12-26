@@ -65,9 +65,9 @@ const (
 	supersededTable = "superseded" // the attempt, and then as events
 
 	// format is the version of all this, so that a grsh can tell what it cannot
-	// resume. 2 added what replaying needs: the last three event columns and
-	// two tables.
-	format = 2
+	// resume. 2 added what replaying needs: more event columns and two tables.
+	// 3 added defer_at.
+	format = 3
 
 	// maxInline is the most that a row holds of a capture or a value. bytdb
 	// keeps its data in memory, so more than that goes to a file in out/.
@@ -110,6 +110,9 @@ var eventColumns = []bytdb.Column{
 	// defer_reg is for a command of a deferred call: the number of the event
 	// that came next when the call was registered. null for the others.
 	{Name: "defer_reg", Type: bytdb.TInt},
+	// defer_at is for the same commands: the first event of the deferred call
+	// that they are part of. See Run.safe.
+	{Name: "defer_at", Type: bytdb.TInt},
 }
 
 // heldColumns is a row for each deferred call that has not run, in the order in

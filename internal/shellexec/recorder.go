@@ -167,6 +167,9 @@ type Verdict struct {
 	// Again is for a step that has run before, in a run that is being resumed,
 	// and that has to run again because it changes the shell and not the world.
 	Again Again
+	// After, if not nil, holds a job back until it is closed. There is a job
+	// from now on, for `wait %1` and the like, but nothing of it has started.
+	After <-chan struct{}
 }
 
 // Again is how a step runs that has run before.
@@ -322,16 +325,19 @@ func captureOf(out io.Writer) *captureBuffer {
 // begin asks the Recorder, and shows the Trace what is really going to run. In
 // that order, since a trace of a skipped command would be a lie. One that runs
 // again has been in a trace already.
-func (st *State) begin(step *Step) (Verdict, error) {
+//
+// What the Recorder said is what goes back, also about a step that runs: a job
+// may have to wait (Verdict.After). The Trace has no say.
+func (st *State) begin(step *Step) (v Verdict, err error) {
 	if st.Recorder != nil {
-		if v, err := st.Recorder.Begin(step); err != nil || v.Skip || v.Again != NotAgain {
+		if v, err = st.Recorder.Begin(step); err != nil || v.Skip || v.Again != NotAgain {
 			return v, err
 		}
 	}
 	if st.Trace != nil {
-		return st.Trace.Begin(step)
+		_, err = st.Trace.Begin(step)
 	}
-	return Verdict{}, nil
+	return v, err
 }
 
 // String is the step as a command that can be pasted back into grsh, and does

@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/rohanthewiz/grsh/internal/shellparse"
 )
@@ -228,6 +229,32 @@ func TestAgain(t *testing.T) {
 				t.Errorf("traced: %q", trace.log)
 			}
 		})
+	}
+}
+
+// TestJobHeldBack: there is a job at once, and nothing of it starts before the
+// recorder says so, with a trace or without.
+func TestJobHeldBack(t *testing.T) {
+	for _, traced := range []bool{false, true} {
+		t.Chdir(t.TempDir())
+		live := make(chan struct{})
+		st := NewState()
+		st.Recorder = &fakeRecorder{skip: map[string]Verdict{"touch": {After: live}}}
+		if traced {
+			st.Trace = &fakeRecorder{}
+		}
+		runLine(t, st, "touch made &")
+		time.Sleep(100 * time.Millisecond)
+		if _, err := os.Stat("made"); err == nil {
+			t.Error("the job did not wait")
+		}
+		close(live)
+		if _, status := runLine(t, st, "wait %1"); status != 0 {
+			t.Errorf("wait %%1: status %d", status)
+		}
+		if _, err := os.Stat("made"); err != nil {
+			t.Error("the job did not run")
+		}
 	}
 }
 

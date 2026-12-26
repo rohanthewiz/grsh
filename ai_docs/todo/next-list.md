@@ -32,24 +32,14 @@ Earlier closures live in the session docs.
   performance, **[ux]** usability — so the list reads by concern as well
   as by ID.
 
-**Next ID: N-103**
+**Next ID: N-104**
 
 ## Open
 
 N-098 to N-101 build the journal: a script run that can be stopped, fixed and
 continued. The design, with the decisions the user settled, is
 `ai_docs/plans/journal-and-resume-plan.md`. Recording (N-098) and resuming
-where the point is certain (N-099) are built. Next: N-100. N-101 can be done at
-any time.
-
-- **N-100** · raised `2026-1226-0018-journal-and-resume-design` · value medium
-  **[rel] `grsh resume` where it has to ask.** Phase 2b, needs N-099. `exit N`,
-  a command in doubt after a crash, a job still running at the failure,
-  `--from LINE`, and the choices when the script no longer matches. With no
-  terminal, each question is a refusal that names the flag. Adds the check
-  that no cleanup registered before the resume point has already run after
-  it. Done when the crash test passes for `kill -9` before and after a
-  command's end row.
+(N-099, N-100) are built. N-101 is left.
 
 - **N-101** · raised `2026-1226-0018-journal-and-resume-design` · value medium
   **[ux] `grsh --plan script` shows what a script would do.** Phase 3, needs
@@ -57,6 +47,14 @@ any time.
   are printed instead. A capture runs only if allowed, once per command name
   or by `--plan-run=git,date`, and those after the first skipped command are
   marked `(may differ)`.
+
+- **N-103** · raised `2026-1226-0150-n099-n100-n101-resume-abandon-plan` · value high
+  **[rel] A background job at the end of a script never runs.** `launchJob`
+  starts a goroutine and returns, and if no program runs in the foreground after
+  that, grsh is gone before the goroutine has started the job's first process.
+  `command sh -c "echo x >> y" &` as the last line: 0 of 40 runs wrote the file,
+  and bash 40 of 40. The same with only builtins after it. Nothing is said. Older
+  than the journal; found while testing it.
 
 ## Validate
 
@@ -166,6 +164,20 @@ Wanted, but not next.
 ## Closed
 
 Newest first. Earlier closures live in the session docs.
+
+- **N-100** · raised `2026-1226-0018-journal-and-resume-design` · closed 2026-12-26, `2026-1226-0150-n099-n100-n101-resume-abandon-plan`
+  **`grsh resume` where it has to ask.** After `exit N`, a crash, a Go error with
+  other commands since, a job that was still running, and when a command no
+  longer matches. At a terminal it asks, and without one it stops and names the
+  flags: `--from LINE`, `--in-doubt=rerun|done`. `--from` also takes a run that
+  got to its end, and is refused where a cleanup has run since (`Run.safe`), with
+  the nearest line that is not. Checked by TestCrash, which now also stops each
+  command by `kill -9` before it, after it, and once its end is written (1198
+  cases, both evaluators), by TestResumeAsks, TestResumeFrom, TestResumeDiffers
+  and TestResumeMoved, and at a pty with a Ctrl+C at the question. Six more
+  faults put in on purpose were found, one of them only by a test added for it.
+  That one showed that a job was started at once, and not after the replay:
+  `begin` lost the verdict of a step that runs.
 
 - **N-099** · raised `2026-1226-0018-journal-and-resume-design` · closed 2026-12-26, `2026-1226-0150-n099-n100-n101-resume-abandon-plan`
   **`grsh resume` and `grsh abandon`, where the point is certain.** A recorded

@@ -6,10 +6,13 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/creack/pty"
 )
 
 // TestResume is `grsh resume` and `grsh abandon` from outside. The rules for what
@@ -120,10 +123,109 @@ fmt.Println("released")
 			{[]string{"resume", "a.grsh", "b.grsh"}, 2, "one script or run at a time"},
 			{[]string{"resume", "a.grsh"}, 2, "no run of a script"},
 			{[]string{"--no-hold", "a.grsh"}, 2, "--no-hold is for --journal"},
+			{[]string{"resume", "--in-doubt=maybe", "a.grsh"}, 2, "--in-doubt is rerun or done"},
 		} {
 			if r := run(t, bin, dir, tc.args...); r.code != tc.code || !strings.Contains(r.stderr, tc.want) || r.stdout != "" {
 				t.Errorf("%v: %+v", tc.args, r)
 			}
+		}
+	})
+
+	// At a terminal the questions are asked, and a script that reads from it
+	// gets what is typed after the answer.
+	t.Run("questions", func(t *testing.T) {
+		const src = `errexit(true)
+echo a >> log
+command sh -c 'test -e go || { echo $$ > pid; exec sleep 9; }'
+name, _ := readLine("name: ")
+echo {name} >> log
+`
+		// crashed leaves a run that was killed in the sleep.
+		crashed := func(t *testing.T) (dir string) {
+			dir = t.TempDir()
+			writeScript(t, dir, "s.grsh", src)
+			cmd := exec.Command(bin, "--journal", "s.grsh")
+			cmd.Dir = dir
+			if err := cmd.Start(); err != nil {
+				t.Fatal(err)
+			}
+			for deadline := time.Now().Add(10 * time.Second); !exists(dir, "pid"); time.Sleep(5 * time.Millisecond) {
+				if time.Now().After(deadline) {
+					t.Fatal("it never got there")
+				}
+			}
+			time.Sleep(20 * time.Millisecond) // the pid is in the file
+			_ = cmd.Process.Kill()
+			_ = cmd.Wait()
+			b, _ := os.ReadFile(filepath.Join(dir, "pid"))
+			if pid, err := strconv.Atoi(strings.TrimSpace(string(b))); err == nil && pid > 1 {
+				_ = syscall.Kill(pid, syscall.SIGKILL) // the sleep, which outlives grsh
+			}
+			return dir
+		}
+		log := func(dir string) string {
+			b, _ := os.ReadFile(filepath.Join(dir, "log"))
+			return string(b)
+		}
+		at := func(t *testing.T, dir, typed string, args ...string) (screen string, code int) {
+			t.Helper()
+			cmd := exec.Command(bin, args...)
+			cmd.Dir = dir
+			f, err := pty.Start(cmd)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer f.Close()
+			late := time.AfterFunc(10*time.Second, func() {
+				t.Error("it did not come to an end")
+				_ = cmd.Process.Kill()
+			})
+			defer late.Stop()
+			// Typed when it asks. Before that there is nobody to get a Ctrl+C.
+			var b strings.Builder
+			for buf := make([]byte, 4096); ; {
+				n, err := f.Read(buf) // fails when the process is gone
+				b.Write(buf[:n])
+				if typed != "" && strings.Contains(b.String(), "[q]uit: ") {
+					_, _ = f.WriteString(typed)
+					typed = ""
+				}
+				if err != nil {
+					break
+				}
+			}
+			_ = cmd.Wait()
+			return strings.ReplaceAll(b.String(), "\r\n", "\n"), cmd.ProcessState.ExitCode()
+		}
+
+		dir := crashed(t)
+		if r := run(t, bin, dir, "resume", "s.grsh"); r.code != 2 || !strings.Contains(r.stderr, "There is no terminal to ask what to do.") || !strings.Contains(r.stderr, "    --in-doubt=done    done, so go on after it\n") {
+			t.Errorf("without a terminal: %+v", r)
+		}
+		screen, code := at(t, dir, "x\nd\nmy name\n", "resume", "s.grsh")
+		if log(dir) != "a\nmy name\n" || code != 0 {
+			t.Errorf("log %q, status %d, screen:\n%s", log(dir), code, screen)
+		}
+		if n := strings.Count(screen, "  [r]un it again  [d]one, so go on after it  [q]uit: "); n != 2 { // x is no answer
+			t.Errorf("the question was put %d times:\n%s", n, screen)
+		}
+
+		dir = crashed(t)
+		if screen, code := at(t, dir, "q\n", "resume", "s.grsh"); code != 2 || !strings.Contains(screen, "Nothing was run, and the run is as it was.") {
+			t.Errorf("quit: status %d, screen:\n%s", code, screen)
+		}
+		// Ctrl+C at a question that comes in the middle of the script.
+		writeScript(t, dir, "s.grsh", strings.Replace(src, "echo a", "echo b", 1))
+		screen, _ = at(t, dir, "\x03", "resume", "s.grsh", "--in-doubt=done")
+		if s := run(t, bin, dir, "runs", "show").stdout; !strings.Contains(s, "state    crashed") || strings.Contains(s, "attempts") || log(dir) != "a\n" {
+			t.Errorf("Ctrl+C at a question: log %q, the run is\n%s\nscreen:\n%s", log(dir), s, screen)
+		}
+		if r := runIn(t, bin, dir, "piped\n", "resume", "s.grsh", "--in-doubt=done", "--from", "end"); r.code != 2 || !strings.Contains(r.stderr, "--from 2   run from here") {
+			t.Errorf("%+v", r)
+		}
+		writeScript(t, dir, "go", "") // the command runs again, and need not sleep
+		if r := runIn(t, bin, dir, "piped\n", "resume", "--from=2", "s.grsh"); r.code != 0 || log(dir) != "a\nb\npiped\n" {
+			t.Errorf("%+v, log %q", r, log(dir))
 		}
 	})
 

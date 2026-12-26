@@ -64,7 +64,7 @@ func TestJournal(t *testing.T) {
 		}
 		// stderr is the report and nothing else.
 		if ok, _ := regexp.MatchString(`^grsh: 1 command failed, and the script went on:\n`+
-			`  ok.grsh:2  status \d+  ls nothere 2> /dev/null\n  All of it: grsh runs show [a-z2-7]{4}\n$`, r.stderr); !ok {
+			`  ok.grsh:2  status \d+  ls nothere 2> /dev/null\n  All of it:               grsh runs show [a-z2-7]{4}\n  Again from one of them:  grsh resume [a-z2-7]{4} --from LINE\n$`, r.stderr); !ok {
 			t.Errorf("reported:\n%s", r.stderr)
 		}
 		wantIn(t, show(t), "ok.grsh 'my arg'", "state    ok, after ", "lib.grsh:1  ok ", "echo from lib")

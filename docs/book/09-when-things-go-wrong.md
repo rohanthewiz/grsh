@@ -281,13 +281,18 @@ $ grsh --journal backup.grsh
 Everything is backed up.
 grsh: 1 command failed, and the script went on:
   backup.grsh:3  status 1  cp recipes.txt backup 2> /dev/null
-  All of it: grsh runs show oglb
+  All of it:               grsh runs show oglb
+  Again from one of them:  grsh resume oglb --from LINE
 ```
 
 The script behaves as it always does, and at the end grsh lists the failures
-that nothing in it looked at. The last line is how to see the whole run: every
-command, with its status and the time it took. `grsh runs` lists the runs there
-are. They are kept in `~/.grsh_runs`, where only you can read them.
+that nothing in it looked at. The line after them is how to see the whole run:
+every command, with its status and the time it took. `grsh runs` lists the runs
+there are. They are kept in `~/.grsh_runs`, where only you can read them.
+
+The last line is for when you have put the recipe where it belongs.
+`grsh resume oglb --from 3` runs the script again from line 3, and leaves alone
+what came before.
 
 A recorded script that stops halfway can also go on from there. Say
 `publish.grsh` takes ten minutes to build something, and then the upload fails
@@ -317,8 +322,17 @@ would normally run even when the script fails, but the upload still needs that
 folder, so a recorded script leaves it until the end. If you give up instead,
 `grsh abandon` does the cleaning.
 
-This needs `errexit(true)` at the top of the script. Without it a script
-doesn't stop when a command fails, so there is nothing to go on from.
+This needs `errexit(true)` at the top of the script, or it doesn't stop when a
+command fails.
+
+Sometimes grsh can't know where to go on. If the power went while `make` was
+running, only you can say whether it had finished. Then it asks:
+
+```
+grsh: this was running when the machine went down, and may have done its work, or a part of it
+    publish.grsh:7   no end   make site
+  [r]un it again  [d]one, so go on after it  [q]uit:
+```
 
 ## Two kinds of mistake
 
