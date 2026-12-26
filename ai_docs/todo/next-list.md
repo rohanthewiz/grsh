@@ -158,7 +158,7 @@ Wanted, but not next.
 
 Newest first. Earlier closures live in the session docs.
 
-- **N-101** · raised `2026-1226-0018-journal-and-resume-design` · closed 2026-12-26, `2026-1226-0224-n101-plan`
+- **N-101** · raised `2026-1226-0018-journal-and-resume-design` · closed 2026-12-26, `2026-1226-0226-n101-plan`
   **`grsh --plan script` shows what a script would do.** Commands and writes are
   printed and taken to succeed, and the Go code runs. A capture runs if
   `--plan-run=git,date` names it or the user says so, once for each program, and
