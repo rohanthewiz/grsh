@@ -650,9 +650,23 @@ func splitQuoted(s string) []string {
 // an expansion -- `echo $(sleep 5) $(sleep 5)` -- and it is not a failure
 // of this command to report and move past: it is a request to stop, so it
 // goes back up the error return with nothing printed.
+//
+// An exit is the other one. `echo a{f()}b`, where f runs `exit 7` or fails a
+// command under errexit, arrives here as an ExitErr from the expansion. It
+// used to be printed ("grsh: exit 7") and turned into status 1, and the script
+// went on (N-097). Every place that expands words reports through userErr --
+// a plain command, a pipeline, a redirection target, a heredoc body, a job's
+// launch -- so letting it through here covers them all.
+//
+// The ExitErr is returned bare, without the "in {f()}" that expandWord wrapped
+// around it: builtinSource and the interpreter's callClosure recognise an exit
+// by its type and not with errors.As, and it has no message to give context to.
 func userErr(stdio Stdio, err error) (int, error) {
 	if errors.Is(err, ErrInterrupted) {
 		return 128 + int(syscall.SIGINT), err
+	}
+	if xe, ok := errors.AsType[ExitErr](err); ok {
+		return xe.Code, xe
 	}
 	fmt.Fprintf(stdio.Err, "grsh: %s\n", userText(err))
 	return 1, nil

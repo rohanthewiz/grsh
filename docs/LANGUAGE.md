@@ -196,7 +196,7 @@ type the delimiter line.
 | `cd [dir]`, `cd -` | Changes the real working directory; sets `PWD`/`OLDPWD`. No arg → home. |
 | `export K=V ...` | Sets environment variables (always exported — grsh uses the real process environment). |
 | `unset K ...` | Removes variables. |
-| `exit [n]` | Ends the script with status n. Works from sourced files too. |
+| `exit [n]` | Ends the script with status n. Works from sourced files too, and from a function called in a command word (`echo {f()}`). |
 | `alias k='v'`, `alias`, `unalias k` | Command-position substitution. v1 limitation: alias values are split on whitespace (no nested quoting). |
 | `source f.grsh`, `. f.grsh` | Runs another script **in the current session** — its variables, functions, aliases, and exports persist. It reads and writes the streams of the command: `source f.grsh > out` and `x := $(source f.grsh)` get everything it prints, Go's output included. The lines after it can use its names as if they had been written there, when the path is plain from the line (text, `~`, a `$VAR` that is already set). After `source {dir}/lib.grsh` they are not known until it has run: `x := f()` and `echo {f()}` work, but `f()` on a line of its own is taken for a command. Files that source each other without end are an error. |
 | `command cmd ...` | Bypasses aliases and builtins. |

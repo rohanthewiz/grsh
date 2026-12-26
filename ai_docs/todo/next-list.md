@@ -36,10 +36,10 @@ Earlier closures live in the session docs.
 
 ## Open
 
-N-032 and N-097 to N-101 build the journal: a script run that can be stopped,
+N-032 and N-098 to N-101 build the journal: a script run that can be stopped,
 fixed and continued. The design, with the decisions the user settled, is
-`ai_docs/plans/journal-and-resume-plan.md`. Order: N-097 and N-032 first, then
-N-098, N-099, N-100. N-101 needs only N-098.
+`ai_docs/plans/journal-and-resume-plan.md`. Order: N-032 first, then N-098,
+N-099, N-100. N-101 needs only N-098.
 
 - **N-032** · raised `2026-0824-1627-round1-bugfixes-and-interactive-ux` · value medium
   **[ux] `xtrace(true)` (= `set -x`), and `grsh -x`.** Now also phase 0 of the
@@ -49,16 +49,6 @@ N-098, N-099, N-100. N-101 needs only N-098.
   redirections, ask the recorder, and only then open anything
   (`resolveRedirs` and `applyResolved` are separate already). `launchJob`
   asks too. No recorder costs one nil check.
-
-- **N-097** · raised `2026-1226-0018-journal-and-resume-design` · value high
-  **[rel] `exit` in a function called from a command word does not exit.**
-  With `func f() string { exit 7 ... }`, `echo a{f()}b` prints
-  `grsh: exit 7 (in: {f()})` and the script goes on with status 1. Under
-  `errexit(true)` it stops, with status 1 and not 7. `userErr` (exec.go) lets
-  only `ErrInterrupted` through and turns every other error into a status;
-  `ExitErr` has to go through as well. Seen the same in a capture, in a
-  redirection target, in a pipeline and with `&`. The comment on
-  `recoverable` (panic.go) already promises it. Needed by N-099.
 
 - **N-098** · raised `2026-1226-0018-journal-and-resume-design` · value medium
   **[rel] `grsh --journal script` records a run.** Phase 1, needs N-032.
@@ -205,6 +195,15 @@ Wanted, but not next.
 ## Closed
 
 Newest first. Earlier closures live in the session docs.
+
+- **N-097** · raised `2026-1226-0018-journal-and-resume-design` · closed 2026-12-26, `2026-1226-0036-n097-n032-n098-exit-xtrace-journal`
+  **`exit` in a function called from a command word exits.** `userErr` lets
+  an `ExitErr` through as it does `ErrInterrupted`, and returns it bare,
+  since two callers test for it by type. That covers a word, a capture, a
+  heredoc, a redirection target, a pipeline and a `&` launch, and an errexit
+  inside the function now ends the script with the failed command's status.
+  Checked by TestExitFromACommandWord (21 cases, all fail on the old code)
+  and TestOtherErrorsInAWordStillFailTheCommand, on both evaluators.
 
 - **N-095** · raised `2026-1223-2236-n089-n091-n092-f3-vi-find-and-insert` · closed 2026-12-24, `2026-1224-1134-n096-n095-delete-home-end-and-vi-repeat-find`
   **vi: `;` and `,` repeat the last find.** `viFindChar` keeps the search

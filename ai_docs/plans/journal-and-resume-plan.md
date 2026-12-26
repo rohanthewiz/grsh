@@ -1,7 +1,7 @@
 # Plan: the journal — `grsh resume`, `--plan`, `xtrace`
 
-*Drafted 2026-12-26, decisions settled the same day. Nothing is built yet; the
-work is N-032 and N-097 to N-102 in `ai_docs/todo/next-list.md`.*
+*Drafted 2026-12-26, decisions settled the same day. The work is N-032 and
+N-097 to N-102 in `ai_docs/todo/next-list.md`, which says what is built.*
 
 ## Concept
 
@@ -122,11 +122,11 @@ when nothing can still catch the error. Checked against today's behaviour:
 | Can it catch a failure? | Ctrl+C | `exit`, errexit | Go error, panic |
 |---|---|---|---|
 | `recover()` in a deferred func | no | no | **yes** |
-| a `{expr}` in a command word | no | **yes** ¹ | **yes** |
+| a `{expr}` in a command word | no | no ¹ | **yes** |
 | `source lib.grsh \|\| ...` | no | no | no |
 | `x, err := f()` | not unwinding: an ordinary return | | |
 
-¹ Looks like a bug in its own right; see "Found on the way".
+¹ It could until N-097 was fixed; see "Found on the way".
 
 A failure is final when both of these hold:
 
@@ -498,5 +498,8 @@ echo "went on, status was {status()}"     // went on, status was 1
 status 1, `ExitErr` included. The comment on `recoverable` says an `ExitErr`
 "must reach the top with its status", and here it does not. With
 `errexit(true)` the script does stop, but with status 1 instead of 7, because
-it is the `echo` that is seen to fail. This is N-097, to be fixed before
-phase 2a: the marked cell in the "can it catch a failure" table then becomes a "no".
+it is the `echo` that is seen to fail.
+
+Fixed on 2026-12-26 (N-097): `userErr` lets an `ExitErr` through as it does
+`ErrInterrupted`. The marked cell in the "can it catch a failure" table is a
+"no" since then.
