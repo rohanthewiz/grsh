@@ -38,19 +38,8 @@ Earlier closures live in the session docs.
 
 N-098 to N-101 build the journal: a script run that can be stopped, fixed and
 continued. The design, with the decisions the user settled, is
-`ai_docs/plans/journal-and-resume-plan.md`. Order: N-098, N-099, N-100. N-101
-needs only N-098.
-
-- **N-098** · raised `2026-1226-0018-journal-and-resume-design` · value medium
-  **[rel] `grsh --journal script` records a run.** Phase 1.
-  `internal/journal`: one bytdb file per run under `~/.grsh_runs`, a `flock`
-  (bytdb does no locking), an effect class for every registry function and
-  builtin, applied where they are looked up, and `grsh runs`, `runs show`,
-  `runs rm`. At the end it lists commands that failed and were passed over.
-  Nothing can be resumed yet. Time `SyncEverySecond` before settling on it:
-  fsync on every row was 3.9 ms against 1 ms to start a process. Done when
-  the golden scripts behave the same with and without it, and a test fails
-  for a function with no effect class.
+`ai_docs/plans/journal-and-resume-plan.md`. Recording is built (N-098). Next:
+N-099, then N-100. N-101 can be done at any time.
 
 - **N-099** · raised `2026-1226-0018-journal-and-resume-design` · value medium
   **[rel] `grsh resume` and `grsh abandon`, where the point is certain.**
@@ -60,7 +49,10 @@ needs only N-098.
   anything else is refused with the reason. `--no-hold` runs the cleanups and
   closes the run. Replay and holding must ship together. Done when the crash
   test passes for a command that fails, at every event of every golden
-  script, on both evaluators.
+  script, on both evaluators. N-098 left for this item: the `defer_reg`,
+  `held` and `superseded` storage; refusing a run whose `whole` file is gone,
+  since commands ran that it does not have; keeping `prune` away from a run
+  with held cleanups; and the warning when a journaled run gets piped input.
 
 - **N-100** · raised `2026-1226-0018-journal-and-resume-design` · value medium
   **[rel] `grsh resume` where it has to ask.** Phase 2b, needs N-099. `exit N`,
@@ -186,6 +178,21 @@ Wanted, but not next.
 ## Closed
 
 Newest first. Earlier closures live in the session docs.
+
+- **N-098** · raised `2026-1226-0018-journal-and-resume-design` · closed 2026-12-26, `2026-1226-0036-n097-n032-n098-exit-xtrace-journal`
+  **`grsh --journal script` records a run, and `grsh runs` lists, shows and
+  removes them.** `internal/journal`: a directory per run with a `flock` and a
+  bytdb, every function and builtin classified in `effects.go`, and the
+  failures nobody looked at listed at the end. `SyncEverySecond` stays: 0.03 ms
+  for a row, as fast as no sync, against 3 ms for always. The cost is 0.14 ms
+  for a command, and nothing measurable without `--journal`. Checked by
+  TestGoldenJournaled (all golden scripts, both evaluators),
+  TestEveryFunctionHasAnEffect (also fails for a stale entry), TestEvents,
+  TestPassedOver (21 cases), TestJournal (the binary: `kill -9`, SIGINT,
+  SIGTERM, `exec`, modes, refusals), the race detector, and by hand a volume
+  that ran full. That trial is why a run has a `whole` file. Catching SIGINT to
+  record it had a race: 9 of 300 scripts on a busy machine ran one more command
+  after Ctrl+C. `afterSignal` closes it (0 of 900).
 
 - **N-032** · raised `2026-0824-1627-round1-bugfixes-and-interactive-ux` · closed 2026-12-26, `2026-1226-0036-n097-n032-n098-exit-xtrace-journal`
   **`xtrace(true)` and `grsh -x`.** Each pipeline or job is a line on stderr,

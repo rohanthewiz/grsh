@@ -772,6 +772,8 @@ grsh -c "ls | wc -l"            # run a one-liner
 grsh                            # interactive REPL (stdin is a terminal)
 echo 'ls | wc -l' | grsh        # piped stdin runs as a script
 grsh -x script.grsh             # print each command before it runs
+grsh --journal script.grsh      # record what the script does
+grsh runs                       # the recorded runs
 ```
 
 ### Watching a script run
@@ -791,6 +793,47 @@ job. A command inside `$(...)` or a function called in a word comes before the
 command that needed it, and in `a && b` only what runs is shown. A heredoc is
 followed by its body. Go statements are not shown. Take care with a log of it:
 a password in a command's words is in the trace too.
+
+### Keeping a record of a run
+
+`grsh --journal script.grsh` runs the script as always, with the same output
+and exit status, and writes down what it does: each command with its status
+and how long it took, what `$(...)` caught, and what the Go code read from the
+world (files, globs, the time).
+
+| | |
+|---|---|
+| `grsh runs` | list the runs, newest first |
+| `grsh runs show [RUN]` | what a run did; without a name, the newest |
+| `grsh runs rm RUN...` | delete runs |
+
+A run can be named by its last four letters. Its state is one of these:
+
+| State | Meaning |
+|---|---|
+| `ok`, `failed (N)` | it ended, with status 0 or N |
+| `error` | a Go error or a panic ended it |
+| `interrupted` | Ctrl+C, or `kill` |
+| `running` | it is still going on |
+| `crashed` | grsh was killed with `kill -9`, or the machine went down. A command marked `no end` was running at the time |
+| `exec` | its last command was `exec`, which put another program in grsh's place |
+| `unknown` | the disk was full, so the record is not complete |
+
+If commands failed and the script went on without looking at their status, they
+are listed on stderr at the end. `ok()`, `status()`, `$?`, `&&` and `||` all
+count as looking. The journal does not turn `errexit` on.
+
+Runs are kept in `~/.grsh_runs`, which only you can read, because the words and
+output of commands can hold passwords. A run that has ended is deleted once
+there are 20 newer ones. One that crashed stays until you remove it.
+
+- Only script files can be recorded: not the prompt, `-c`, or a script on
+  stdin.
+- What a command prints on the terminal is not kept, only its status.
+- Recording takes about 0.15 ms per command, and memory for each. After some
+  200,000 commands and values it stops, says so, and the script goes on. A full
+  disk has the same effect.
+- A script file named `runs` has to be run as `./runs`.
 
 ### Interactive mode
 

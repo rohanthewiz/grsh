@@ -20,6 +20,8 @@ package shellexec
 // the others: see ai_docs/plans/journal-and-resume-plan.md.
 
 import (
+	"bytes"
+	"io"
 	"strconv"
 	"strings"
 	"unicode"
@@ -43,7 +45,68 @@ import (
 // it means.
 type Recorder interface {
 	Begin(*Step) (Verdict, error)
-	End(step *Step, status int)
+	End(*Step, Result)
+}
+
+// Result is how a step ended.
+type Result struct {
+	Status int
+	// Output is what the step added to the capture it ran in, for one that
+	// did (Step.Capture). It is the capture's own memory: valid during the
+	// call, and not to be kept.
+	Output []byte
+	// Unchecked marks a failure that errexit(true) would have ended the script
+	// for: no && or || after it, no capture or sh() to hand it to. errexit was
+	// off, so the script went on.
+	Unchecked bool
+}
+
+// Watcher is a Recorder that also wants to know what the script learns from
+// the world without running a command for it, in a command's words.
+type Watcher interface {
+	// Observe is asked for a value that can be another one the next time: what
+	// a glob matches, or the pid in $$ or $!. It calls read, or has the answer
+	// from an earlier run. name is "glob", "$$" or "$!", and arg the pattern.
+	Observe(at Loc, name, arg string, read func() []string) []string
+	// StatusRead says that the script looked at the last status, with
+	// status(), ok() or $?. So a failure just before was not overlooked.
+	StatusRead()
+}
+
+// Loc is a place in a script. The zero value is an unknown one.
+type Loc struct {
+	File string
+	Line int
+}
+
+// Locator is a WordEvaluator that knows which line its words are on.
+type Locator interface{ Loc() Loc }
+
+// locOf is where the command being expanded is. A command line that sh() or
+// capture() was given has no evaluator, and is where that call is.
+func (st *State) locOf(ev WordEvaluator) Loc {
+	if l, ok := ev.(Locator); ok {
+		return l.Loc()
+	}
+	return st.At
+}
+
+// observe reads a value through the Recorder, if that is a Watcher.
+func (st *State) observe(ev WordEvaluator, name, arg string, read func() []string) []string {
+	if w, ok := st.Recorder.(Watcher); ok {
+		return w.Observe(st.locOf(ev), name, arg, read)
+	}
+	return read()
+}
+
+// ReadStatus is LastStatus for the script to see. Everything that shows the
+// script the number goes through here, so that a Watcher can tell a failure
+// that was looked at from one that was not.
+func (st *State) ReadStatus() int {
+	if w, ok := st.Recorder.(Watcher); ok {
+		w.StatusRead()
+	}
+	return st.LastStatus
 }
 
 // Verdict is a Recorder's answer. The zero value says to run the step.
@@ -69,6 +132,11 @@ type Step struct {
 	Pipes      [][]Stage
 	Ops        []shellparse.LogicOp
 	Background bool
+	// Capture is set for a step whose stdout goes into a $(...), its own or
+	// one further out. It is about the pipeline's stdout: `$(ls > f)` is in a
+	// capture, and adds nothing to it.
+	Capture bool
+	Loc     Loc
 }
 
 // Stage is one command of a pipeline, expanded: what is in it is what runs.
@@ -89,6 +157,12 @@ func (st *State) recording() bool { return st.Recorder != nil || st.Trace != nil
 // executor that opens and starts things.
 func (st *State) record(step *Step, stdio Stdio, run func() (int, error)) (int, error) {
 	rec := st.Recorder // the step may be a `source` that changes it
+	buf := captureOf(stdio.Out)
+	step.Capture = buf != nil
+	mark := 0
+	if buf != nil {
+		mark = buf.Len()
+	}
 	v, err := st.begin(step)
 	if err != nil {
 		return 1, err
@@ -101,9 +175,35 @@ func (st *State) record(step *Step, stdio Stdio, run func() (int, error)) (int, 
 	}
 	status, err := run()
 	if rec != nil {
-		rec.End(step, status)
+		res := Result{Status: status}
+		if buf != nil {
+			// Nothing writes to it now: run has waited for its processes, and
+			// a job started in a capture has no way in (jobSafeWriter).
+			res.Output = buf.Bytes()[mark:]
+		}
+		// The same test as in runList, one level further in. There the item
+		// says whether its last pipeline is the one that failed, and here
+		// errExitOff does: runAndOr raises it for every pipeline but the last.
+		// An err is not a failure that anybody passed over. It is on its way
+		// to ending the script.
+		res.Unchecked = status != 0 && err == nil && !st.ErrExit && st.errExitOff == 0
+		rec.End(step, res)
 	}
 	return status, err
+}
+
+// captureBuffer is the stdout of a $(...). It has a type of its own so that a
+// step can tell a capture from a session whose stdout is some other buffer.
+type captureBuffer struct{ bytes.Buffer }
+
+// captureOf returns the capture that out leads to, or nil. A pipeline's stdout
+// may have a syncWriter around it.
+func captureOf(out io.Writer) *captureBuffer {
+	if sw, ok := out.(*syncWriter); ok {
+		out = sw.w
+	}
+	buf, _ := out.(*captureBuffer)
+	return buf
 }
 
 // begin asks the Recorder, and shows the Trace what is really going to run. In

@@ -54,13 +54,16 @@ func runBuiltin(st *State, name string, args []string, stdio Stdio) (int, error)
 		// Bare `exit` propagates the last command's status (bash's
 		// `exit` is defined as `exit $?`), so `false` then `exit`
 		// leaves the caller seeing 1.
-		code := st.LastStatus
-		if len(args) > 0 {
-			n, err := strconv.Atoi(args[0])
-			if err != nil {
-				return userErr(stdio, serr.New("exit: numeric argument required", "got", args[0]))
-			}
-			code = n
+		//
+		// Only a bare one reads the status: ReadStatus tells a recorder that
+		// the script has seen the failure before, and `exit 3` has not.
+		if len(args) == 0 {
+			code := st.ReadStatus()
+			return code, ExitErr{Code: code}
+		}
+		code, err := strconv.Atoi(args[0])
+		if err != nil {
+			return userErr(stdio, serr.New("exit: numeric argument required", "got", args[0]))
 		}
 		return code, ExitErr{Code: code}
 	case "alias":

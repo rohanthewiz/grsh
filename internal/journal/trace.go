@@ -45,4 +45,4 @@ func (t *Trace) Begin(step *shellexec.Step) (shellexec.Verdict, error) {
 }
 
 // End does nothing: the next line says that this step is over.
-func (t *Trace) End(*shellexec.Step, int) {}
+func (t *Trace) End(*shellexec.Step, shellexec.Result) {}

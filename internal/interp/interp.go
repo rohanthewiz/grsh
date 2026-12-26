@@ -539,6 +539,15 @@ func New(sh *shellexec.State, builtinFns map[string]any) *Interp {
 	return &Interp{sh: sh, globals: g, id: interpIDs.Add(1), walkOnly: walkByDefault}
 }
 
+// WrapBuiltins puts wrap's result in the place of each builtin function, for a
+// session that is going to be recorded. It is for before the first script runs:
+// afterwards a script may have bound one of these names itself.
+func (in *Interp) WrapBuiltins(fns map[string]any, wrap func(name string, fn any) any) {
+	for name, fn := range fns {
+		in.globals.Define(name, wrap(name, fn))
+	}
+}
+
 // interpIDs numbers interpreters from 1, so the zero StructType.home --
 // a StructType built outside buildStructType, as some tests do -- never
 // matches a live interpreter and always takes structIn's lookup.

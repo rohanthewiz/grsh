@@ -111,8 +111,8 @@ func Make(st *shellexec.State) map[string]any {
 			return d
 		},
 		"args":     func() []string { return st.ScriptArgs },
-		"status":   func() int { return st.LastStatus },
-		"ok":       func() bool { return st.LastStatus == 0 },
+		"status":   st.ReadStatus,
+		"ok":       func() bool { return st.ReadStatus() == 0 },
 		"errexit":  func(on bool) { st.ErrExit = on },
 		"pipefail": func(on bool) { st.PipeFail = on },
 		"xtrace":   func(on bool) { journal.SetTrace(st, on) },

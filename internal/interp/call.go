@@ -82,6 +82,12 @@ type wordEval struct {
 	node ast.Node
 }
 
+// Loc is the line of the command whose words these are, for the recorder.
+func (w *wordEval) Loc() shellexec.Loc {
+	p := w.in.fset.Position(w.node.Pos())
+	return shellexec.Loc{File: p.Filename, Line: p.Line}
+}
+
 func (w *wordEval) EvalGoExpr(src string) ([]string, error) {
 	e, err := w.in.parseFragment(src, w.node)
 	if err != nil {
@@ -388,7 +394,18 @@ func lastSlash(s string) int {
 	return -1
 }
 
+// lookupPkg finds a registry symbol. It is the one way there, for the walker
+// and the compiled code alike, and that makes it the place to put something
+// else in a function's place (State.WrapGo).
 func (in *Interp) lookupPkg(pkg, sym string) (any, bool) {
+	v, ok := in.lookupSym(pkg, sym)
+	if ok && in.sh.WrapGo != nil {
+		v = in.sh.WrapGo(pkg+"."+sym, v)
+	}
+	return v, ok
+}
+
+func (in *Interp) lookupSym(pkg, sym string) (any, bool) {
 	// time.Sleep is the one registry function bound to the SESSION rather
 	// than to the standard library or to stdio. The real one cannot be
 	// woken, and the evaluator only notices an interrupt between
@@ -991,6 +1008,13 @@ func (in *Interp) callReflect(call ast.Node, fn Value, args []Value, name string
 			err = in.errAt(call, fmt.Sprintf("panic in %s: %v", name, r))
 		}
 	}()
+	// Say where the call is, for a recorder to note. Saved and put back since
+	// calls nest: sh("source f") runs a file, and its calls have places too.
+	if in.sh.Recorder != nil {
+		defer func(outer shellexec.Loc) { in.sh.At = outer }(in.sh.At)
+		p := in.fset.Position(call.Pos())
+		in.sh.At = shellexec.Loc{File: p.Filename, Line: p.Line}
+	}
 	outs := fv.Call(rargs)
 	in.lastSig = resultSig{rt: t} // see Interp.lastSig
 	vals = make([]Value, len(outs))

@@ -4,6 +4,8 @@
 //	grsh script.grsh [args...]
 //	grsh -c "ls | wc -l"
 //	echo "ls" | grsh         run a script from stdin
+//	grsh --journal script.grsh   run a script and record what it does
+//	grsh runs                the recorded runs
 //
 // Scripts may start with a shebang: #!/usr/bin/env grsh
 package main
@@ -15,6 +17,7 @@ import (
 	"io"
 	"os"
 
+	"github.com/rohanthewiz/grsh/internal/journal"
 	"github.com/rohanthewiz/grsh/internal/repl"
 	"github.com/rohanthewiz/grsh/internal/runner"
 	"github.com/rohanthewiz/grsh/internal/shellexec"
@@ -34,9 +37,10 @@ func main() {
 		flagExplain = flag.Bool("explain", false, "print each line's shell/Go classification and the rule that decided it (interactively: show it in the hint line)")
 		flagNoRC    = flag.Bool("norc", false, "skip ~/.grshrc at interactive startup")
 		flagXTrace  = flag.Bool("x", false, "print each command on stderr before it runs, like xtrace(true)")
+		flagJournal = flag.Bool("journal", false, "record what the script does, for grsh runs")
 	)
 	flag.Usage = func() {
-		fmt.Fprintf(os.Stderr, "usage: grsh [flags] script.grsh [args...]\n   or: grsh -c \"commands\"\n   or: grsh                (interactive; reads stdin when piped)\n   or: grsh tutor [chapter] (interactive tutorial)\n\nFlags:\n")
+		fmt.Fprintf(os.Stderr, "usage: grsh [flags] script.grsh [args...]\n   or: grsh -c \"commands\"\n   or: grsh                (interactive; reads stdin when piped)\n   or: grsh tutor [chapter] (interactive tutorial)\n   or: grsh runs           (what scripts run with --journal did)\n\nFlags:\n")
 		flag.PrintDefaults()
 	}
 	flag.Parse()
@@ -60,11 +64,20 @@ func main() {
 			os.Exit(zshimport.Run(os.Stdout, os.Stderr))
 		case "tutor": // interactive, in-REPL tutorial
 			os.Exit(tutor.Run(version, flag.Args()[1:], os.Stdout, os.Stderr))
+		case "runs": // list, show and remove what --journal recorded
+			os.Exit(journal.RunsCommand(flag.Args()[1:], os.Stdout, os.Stderr))
 		}
+	}
+	// A run is something to come back to, and that takes a script that will
+	// still be there. Refused and not ignored: somebody wanted a record.
+	if *flagJournal && (*flagC != "" || flag.NArg() == 0) {
+		fmt.Fprintln(os.Stderr, "grsh: --journal needs a script file")
+		os.Exit(2)
 	}
 
 	var err error
 	var sess *runner.Session
+	var jrnl *journal.Journal
 	switch {
 	case *flagC != "":
 		sess = runner.NewSession(runner.Options{ScriptName: "grsh", ScriptArgs: flag.Args(), Explain: explain, XTrace: *flagXTrace})
@@ -72,6 +85,17 @@ func main() {
 	case flag.NArg() > 0:
 		script := flag.Arg(0)
 		sess = runner.NewSession(runner.Options{ScriptName: script, ScriptArgs: flag.Args()[1:], Explain: explain, XTrace: *flagXTrace})
+		if *flagJournal {
+			// A script that is not there gets RunFile's error, and no run.
+			if _, serr := os.Stat(script); serr == nil {
+				var jerr error
+				if jrnl, jerr = sess.StartJournal(script, flag.Args()[1:], os.Stderr); jerr != nil {
+					fmt.Fprintf(os.Stderr, "grsh: --journal: %s\n", shellexec.UserText(jerr))
+					os.Exit(2)
+				}
+				jrnl.CatchSignals()
+			}
+		}
 		err = sess.RunFile(script)
 	case term.IsTerminal(int(os.Stdin.Fd())):
 		sess = runner.NewSession(runner.Options{ScriptName: "grsh", Explain: explain, XTrace: *flagXTrace})
@@ -87,13 +111,29 @@ func main() {
 		err = sess.RunSource("<stdin>", string(src))
 	}
 
+	code := exitCode(sess, err, debug)
+	if jrnl != nil {
+		// A syntax error is found before the first line runs, and leaves
+		// nothing to record. One in a sourced file comes later.
+		if _, ok := errors.AsType[runner.ParseError](err); ok && jrnl.Empty() {
+			jrnl.Discard()
+		} else {
+			journal.Report(os.Stderr, jrnl.ID(), jrnl.Finish(code, err))
+		}
+	}
+	os.Exit(code)
+}
+
+// exitCode is what grsh exits with after a script that ended by err. An error
+// that is not an exit is printed.
+func exitCode(sess *runner.Session, err error, debug bool) int {
 	if err == nil {
 		// bash semantics: a script's exit status is its last command's
 		// status. `grsh -c 'false' && ...` must behave like `sh -c`.
-		os.Exit(sess.LastStatus())
+		return sess.LastStatus()
 	}
 	if xe, ok := errors.AsType[shellexec.ExitErr](err); ok {
-		os.Exit(xe.Code)
+		return xe.Code
 	}
 	if debug {
 		logger.LogErr(err)
@@ -101,7 +141,7 @@ func main() {
 		fmt.Fprintf(os.Stderr, "grsh: %s\n", runner.UserMessage(err))
 	}
 	if _, ok := errors.AsType[runner.ParseError](err); ok {
-		os.Exit(1)
+		return 1
 	}
-	os.Exit(2)
+	return 2
 }

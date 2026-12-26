@@ -31,10 +31,10 @@ func (r *fakeRecorder) Begin(s *Step) (Verdict, error) {
 	return Verdict{}, nil
 }
 
-func (r *fakeRecorder) End(s *Step, status int) {
+func (r *fakeRecorder) End(s *Step, res Result) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.log = append(r.log, "end "+strconv.Itoa(status)+" "+s.String())
+	r.log = append(r.log, "end "+strconv.Itoa(res.Status)+" "+s.String())
 }
 
 // goStrings evaluates the one kind of {expr} that QuoteWord writes.

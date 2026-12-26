@@ -114,6 +114,15 @@ type State struct {
 	Recorder Recorder
 	Trace    Recorder
 
+	// WrapGo, when set, stands between the script and the Go functions it can
+	// call: it is given each one where it is looked up, by the name a script
+	// uses ("time.Now", "readFile"), and returns what is called in its place.
+	// It is how the Recorder sees what the script does without a command.
+	WrapGo func(name string, fn any) any
+	// At is where the Go function that is running was called. Kept only while
+	// there is a Recorder.
+	At Loc
+
 	// Jobs tracks background (&) jobs for this session.
 	Jobs *JobTable
 

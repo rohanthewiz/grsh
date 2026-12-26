@@ -8,6 +8,8 @@
 | `grsh file.grsh a b` | run a script with arguments |
 | `grsh -c '...'` | run one line |
 | `grsh -x file.grsh` | print each command before it runs |
+| `grsh --journal file.grsh` | record what it does |
+| `grsh runs`, `grsh runs show` | the recorded runs, and what the last one did |
 | `grsh --explain file.grsh` | show which language each line is |
 | `grsh --debug file.grsh` | show errors in full |
 | `grsh tutor` | the interactive tutorial |

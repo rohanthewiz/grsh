@@ -372,7 +372,7 @@ type preparedCmd struct {
 func launchJob(st *State, ao *shellparse.AndOr, ev WordEvaluator, stdio Stdio) (int, error) {
 	pipes := make([][]preparedCmd, 0, len(ao.Pipes))
 	var names []string
-	step := &Step{Ops: ao.Ops, Background: true}
+	step := &Step{Ops: ao.Ops, Background: true, Loc: st.locOf(ev)}
 	for _, pl := range ao.Pipes {
 		prepared := make([]preparedCmd, 0, len(pl.Cmds))
 		stages := make([]Stage, 0, len(pl.Cmds))
@@ -448,7 +448,7 @@ func launchJob(st *State, ao *shellparse.AndOr, ev WordEvaluator, stdio Stdio) (
 	// that saw it begin.
 	var ended func(status int)
 	if rec := st.Recorder; rec != nil {
-		ended = func(status int) { rec.End(step, status) }
+		ended = func(status int) { rec.End(step, Result{Status: status}) }
 	}
 	// PipeFail is captured at launch, like the rest of the expansion.
 	go runJob(st.Jobs, job, pipes, ao.Ops, stdio, st.PipeFail, ended)

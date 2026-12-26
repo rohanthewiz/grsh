@@ -58,6 +58,8 @@ type Session struct {
 	in      *interp.Interp
 	tabLen  int
 	explain io.Writer
+	fns     map[string]any   // the builtins, for StartJournal
+	journal *journal.Journal // nil unless the run is recorded
 
 	// depth counts RunSource calls in flight: 1 while a unit evaluates, 2+
 	// while that unit is inside a `source`. It answers two questions --
@@ -151,6 +153,7 @@ func NewSession(o Options) *Session {
 		cls:     cls,
 		in:      interp.New(st, fns),
 		explain: o.Explain,
+		fns:     fns,
 	}
 	s.in.SetLoopLimit(o.MaxLoopIterations)
 	st.SourceFn = s.RunFile
@@ -158,6 +161,24 @@ func NewSession(o Options) *Session {
 	// that knows them.
 	st.GoName = s.in.IsFunc
 	return s
+}
+
+// StartJournal records what the session does from here on, as a run of script
+// (`grsh --journal`). The caller ends the run, with the journal's Finish. warn
+// is for what the journal has to say in the middle of a script.
+//
+// It comes before the first line runs, and is not an Option, because it can
+// fail, and then the script should not start: somebody asked for a record.
+func (s *Session) StartJournal(script string, args []string, warn io.Writer) (*journal.Journal, error) {
+	j, err := journal.Start(s.st, script, args, warn)
+	if err != nil {
+		return nil, err
+	}
+	s.journal = j
+	// The registry's functions are wrapped when they are looked up. These are
+	// not looked up but bound, so they are bound again.
+	s.in.WrapBuiltins(s.fns, j.WrapGo)
+	return j, nil
 }
 
 // SetHistory gives the shell's `history` builtin the units to list. The
@@ -308,6 +329,9 @@ func (s *Session) RunFile(path string) error {
 	b, err := os.ReadFile(path)
 	if err != nil {
 		return serr.Wrap(err, "op", "read script")
+	}
+	if s.journal != nil {
+		s.journal.Source(path, b)
 	}
 	return s.RunSource(path, string(b))
 }

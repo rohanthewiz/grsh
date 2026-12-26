@@ -272,6 +272,23 @@ The variables are filled in, and the quotes are where a shell needs them, so
 you can copy a line to the prompt and try it there. To watch a whole script
 without editing it, run it with `grsh -x`. In bash this is `set -x`.
 
+A trace is gone when the window is. To keep a record instead, run the script
+with `grsh --journal`. Say `backup.grsh` copies two files, one of which isn't
+there, and hides the complaint:
+
+```
+$ grsh --journal backup.grsh
+Everything is backed up.
+grsh: 1 command failed, and the script went on:
+  backup.grsh:3  status 1  cp recipes.txt backup 2> /dev/null
+  All of it: grsh runs show oglb
+```
+
+The script behaves as it always does, and at the end grsh lists the failures
+that nothing in it looked at. The last line is how to see the whole run: every
+command, with its status and the time it took. `grsh runs` lists the runs there
+are. They are kept in `~/.grsh_runs`, where only you can read them.
+
 ## Two kinds of mistake
 
 Some mistakes can be seen without running anything: a missing bracket, or a

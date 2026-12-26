@@ -311,7 +311,7 @@ then, so `time.Now()` in a hot loop costs no extra writes.
 // started. A Step is a foreground pipeline, or a whole background job.
 type Recorder interface {
     Begin(*Step) (Verdict, error) // run, skip (with status and output), or stop
-    End(step *Step, status int)   // from the job's goroutine, for a job
+    End(*Step, Result)            // from the job's goroutine, for a job
 }
 ```
 
@@ -319,6 +319,33 @@ type Recorder interface {
 `Recorder` decides whether a step runs, and the `Trace` is shown the ones that
 do, so `xtrace(true)` works inside a journaled run. With neither, a pipeline
 costs what it did before (measured on `[ a = a ]`: 500 ns, 29 allocations).
+
+*As built (N-098, `internal/journal`):* recording is `journal.go`, with
+`store.go`, `read.go`, `runs.go`, `effects.go` and `codec.go`. Where it differs
+from this plan, or adds to it:
+
+- `Result` has the status, what the step added to its capture, and whether the
+  failure went unnoticed. A `Recorder` that is also a `Watcher` is asked for
+  globs, `$$` and `$!`, and told when the script reads the last status. The
+  wrapping is `State.WrapGo`.
+- Results of Go functions are kept as gob, since JSON replaces bytes that are
+  not UTF-8. An error comes back as its message.
+- `grsh runs` never opens a run's database. It reads a copy, because opening
+  one is a write: it cuts off a half-written record, which in a live run is one
+  being written.
+- A run directory has one more file, `whole`. It is removed when the recording
+  stops before the run does. On a full disk nothing can be written to say so,
+  and the run would look like a crash with fewer commands than were run. **A
+  resume must refuse a run without it.**
+- The run stops being recorded at about 512 MB of memory, some 200,000 events
+  (bytdb keeps every row in memory, about 2.5 KB each here).
+- Ctrl+C reaches the command and grsh at once, and the journal catches it, so
+  the script could get to its next command before grsh died. The end of every
+  command now waits for a signal that is on its way (`afterSignal`). Whatever
+  2a does at an interrupt has to keep that.
+- `defer_reg`, `held` and `superseded` are not there yet. They belong to
+  phase 2a, as does the warning about piped input: until a run can be resumed,
+  there is nothing to warn about.
 
 `xtrace`, `--plan`, recording and replay are four implementations of this one
 interface. That is why `xtrace` is phase 0: it proves the hook is in the right
@@ -368,7 +395,19 @@ unsynced rows were still there, because each insert reaches the kernel. It
 matters only when the power fails, and `SyncEverySecond` limits that loss to
 about a second. If the machine has restarted since a run ended without a
 finish, resume says the last second may be missing and lists the last commands
-it knows of. (`SyncEverySecond` itself has not been measured yet.)
+it knows of.
+
+Measured for N-098, one policy at a time and at a script's pace (median, p99):
+
+| | insert | update |
+|---|---|---|
+| fsync always | 3.05 ms, 4.1 ms | 3.79 ms, 4.0 ms |
+| every second | 0.029 ms, 0.071 ms | 0.041 ms, 0.086 ms |
+| never | 0.027 ms, 0.066 ms | 0.039 ms, 0.079 ms |
+
+So every second costs what never does, and it stays. A whole command comes to
+about 0.14 ms (1000 × `command true`: 1.26 s, and 1.40 s with a journal), and a
+run to about 12 ms for making and closing the database.
 
 **Secrets.** Command words and captures can hold them. Hence: only with
 `--journal`, directories 0700 and files 0600, `grsh runs rm`, and a finished

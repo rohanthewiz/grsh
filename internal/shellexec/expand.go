@@ -91,7 +91,7 @@ func expandWord(st *State, w *shellparse.Word, ev WordEvaluator) ([]string, erro
 			}
 			cur.addText(text, !s.Quoted)
 		case shellparse.EnvVar:
-			vals, isSplice := lookupVar(st, s.Name)
+			vals, isSplice := lookupVar(st, s.Name, ev)
 			if isSplice {
 				// $@ splices to one field per script arg even when quoted
 				// ("$@" bash semantics).
@@ -137,8 +137,18 @@ func expandWord(st *State, w *shellparse.Word, ev WordEvaluator) ([]string, erro
 		if plain == "" && !f.quoted {
 			continue
 		}
-		if f.hasGlob {
-			if matches, err := glob(f.pattern.String()); err == nil && len(matches) > 0 {
+		// A malformed pattern can match nothing and is literal, whatever is on
+		// the disk. The usual one is `[`, the command, and asking a recorder
+		// about that would leave a note with every test.
+		if f.hasGlob && f.pattern.String() != "[" {
+			matches := st.observe(ev, "glob", f.pattern.String(), func() []string {
+				m, err := glob(f.pattern.String())
+				if err != nil {
+					return nil // a malformed pattern is taken literally, below
+				}
+				return m
+			})
+			if len(matches) > 0 {
 				out = append(out, matches...)
 				continue
 			}
@@ -160,7 +170,7 @@ func expandHeredoc(st *State, h *shellparse.Heredoc, ev WordEvaluator) (string, 
 		case shellparse.Lit:
 			b.WriteString(s.Text)
 		case shellparse.EnvVar:
-			vals, _ := lookupVar(st, s.Name)
+			vals, _ := lookupVar(st, s.Name, ev)
 			b.WriteString(strings.Join(vals, " "))
 		case shellparse.CmdSub:
 			out, _, err := Capture(st, s.List, ev)
@@ -179,7 +189,7 @@ func expandHeredoc(st *State, h *shellparse.Heredoc, ev WordEvaluator) (string, 
 
 // lookupVar resolves $NAME. The second result is true when the value should
 // splice into multiple fields ($@).
-func lookupVar(st *State, name string) ([]string, bool) {
+func lookupVar(st *State, name string, ev WordEvaluator) ([]string, bool) {
 	switch name {
 	case "@":
 		return st.ScriptArgs, true
@@ -190,15 +200,19 @@ func lookupVar(st *State, name string) ([]string, bool) {
 	case "?":
 		// The status of the last pipeline to finish. Run records it after
 		// every and-or item, so `false; echo $?` sees 1 within one line.
-		return []string{strconv.Itoa(st.LastStatus)}, false
+		return []string{strconv.Itoa(st.ReadStatus())}, false
 	case "$":
-		return []string{strconv.Itoa(os.Getpid())}, false
+		return st.observe(ev, "$$", "", func() []string {
+			return []string{strconv.Itoa(os.Getpid())}
+		}), false
 	case "!":
 		// Empty until a job has been launched, as in bash.
-		if pid := st.Jobs.LastPid(); pid != 0 {
-			return []string{strconv.Itoa(pid)}, false
-		}
-		return []string{""}, false
+		return st.observe(ev, "$!", "", func() []string {
+			if pid := st.Jobs.LastPid(); pid != 0 {
+				return []string{strconv.Itoa(pid)}
+			}
+			return []string{""}
+		}), false
 	}
 	if len(name) == 1 && name[0] >= '1' && name[0] <= '9' {
 		n := int(name[0] - '1')

@@ -1,7 +1,6 @@
 package shellexec
 
 import (
-	"bytes"
 	"errors"
 	"fmt"
 	"io"
@@ -91,7 +90,7 @@ func runList(st *State, list *shellparse.CmdList, ev WordEvaluator, stdio Stdio)
 // trimmed (command substitution semantics). Stdin and stderr are the running
 // statement's (State.IO), or the process's in a State that has none.
 func Capture(st *State, list *shellparse.CmdList, ev WordEvaluator) (string, int, error) {
-	var buf bytes.Buffer
+	var buf captureBuffer // a step finds its own output in it (recorder.go)
 	in, errW := st.IO.In, st.IO.Err
 	if in == nil {
 		in = os.Stdin
@@ -195,7 +194,7 @@ func runSimple(st *State, cmd *shellparse.Command, ev WordEvaluator, stdio Stdio
 	if !st.recording() {
 		return runResolved(st, assigns, argv, redirs, stdio)
 	}
-	step := &Step{Pipes: [][]Stage{{{Assigns: assigns, Argv: argv, redirs: redirs}}}}
+	step := &Step{Pipes: [][]Stage{{{Assigns: assigns, Argv: argv, redirs: redirs}}}, Loc: st.locOf(ev)}
 	return st.record(step, stdio, func() (int, error) {
 		return runResolved(st, assigns, argv, redirs, stdio)
 	})
@@ -366,7 +365,7 @@ func runPipes(st *State, cmds []*shellparse.Command, ev WordEvaluator, stdio Std
 	for i := range stages {
 		stages[i] = Stage{Assigns: assigned[i], Argv: full[i], redirs: redirs[i]}
 	}
-	return st.record(&Step{Pipes: [][]Stage{stages}}, stdio, func() (int, error) {
+	return st.record(&Step{Pipes: [][]Stage{stages}, Loc: st.locOf(ev)}, stdio, func() (int, error) {
 		return runExpandedPipes(st, p, stdio)
 	})
 }
