@@ -36,14 +36,6 @@ Earlier closures live in the session docs.
 
 ## Open
 
-- **N-105** · raised `2026-1226-0814-n104-say-what-is-not-started` · value medium
-  **[ux] A job's name shows `|` for `&&` and `||`.** After `sleep 5 && echo hi &`,
-  `jobs` and the notice at the prompt say `sleep 5 | echo hi &`. launchJob joins
-  the commands of the whole chain with ` | ` for `Job.Cmdline`. `Step.Line`, which
-  Settle's messages use, has it right, with quotes and redirections. Taking that
-  changes what `jobs` prints for plain jobs too (`cat < f &` for `cat &`), so
-  look at the book's transcripts.
-
 - **N-106** · raised `2026-1226-0814-n104-say-what-is-not-started` · value medium
   **[rel] `grsh resume` does not know that the rest of a job was not started.**
   For `a && b &` with a still running at the end, the question is "this background
@@ -160,6 +152,16 @@ Wanted, but not next.
 ## Closed
 
 Newest first. Earlier closures live in the session docs.
+
+- **N-105** · raised `2026-1226-0814-n104-say-what-is-not-started` · closed 2026-12-26, `2026-1226-0833-n105-n106-job-names-and-the-lost-rest`
+  **A job is named as it was written.** `jobs`, `fg`, `bg` and the notices at the
+  prompt show `sleep 5 && echo hi &`, and not `sleep 5 | echo hi &`: `Job.Cmdline`
+  is `Step.Line`, with quotes, redirections and assignments, like Settle's messages
+  and xtrace. A command suspended by Ctrl+Z has its name from there too, or
+  `cat < f` would have been `cat` in one case and not in the other. One transcript
+  in LANGUAGE.md had to change, and none in the book. Checked by
+  TestJobIsNamedAsWritten (seven shapes, `jobs` and the notice) and at a pty with a
+  Ctrl+Z on one command and on a pipeline.
 
 - **N-104** · raised `2026-1226-0215-n099-n100-n103-resume-abandon-last-job` · closed 2026-12-26, `2026-1226-0814-n104-say-what-is-not-started`
   **grsh says what it did not start of `a && b &`.** The user chose the third way:

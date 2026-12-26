@@ -10,7 +10,6 @@ import (
 	"io"
 	"os"
 	"os/exec"
-	"strings"
 	"syscall"
 	"time"
 )
@@ -35,7 +34,10 @@ func waitStatusCode(ws syscall.WaitStatus) int {
 // ^Z'd `history | less` still knows history's status. nil statuses means
 // a fresh one. The group's leader, and so the process that takes the
 // terminal, is the first EXTERNAL stage that starts.
-func runForegroundJobControl(st *State, execs []*exec.Cmd, names []string, statuses []int, tty *os.File, stdio Stdio, closeAfterStart []io.Closer) (int, error) {
+//
+// stages is the pipeline as it was written, which names the job if there comes
+// to be one. names has only the words that run, for a stage that does not start.
+func runForegroundJobControl(st *State, execs []*exec.Cmd, stages []Stage, names []string, statuses []int, tty *os.File, stdio Stdio, closeAfterStart []io.Closer) (int, error) {
 	// Invariant: this path reaps with Wait4 and never calls exec.Cmd.Wait,
 	// so no command may carry a non-file stdio leg — os/exec would spawn a
 	// copy goroutine that only Wait synchronizes, racing the reap. The
@@ -102,7 +104,7 @@ func runForegroundJobControl(st *State, execs []*exec.Cmd, names []string, statu
 			// The stop signal went to the whole group: adopt every process
 			// that has not exited yet, in pipeline order.
 			pids := orderedLeft(order, left)
-			job := st.Jobs.AdoptStopped(strings.Join(names, " | "), pgid, pids, order, statuses, st.PipeFail)
+			job := st.Jobs.AdoptStopped((&Step{Pipes: [][]Stage{stages}}).Line(), pgid, pids, order, statuses, st.PipeFail)
 			fmt.Fprintf(stdio.Err, "\n[%d]  Stopped    %s\n", job.ID, job.Cmdline)
 			return 128 + int(ws.StopSignal()), nil
 		}

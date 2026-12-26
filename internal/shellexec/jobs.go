@@ -39,7 +39,12 @@ const (
 // pgidSet closes when the process group exists (or the job finishes
 // without ever starting a process) so Signal never races the launch.
 type Job struct {
-	ID      int
+	ID int
+	// Cmdline is the job's name wherever it is shown: Step.Line, so the command as
+	// it was written, with its && and ||, quotes and redirections, after expansion.
+	// Settle and xtrace show a job the same way, so the name in one message can be
+	// found in another. A heredoc's body is not in it: a listing has one line for
+	// each job.
 	Cmdline string
 	Done    chan struct{}
 
@@ -536,7 +541,6 @@ type preparedCmd struct {
 // without creating a job.
 func launchJob(st *State, ao *shellparse.AndOr, ev WordEvaluator, stdio Stdio) (int, error) {
 	pipes := make([][]preparedCmd, 0, len(ao.Pipes))
-	var names []string
 	step := &Step{Ops: ao.Ops, Background: true, Loc: st.locOf(ev)}
 	for _, pl := range ao.Pipes {
 		prepared := make([]preparedCmd, 0, len(pl.Cmds))
@@ -587,7 +591,6 @@ func launchJob(st *State, ao *shellparse.AndOr, ev WordEvaluator, stdio Stdio) (
 				return st.wordErr(stdio, err)
 			}
 			prepared = append(prepared, preparedCmd{argv: argv, env: env, redirs: redirs, rec: rec})
-			names = append(names, strings.Join(argv, " "))
 			stages = append(stages, Stage{Assigns: assigns, Argv: full, redirs: redirs})
 		}
 		pipes = append(pipes, prepared)
@@ -600,7 +603,7 @@ func launchJob(st *State, ao *shellparse.AndOr, ev WordEvaluator, stdio Stdio) (
 	if err != nil {
 		return 1, err
 	}
-	job := st.Jobs.Add(strings.Join(names, " | ") + " &")
+	job := st.Jobs.Add(step.Line())
 	st.Jobs.markLast(job) // $! names this job from here on
 	if v.Skip {
 		// A job that is over already, so that `wait %1` finds one and gets the

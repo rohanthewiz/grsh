@@ -225,6 +225,7 @@ func runResolved(st *State, assigns, argv []string, redirs []resolvedRedir, stdi
 		return 0, nil
 	}
 
+	written := argv // with the `command` that is stripped below
 	force := false
 	if commandOption(argv) {
 		return runBuiltin(st, argv[0], argv[1:], sio)
@@ -255,7 +256,8 @@ func runResolved(st *State, assigns, argv []string, redirs []resolvedRedir, stdi
 		c.Env = append(os.Environ(), assigns...)
 	}
 	if tty, ok := interactiveTTY(st, stdio); ok {
-		return runForegroundJobControl(st, []*exec.Cmd{c}, []string{strings.Join(argv, " ")}, nil, tty, stdio, nil)
+		stages := []Stage{{Assigns: assigns, Argv: written, redirs: redirs}}
+		return runForegroundJobControl(st, []*exec.Cmd{c}, stages, []string{strings.Join(argv, " ")}, nil, tty, stdio, nil)
 	}
 	if embeddedPgroup(st) {
 		return runForegroundEmbedded(st, []*exec.Cmd{c}, []string{strings.Join(argv, " ")}, nil, sio, nil)
@@ -312,10 +314,9 @@ func runPipes(st *State, cmds []*shellparse.Command, ev WordEvaluator, stdio Std
 	argvs := make([][]string, n)
 	builtin := make([]bool, n)
 	names := make([]string, n)
-	// full and assigned are the stages as a recorder is shown them, before
-	// `command` is stripped from the argv that runs.
-	full := make([][]string, n)
-	assigned := make([][]string, n)
+	// stages is the pipeline as a recorder is shown it, and as the job table names
+	// it after a ^Z: before `command` is stripped from the argv that runs.
+	stages := make([]Stage, n)
 
 	// Build all commands first so expansion errors abort before anything runs.
 	for i, cmd := range cmds {
@@ -328,7 +329,7 @@ func runPipes(st *State, cmds []*shellparse.Command, ev WordEvaluator, stdio Std
 		if len(argv) == 0 {
 			return st.wordErr(stdio, serr.New("empty command in pipeline"))
 		}
-		full[i], assigned[i] = argv, assigns
+		stages[i] = Stage{Assigns: assigns, Argv: argv}
 		switch {
 		case argv[0] == "command" && len(argv) > 1 && !commandOption(argv):
 			argv = argv[1:]
@@ -361,14 +362,11 @@ func runPipes(st *State, cmds []*shellparse.Command, ev WordEvaluator, stdio Std
 		if redirs[i], err = resolveRedirs(st, cmd.Redirs, ev); err != nil {
 			return st.wordErr(stdio, err)
 		}
+		stages[i].redirs = redirs[i]
 	}
-	p := &expandedPipes{execs: execs, argvs: argvs, builtin: builtin, names: names, redirs: redirs}
+	p := &expandedPipes{execs: execs, argvs: argvs, builtin: builtin, stages: stages, names: names, redirs: redirs}
 	if !st.recording() {
 		return runExpandedPipes(st, p, stdio)
-	}
-	stages := make([]Stage, n)
-	for i := range stages {
-		stages[i] = Stage{Assigns: assigned[i], Argv: full[i], redirs: redirs[i]}
 	}
 	return st.record(&Step{Pipes: [][]Stage{stages}, Loc: st.locOf(ev)}, stdio, func(Verdict) (int, error) {
 		// Never again: a builtin that changes the shell cannot be a stage.
@@ -382,6 +380,7 @@ type expandedPipes struct {
 	execs   []*exec.Cmd // nil for a builtin stage
 	argvs   [][]string  // what a builtin stage runs
 	builtin []bool
+	stages  []Stage // as written
 	names   []string
 	redirs  [][]resolvedRedir
 }
@@ -448,7 +447,7 @@ func runExpandedPipes(st *State, p *expandedPipes, stdio Stdio) (int, error) {
 	// Interactive terminal: run as a foreground job (own pgroup, ^Z
 	// suspends into the job table). parentFiles close after Start there.
 	if tty, ok := interactiveTTY(st, stdio); ok {
-		return runForegroundJobControl(st, execs, names, statuses, tty, stdio, parentFiles)
+		return runForegroundJobControl(st, execs, p.stages, names, statuses, tty, stdio, parentFiles)
 	}
 	// Embedded host: own pgroup so the host can cancel, no tty handoff.
 	if embeddedPgroup(st) {

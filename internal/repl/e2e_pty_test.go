@@ -1338,4 +1338,17 @@ func TestBuiltinStageJobControlEndToEnd(t *testing.T) {
 	p.waitFor("grsh ")
 	p.send("fmt.Println(\"after\" + \"-fg\")\r")
 	p.waitFor("after-fg")
+	p.waitFor("grsh ")
+
+	// A suspended command is named as it was written, like a background job: one
+	// command, and a pipeline, which get there by different ways (N-105).
+	for _, line := range []string{"A='x y' command sleep 5 2> /dev/null", "echo 'a  b' | command sleep 5 > /dev/null"} {
+		p.send(line + "\r")
+		time.Sleep(400 * time.Millisecond)
+		p.send("\x1a")
+		p.waitFor("Stopped    " + line)
+		p.waitFor("grsh ")
+		p.send("kill %1; wait %1\r")
+		p.waitFor("grsh ")
+	}
 }

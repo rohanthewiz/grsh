@@ -255,7 +255,7 @@ prints immediately. Job specs are `%N`, `%%`, or `%+` (newest).
 ```
 grsh ~/proj> make -j8 > build.log 2>&1 &
 grsh ~/proj> jobs
-[1]  Running    make -j8 &
+[1]  Running    make -j8 > build.log 2>&1 &
 grsh ~/proj> wait %1        # block; status() reports make's exit
 ```
 
@@ -276,6 +276,8 @@ Deliberate v1 semantics (each differs from bash — see §8):
 - Job stdout/stderr go to the terminal (or wherever redirected). Inside
   a `$(...)` capture, background output is **discarded** — redirect to a
   file to keep it.
+- A job is listed as it was written, but after expansion: `cp {f} /tmp &` is
+  `cp 'a b.txt' /tmp &`. A heredoc's text is left out.
 - The interactive prompt announces finished jobs (`[1]  Done    cmd &`);
   scripts exit without waiting for jobs to finish (use `wait`). A job on the
   last line still runs. In `a && b &`, though, `b` is started by grsh when `a`

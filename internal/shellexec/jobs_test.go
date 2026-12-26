@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -82,6 +83,36 @@ func TestJobsListingAndReap(t *testing.T) {
 	// Listing a Done job reaps it.
 	if out, _ = runLine(t, st, `jobs`); strings.TrimSpace(out) != "" {
 		t.Errorf("jobs after reap = %q, want empty", out)
+	}
+}
+
+// TestJobIsNamedAsWritten (N-105): the name of a job is the command, with what
+// joins its parts. All of a chain used to be joined by |.
+func TestJobIsNamedAsWritten(t *testing.T) {
+	t.Chdir(t.TempDir())
+	for _, tc := range []struct{ line, want string }{
+		{"sleep 5 && echo hi &", "sleep 5 && echo hi &"},
+		{"sleep 5 || echo a | cat && echo b &", "sleep 5 || echo a | cat && echo b &"},
+		{"sleep 5 | cat &", "sleep 5 | cat &"},
+		// Quotes, redirections and assignments are part of it, and so is `command`.
+		{"A='x y' command sleep 5 > 'o u t' 2>&1 &", "A='x y' command sleep 5 > 'o u t' 2>&1 &"},
+		{"sleep 5 && echo 'a  b' &", "sleep 5 && echo 'a  b' &"},
+		// One line for each job, whatever is in it.
+		{"sleep 5 <<EOF &\none\ntwo\nEOF\n", "sleep 5 <<'EOF' &"},
+		{"sleep 5 && echo 'a\nb' &", `sleep 5 && echo {"a\nb"} &`},
+	} {
+		st := NewState()
+		runLine(t, st, tc.line)
+		if got, _ := runLine(t, st, "jobs"); got != "[1]  Running    "+tc.want+"\n" {
+			t.Errorf("%s\n got %q\nwant %q", tc.line, got, tc.want)
+		}
+		// The notice at the prompt has the same name.
+		j := st.Jobs.Find("%1")
+		st.Jobs.KillAll(syscall.SIGKILL)
+		st.Jobs.Wait(j)
+		if notes := st.Jobs.Notifications(); len(notes) != 1 || !strings.HasSuffix(notes[0], " "+tc.want) {
+			t.Errorf("%s\nnotes %q", tc.line, notes)
+		}
 	}
 }
 

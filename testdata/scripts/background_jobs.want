@@ -5,4 +5,4 @@ fallback
 sleep 0.05 &
 fg status: 0
 foreground continues
-[1]  Running    sleep 0.2 &
+[1]  Running    sleep 0.2 > /dev/null &
