@@ -32,22 +32,25 @@ Earlier closures live in the session docs.
   performance, **[ux]** usability — so the list reads by concern as well
   as by ID.
 
-**Next ID: N-105**
+**Next ID: N-107**
 
 ## Open
 
-- **N-104** · raised `2026-1226-0215-n099-n100-n103-resume-abandon-last-job` · value high
-  **[rel] The rest of `a && b &` is lost when the script ends.** The job's
-  goroutine starts b when a is done, and by then grsh has gone. bash and zsh run
-  it. LANGUAGE.md has it as a difference (§8). **A question for the user**, since
-  each way out changes something that scripts can see:
-  1. grsh stays until the last pipeline of every job has been started. Small, but
-     `sleep 3600 && x &` holds the script for an hour, and whoever called it.
-  2. A job with `&&`, `||` or `;` gets a grsh of its own, as bash forks a subshell.
-     The script ends at once and nothing is lost. More work: the expanded
-     commands have to be handed over, and `$!`, `kill %1` and `fg` get another
-     process to deal with. The recommendation, if it is worth it.
-  3. grsh leaves as now, and says what it did not start.
+- **N-105** · raised `2026-1226-0814-n104-say-what-is-not-started` · value medium
+  **[ux] A job's name shows `|` for `&&` and `||`.** After `sleep 5 && echo hi &`,
+  `jobs` and the notice at the prompt say `sleep 5 | echo hi &`. launchJob joins
+  the commands of the whole chain with ` | ` for `Job.Cmdline`. `Step.Line`, which
+  Settle's messages use, has it right, with quotes and redirections. Taking that
+  changes what `jobs` prints for plain jobs too (`cat < f &` for `cat &`), so
+  look at the book's transcripts.
+
+- **N-106** · raised `2026-1226-0814-n104-say-what-is-not-started` · value medium
+  **[rel] `grsh resume` does not know that the rest of a job was not started.**
+  For `a && b &` with a still running at the end, the question is "this background
+  job was still running when the script ended. It may be running now". With
+  `--in-doubt=done` the job is taken as finished and b never runs. The failed run
+  did say `not started`, but the record has nothing about it. Settle knows, so the
+  Recorder could be told, and the question could name what is missing.
 
 ## Validate
 
@@ -157,6 +160,16 @@ Wanted, but not next.
 ## Closed
 
 Newest first. Earlier closures live in the session docs.
+
+- **N-104** · raised `2026-1226-0215-n099-n100-n103-resume-abandon-last-job` · closed 2026-12-26, `2026-1226-0814-n104-say-what-is-not-started`
+  **grsh says what it did not start of `a && b &`.** The user chose the third way:
+  grsh leaves as before, with the same exit status, and prints `grsh: not started,
+  as sleep 60 is still running: && ./deploy &`. After that the job starts nothing
+  more (`JobTable.advance`), so the message stays true; an `exec` that fails lets it
+  go on (`Unsettle`). Settle now follows a job from pipeline to pipeline, so b
+  of `echo x && b &` is started like a job of its own. Checked by
+  TestChainAtTheEnd, two more cases in TestJobAtTheEnd, and five tests in
+  jobcontrol_test.go; 10 faults put in on purpose were found.
 
 - **N-101** · raised `2026-1226-0018-journal-and-resume-design` · closed 2026-12-26, `2026-1226-0226-n101-plan`
   **`grsh --plan script` shows what a script would do.** Commands and writes are
