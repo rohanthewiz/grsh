@@ -1,0 +1,27 @@
+// Functions with defers, one inside another, and one that is over early.
+func build(name string) string {
+    mkdir {name}
+    defer func() { os.RemoveAll(name) }()
+    echo "building {name}" >> log
+    s := $(cat log | wc -l | tr -d ' ')
+    return s
+}
+func pack(name string) {
+    mkdir {name}
+    defer rmdir(name)
+    echo "packing {name}"
+    n := build(name + "-in")
+    echo "built {n}" >> log
+}
+func rmdir(name string) {
+    fmt.Println("removing", name)
+    rm -r {name}
+}
+build("first")
+defer func() {
+    echo end >> log
+    cat log
+}()
+pack("a")
+pack("b")
+echo last

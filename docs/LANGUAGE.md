@@ -774,6 +774,8 @@ echo 'ls | wc -l' | grsh        # piped stdin runs as a script
 grsh -x script.grsh             # print each command before it runs
 grsh --journal script.grsh      # record what the script does
 grsh runs                       # the recorded runs
+grsh resume script.grsh         # go on with a recorded run that failed
+grsh abandon script.grsh        # run its deferred calls instead, and close it
 ```
 
 ### Watching a script run
@@ -799,7 +801,9 @@ a password in a command's words is in the trace too.
 `grsh --journal script.grsh` runs the script as always, with the same output
 and exit status, and writes down what it does: each command with its status
 and how long it took, what `$(...)` caught, and what the Go code read from the
-world (files, globs, the time).
+world (files, globs, the time). If the script fails, you can go on from there;
+see the next section. The one thing that a journal changes is that the `defer`s
+of a script that fails wait until then.
 
 | | |
 |---|---|
@@ -825,7 +829,8 @@ count as looking. The journal does not turn `errexit` on.
 
 Runs are kept in `~/.grsh_runs`, which only you can read, because the words and
 output of commands can hold passwords. A run that has ended is deleted once
-there are 20 newer ones. One that crashed stays until you remove it.
+there are 20 newer ones. One that crashed, or has `defer`s waiting, stays until
+you remove it.
 
 - Only script files can be recorded: not the prompt, `-c`, or a script on
   stdin.
@@ -833,7 +838,73 @@ there are 20 newer ones. One that crashed stays until you remove it.
 - Recording takes about 0.15 ms per command, and memory for each. After some
   200,000 commands and values it stops, says so, and the script goes on. A full
   disk has the same effect.
-- A script file named `runs` has to be run as `./runs`.
+- A script file named `runs`, `resume` or `abandon` has to be run as `./runs`.
+
+### Going on after a failure
+
+```
+$ grsh --journal release.grsh v1.4
+grsh: release.grsh:31: git push origin v1.4 failed (status 1)
+  12 commands done. 1 cleanup is waiting and has NOT run:
+    release.grsh:9   rm -rf {tmp}
+  grsh resume release.grsh     continue from line 31
+  grsh abandon release.grsh    run the cleanup and close the run
+$ grsh resume release.grsh
+grsh: 12 commands already done, continuing at line 31
+```
+
+Fix what was wrong, in the script or outside it, and `grsh resume` goes on
+from the command that failed. What was done is not done again.
+
+To get there it runs the script from the top once more. The Go code runs, and
+everything it asked of the world gets the answer it got the first time:
+
+| | When the script gets to it again |
+|---|---|
+| a command that is done | skipped, with the status and `$(...)` output it had |
+| `readFile`, `exists`, `time.Now()`, `*.txt`, `$$` ... | the value it had |
+| `writeFile`, `os.Remove` ... | skipped, with the error it returned |
+| `fmt.Println`, `print`, `logger`, `time.Sleep` | nothing, as it has been said and slept |
+| `cd`, `export`, `alias`, `source` | done again, since this is a new process |
+| `env`, `os.Getenv`, `$NAME` | read again: a token that has expired can be replaced |
+
+A script can be edited in between. After the failure anything can change.
+Before it, the commands have to stay the same. Comments and other lines do not
+matter, nor does what a command's words are made from, as long as they come out
+the same. If a command does not match, grsh says what it was and what it is
+now, and stops. Nothing has run by then, and the recorded run is as it was.
+
+`defer`s wait. If the script made a temp directory with
+`defer func() { ... }()` to remove it, what is in it is needed again. So when a
+recorded script fails, the deferred calls that would run because of the failure
+do not, and grsh lists them. They run when the script is resumed and gets to
+its end, or with `grsh abandon`, which runs them and nothing else. Until then
+they are in `grsh runs`. A function that had returned has run its own, and one
+that calls `recover()` works as always.
+
+With `--no-hold` the deferred calls run at once, also after `grsh resume`. The
+run cannot be resumed then. That is for a script that nobody is watching.
+
+The script goes on
+
+- at the command that failed, if `errexit(true)` ended it, or an error that
+  came from a command: `if err != nil { panic(err) }`;
+- after the last command, if any other Go error did;
+- at the command that was cut off, after Ctrl+C.
+
+Other runs are refused, with the reason: one that ended by `exit N`, that
+crashed, that had other commands after the one that failed, or that left a
+background job running. They can still be abandoned, as long as their `defer`s
+have not run.
+
+- "Done" means that the command ended. Whether what it did is still there, grsh
+  does not look at.
+- The command that failed or was cut off runs again from its start.
+- What had been read from a pipe on stdin (`cat list | grsh --journal ...`) is
+  gone. grsh says so when it matters.
+- `grsh resume` takes the name of a script, for its newest run, or of a run. It
+  runs in the directory that the run was started in, with the arguments that it
+  had.
 
 ### Interactive mode
 

@@ -24,12 +24,13 @@ func Make(st *shellexec.State) map[string]any {
 			if err != nil {
 				return serr.Wrap(err, "in", "sh()")
 			}
+			defer st.EnterHandOver()()
 			status, err := shellexec.Run(st, list, nil, st.IO)
 			if err != nil {
 				return err
 			}
 			if status != 0 {
-				return serr.New("command failed", "status", strconv.Itoa(status), "cmd", cmdline)
+				return st.FromCommand(serr.New("command failed", "status", strconv.Itoa(status), "cmd", cmdline))
 			}
 			return nil
 		},
@@ -38,12 +39,13 @@ func Make(st *shellexec.State) map[string]any {
 			if err != nil {
 				return "", serr.Wrap(err, "in", "capture()")
 			}
+			defer st.EnterHandOver()()
 			out, status, err := shellexec.Capture(st, list, nil)
 			if err != nil {
 				return "", err
 			}
 			if status != 0 {
-				return out, serr.New("command failed", "status", strconv.Itoa(status), "cmd", cmdline)
+				return out, st.FromCommand(serr.New("command failed", "status", strconv.Itoa(status), "cmd", cmdline))
 			}
 			return out, nil
 		},

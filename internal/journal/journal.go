@@ -24,23 +24,37 @@ import (
 // Journal records a run of a script: its commands, and the values its Go code
 // got from the world. It is what `grsh --journal` puts in the session.
 //
-// One rule comes before the rest: a run that is recorded is the same run. It
-// has the same commands, output and status as without the journal. So a journal
-// that cannot go on, because the disk is full, says so once on stderr and
-// stops recording, and the script never hears of it.
+// One rule comes before the rest: until it fails, a run that is recorded is the
+// same run. It has the same commands, output and status as without the journal.
+// So a journal that cannot go on, because the disk is full, says so once on
+// stderr and stops recording, and the script never hears of it.
 //
-// The lock is for background jobs, which end on goroutines of their own.
-// Everything else comes from the evaluator.
+// When a recorded run fails there is one difference, which is that its cleanups
+// wait (Hold). And in a run that is being resumed the journal does more than
+// watch: it answers for everything that has happened already (replay.go).
+//
+// The lock is for background jobs, which end on goroutines of their own, and
+// for the signal handler. Everything else comes from the evaluator.
 type Journal struct {
-	st   *shellexec.State
-	warn io.Writer
-	dir  string
-	lock *os.File
+	st      *shellexec.State
+	warn    io.Writer
+	dir     string
+	lock    *os.File
+	noHold  bool
+	attempt int64     // 1, and one more each time the run is resumed
+	exit    func(int) // os.Exit, but for a test
 
 	mu  sync.Mutex
 	db  *bytdb.Engine // nil once the run is over
 	off bool          // recording has stopped; see stop
 	seq int64         // the last event's number
+
+	// re is what has happened already, while a resumed run goes over it again.
+	// nil in a first run, and from the resume point on.
+	re *replay
+	// abandon is set in a run that is only going to have its cleanups run, and
+	// unwinding once the script has failed. See stopping.
+	abandon, unwinding bool
 
 	// open has the steps that have begun and not ended.
 	open map[*shellexec.Step]*event
@@ -55,30 +69,57 @@ type Journal struct {
 
 	// passed are the failures the script went on after, and lastEnded the
 	// step whose status is the script's current one.
-	passed    []Failure
-	lastEnded int64
+	passed     []Failure
+	lastEnded  int64
+	lastFailed Failure
+
+	// said is how many things the Go code has printed since the last command,
+	// and hush how many of those not to print: they were said before the
+	// resume point.
+	said, hush int64
+
+	// defers are the deferred calls that have been registered and are not over,
+	// the next one to run last. begun are the indexes in it of those that are
+	// running, one inside another, and deferReg is the mark of the outermost of
+	// these, or 0.
+	defers   []deferral
+	begun    []int
+	deferReg int64
+	cleaned  bool // some have run because of the error that ended the script
+
+	note string // what to say about the end; see Run.note
+
+	// tripped and trippedAt are what Tripped was told, and causes what Failed
+	// was: the event that each error handed to the script came from.
+	tripped   bool
+	trippedAt int64
+	causes    map[error]int64
+
+	// sourcing is the `source` that has just begun, until Source is told about
+	// its file. sourced has the copies there are, by path and text.
+	sourcing *event
+	sourced  map[string]string
 
 	// The signals that CatchSignals catches, and a channel that gets them for
 	// afterSignal. Set before the script starts, and not changed.
 	seen   chan os.Signal
 	caught []os.Signal
 
-	wrapped map[string]any  // WrapGo's results
-	sources map[string]bool // the files that saveSource has
+	wrapped map[string]any // WrapGo's results
 }
 
-// event is a row of the events table.
+// deferral is a deferred call that has not run, or not to its end.
+type deferral struct {
+	loc  shellexec.Loc
+	text string
+}
+
+// event is an event that this process has seen begin.
 type event struct {
-	seq                    int64
-	kind                   kind
-	loc                    shellexec.Loc
-	text, fingerprint, cwd string
-	started, ended         time.Time
-	status                 int
-	out                    []byte
-	outfile                string
-	inTable                bool // the start has been written
-	passedBefore           int  // len(passed) when it began
+	Event
+	inTable      bool   // it has a row, which may be without its end
+	passedBefore int    // len(passed) when it began
+	old          *Event // the recorded one, if this is it again
 }
 
 // Failure is a command that failed, with nothing in the script to notice.
@@ -89,30 +130,45 @@ type Failure struct {
 	seq    int64
 }
 
+// Options are the choices of whoever starts a run or resumes one.
+type Options struct {
+	Warn    io.Writer // for what the journal has to say while the script runs
+	NoHold  bool      // run the cleanups at a failure, which closes the run
+	Abandon bool      // for Resume: run the cleanups, and nothing else
+}
+
+func newJournal(st *shellexec.State, opt Options) *Journal {
+	return &Journal{st: st, warn: opt.Warn, noHold: opt.NoHold, attempt: 1, exit: os.Exit, limit: maxMemory,
+		open: map[*shellexec.Step]*event{}, wrapped: map[string]any{}, sourced: map[string]string{}, causes: map[error]int64{}}
+}
+
+// attach puts the journal in the session. The builtins are the caller's to
+// wrap, with WrapGo.
+func (j *Journal) attach() {
+	j.st.Recorder = j
+	j.st.WrapGo = j.WrapGo
+}
+
 // Start makes a new run, for script with its arguments, and records st's
-// session in it from here on. What it has to say while the script runs goes to
-// warn. An error means that nothing is being recorded.
-func Start(st *shellexec.State, script string, args []string, warn io.Writer) (*Journal, error) {
+// session in it from here on. An error means that nothing is being recorded.
+func Start(st *shellexec.State, script string, args []string, opt Options) (*Journal, error) {
 	root, err := Root()
 	if err != nil {
 		return nil, err
 	}
 	now := time.Now()
-	dir, lock, err := newRunDir(root, script, now)
-	if err != nil {
+	j := newJournal(st, opt)
+	if j.dir, j.lock, err = newRunDir(root, script, now); err != nil {
 		return nil, err
 	}
-	j := &Journal{st: st, warn: warn, dir: dir, lock: lock, limit: maxMemory,
-		open: map[*shellexec.Step]*event{}, wrapped: map[string]any{}, sources: map[string]bool{}}
-	if j.db, err = createDB(dir); err == nil {
+	if j.db, err = newDB(j.dir); err == nil {
 		err = j.facts(now, script, args)
 	}
 	if err != nil {
 		j.Discard()
 		return nil, err
 	}
-	st.Recorder = j
-	st.WrapGo = j.WrapGo
+	j.attach()
 	return j, nil
 }
 
@@ -126,34 +182,55 @@ func (j *Journal) facts(now time.Time, script string, args []string) error {
 	if err != nil {
 		return err
 	}
+	input := ""
+	if pipedInput(j.st.IO.In) {
+		input = "piped"
+	}
 	return j.setFacts(map[string]string{
-		"format": strconv.Itoa(format), "script": abs, "args": string(argv), "cwd": cwd,
+		"format": strconv.Itoa(format), "script": abs, "name": script, "args": string(argv), "cwd": cwd, "input": input,
 		"pid": strconv.Itoa(os.Getpid()), "started": strconv.FormatInt(now.UnixMicro(), 10),
 	})
 }
 
+// pipedInput reports whether in is a pipe or a file, with something in it that
+// cannot be had a second time from where the script left off. /dev/null, which
+// is what a script started by cron has, is neither.
+func pipedInput(in io.Reader) bool {
+	f, ok := in.(*os.File)
+	if !ok {
+		return false
+	}
+	fi, err := f.Stat()
+	return err == nil && (fi.Mode().IsRegular() || fi.Mode()&(os.ModeNamedPipe|os.ModeSocket) != 0)
+}
+
 // setFacts writes rows of the run table, over any there are.
 func (j *Journal) setFacts(facts map[string]string) error {
-	return j.db.WriteTxn(func(tx *bytdb.Txn) error {
-		for k, v := range facts {
-			ok, err := tx.Update(runTable, []any{k}, map[string]any{"value": v})
-			if err == nil && !ok {
-				err = tx.Insert(runTable, k, v)
-			}
-			if err != nil {
-				return err
-			}
+	return j.db.WriteTxn(func(tx *bytdb.Txn) error { return putFacts(tx, facts) })
+}
+
+func putFacts(tx *bytdb.Txn, facts map[string]string) error {
+	for k, v := range facts {
+		ok, err := tx.Update(runTable, []any{k}, map[string]any{"value": v})
+		if err == nil && !ok {
+			err = tx.Insert(runTable, k, v)
 		}
-		return nil
-	})
+		if err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // Empty reports whether the script has done nothing so far that would be worth
 // keeping: it has a syntax error, say.
+//
+// Never for a run that is being resumed. That one has a history, whatever its
+// script looks like now.
 func (j *Journal) Empty() bool {
 	j.mu.Lock()
 	defer j.mu.Unlock()
-	return j.seq == 0
+	return j.seq == 0 && j.re == nil && j.attempt == 1
 }
 
 // ID is the run's name, as `grsh runs` shows it.
@@ -179,24 +256,47 @@ func (j *Journal) stop(err error) {
 func (j *Journal) Begin(step *shellexec.Step) (shellexec.Verdict, error) {
 	j.mu.Lock()
 	defer j.mu.Unlock()
+	k, full := kindOf(step), step.String()
+	if step.Capture {
+		// The same command, but its output counts. If an edit puts `ls` in a
+		// capture, the recorded one has no output to give it.
+		full = "capture\x00" + full
+	}
+	if j.stopping() {
+		return shellexec.Verdict{}, shellexec.ErrInterrupted
+	}
+	if j.re != nil {
+		if old := j.next(k, step.Loc, step.Line(), full); old != nil {
+			return j.again(step, k, old)
+		}
+	}
 	if !j.recording() {
 		return shellexec.Verdict{}, nil
 	}
-	e := j.newEvent(kindOf(step), step.Loc, step.Line(), step.String())
+	e := j.newEvent(k, step.Loc, step.Line(), full)
+	j.said, j.hush = 0, 0
+	step.Event = e.Seq
 	e.passedBefore = len(j.passed)
 	j.open[step] = e
-	// Only what can be cut off halfway needs a row before it starts.
-	if e.kind == kindRun || e.kind == kindJob || e.kind == kindExec {
+	if k == kindSource {
+		j.sourcing = e
+	}
+	// Only what can be cut off halfway needs a row before it starts. That goes
+	// for a `source` too, which other events come in the middle of: without
+	// its row there would be a hole in front of them.
+	if k == kindRun || k == kindJob || k == kindExec || k == kindSource {
 		if err := j.write(e); err != nil {
 			j.stop(err)
 		}
 	}
-	return shellexec.Verdict{}, nil // the journal watches, and never decides
+	return shellexec.Verdict{}, nil // it is new, so the journal only watches
 }
 
 // End implements shellexec.Recorder.
 func (j *Journal) End(step *shellexec.Step, res shellexec.Result) {
-	j.afterSignal(step, res.Status) // before the lock, which the signal needs
+	if !res.Skipped {
+		j.afterSignal(step, res.Status) // before the lock, which the signal needs
+	}
 	j.mu.Lock()
 	defer j.mu.Unlock()
 	e := j.open[step]
@@ -204,15 +304,26 @@ func (j *Journal) End(step *shellexec.Step, res shellexec.Result) {
 	if e == nil {
 		return // it began before the recording did, or the run is over
 	}
-	e.ended, e.status = time.Now(), res.Status
+	e.Ended, e.Status = time.Now(), res.Status
+	if res.Status != 0 {
+		j.lastFailed = Failure{Loc: e.Loc, Status: res.Status, Text: e.Text, seq: e.Seq}
+	}
 	j.notePassed(e, res)
+	if j.re != nil {
+		j.sameAgain(e, res)
+		return // its row is there, from the first time
+	}
 	if !j.recording() {
 		j.lateEnd(e)
 		return
 	}
+	isSource := e.Kind == string(kindSource)
+	if isSource && !res.Unwound {
+		e.Until = j.seq
+	}
 	// What a `source` printed into a capture is what the commands in the file
 	// did, and theirs is recorded. It runs again on resume, and so do they.
-	if step.Capture && e.kind != kindShell {
+	if step.Capture && !isSource && e.Kind != string(kindShell) {
 		if err := j.keep(e, res.Output); err != nil {
 			j.stop(err)
 			return
@@ -226,14 +337,14 @@ func (j *Journal) End(step *shellexec.Step, res shellexec.Result) {
 // notePassed keeps account of the failures nobody looked at. It goes on when
 // the recording has stopped, since it needs no disk.
 func (j *Journal) notePassed(e *event, res shellexec.Result) {
-	if e.kind == kindJob {
+	if e.Kind == string(kindJob) {
 		return // over at any time, and no statement's status
 	}
-	j.lastEnded = e.seq
+	j.lastEnded = e.Seq
 	if res.Status == 0 {
 		return
 	}
-	if e.kind == kindShell && len(j.passed) > e.passedBefore {
+	if e.Kind == string(kindSource) && len(j.passed) > e.passedBefore {
 		// A `source` has the status of the file's last command. That failure
 		// is in the list, and looking at the status of the `source` is looking
 		// at it.
@@ -241,7 +352,7 @@ func (j *Journal) notePassed(e *event, res shellexec.Result) {
 		return
 	}
 	if res.Unchecked {
-		j.passed = append(j.passed, Failure{Loc: e.loc, Status: res.Status, Text: e.text, seq: e.seq})
+		j.passed = append(j.passed, Failure{Loc: e.Loc, Status: res.Status, Text: e.Text, seq: e.Seq})
 	}
 }
 
@@ -255,21 +366,161 @@ func (j *Journal) StatusRead() {
 	}
 }
 
+// Print implements shellexec.Watcher. What was printed before the resume point is
+// not printed again.
+//
+// No event stands for a print, so they are counted. The row of each command has
+// how many there were since the one before, and that many are swallowed after
+// the last command that is skipped. One more than that is new: the script has
+// been fixed, and has got further.
+//
+// A time.Sleep is asked about and counted as well (WrapGo). It is like a print:
+// it had its effect, and nobody wants to have it again.
+func (j *Journal) Print() bool {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	j.said++
+	if j.stopping() {
+		if j.said > j.hush && j.re != nil && j.re.run.State != stateCrashed {
+			j.st.Interrupt() // it had not got this far
+		}
+		return false
+	}
+	if j.re != nil && !j.re.over() || j.said <= j.hush {
+		return false
+	}
+	if j.re != nil {
+		j.goLive(j.st.At)
+	}
+	return true
+}
+
+// Tripped implements shellexec.Watcher.
+func (j *Journal) Tripped(event int64) {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	if !j.tripped { // a cleanup may trip it once more, and is not why the script ended
+		j.tripped, j.trippedAt = true, event
+	}
+	if j.abandon && j.re == nil {
+		j.passed = append(j.passed, j.lastFailed) // a cleanup that failed
+	}
+}
+
+// Failed implements shellexec.Watcher.
+func (j *Journal) Failed(err error, event int64) {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	j.blame(err, event)
+}
+
+// blame notes that err came from event. It goes by the error at the bottom of
+// the chain, which stays the same one however often the script wraps it.
+func (j *Journal) blame(err error, event int64) {
+	if root := serr.WrapAsSErr(err).GetError(); reflect.ValueOf(root).Comparable() {
+		j.causes[root] = event
+	}
+}
+
+// cause is the event that err came from, or 0.
+func (j *Journal) cause(err error) int64 {
+	for err != nil {
+		if reflect.ValueOf(err).Comparable() {
+			if e, ok := j.causes[err]; ok {
+				return e
+			}
+		}
+		switch x := err.(type) {
+		case interface{ Panicked() any }: // panic(err)
+			err, _ = x.Panicked().(error)
+		case interface{ Unwrap() []error }: // errors.Join(err, err2)
+			for _, one := range x.Unwrap() {
+				if e := j.cause(one); e != 0 {
+					return e
+				}
+			}
+			return 0
+		default:
+			err = errors.Unwrap(err)
+		}
+	}
+	return 0
+}
+
 // ---- values ----
 
 // Observe implements shellexec.Watcher.
 func (j *Journal) Observe(at shellexec.Loc, name, arg string, read func() []string) []string {
-	vals := read()
 	text := name
 	if arg != "" {
 		text += " " + shellexec.QuoteWord(arg)
 	}
+	outs := j.observe(at, text, text, reflect.TypeFor[func() []string](), func() []reflect.Value {
+		return []reflect.Value{reflect.ValueOf(read())}
+	})
+	return outs[0].Interface().([]string)
+}
+
+// observe returns the values that call returned the last time, or calls it and
+// records what it returns. t is the type of the function, for reading them back.
+func (j *Journal) observe(at shellexec.Loc, text, full string, t reflect.Type, call func() []reflect.Value) []reflect.Value {
+	j.mu.Lock()
+	switch {
+	case !j.stopping():
+		if j.re != nil {
+			if old := j.next(kindObserve, at, text, full); old != nil {
+				defer j.mu.Unlock()
+				return j.recorded(t, old)
+			}
+		}
+	case j.re == nil || j.re.run.State != stateCrashed:
+		defer j.mu.Unlock()
+		j.st.Interrupt() // the run had not got this far
+		return zeros(t)
+	default:
+		// A crash loses what was read since the last command. There may be
+		// deferred calls after this, so on it goes, with what is there now.
+	}
+	j.mu.Unlock() // not held while it runs: readLine can wait for a long time
+	outs := call()
+	for i, o := range outs {
+		if now, ok := o.Interface().(time.Time); ok {
+			// Without the monotonic clock's reading, which cannot be recorded.
+			// With it, `time.Now().Sub(start)` would be one number now, and
+			// another by a few microseconds on resume.
+			outs[i] = reflect.ValueOf(now.Round(0))
+		}
+	}
 	j.mu.Lock()
 	defer j.mu.Unlock()
-	if j.recording() {
-		j.observeValues(at, text, text, []reflect.Value{reflect.ValueOf(vals)})
+	if j.recording() && j.re == nil {
+		e := j.newEvent(kindObserve, at, text, full)
+		e.Ended = e.Started
+		j.keepValues(e, outs)
+		if err := j.full(); err != nil {
+			j.stop(err)
+		} else if !j.off {
+			j.pending = append(j.pending, e) // it waits for the next command
+		}
 	}
-	return vals
+	return outs
+}
+
+// keepValues puts what a Go function returned in its event, and notes the errors
+// in it as coming from there.
+func (j *Journal) keepValues(e *event, outs []reflect.Value) {
+	for _, o := range outs {
+		if o.Type() == errorType && !o.IsNil() {
+			j.blame(o.Interface().(error), e.Seq)
+		}
+	}
+	b, err := encodeValues(outs)
+	if err == nil {
+		err = j.keep(e, b)
+	}
+	if err != nil {
+		j.stop(err)
+	}
 }
 
 // WrapGo is shellexec.State.WrapGo. It returns a function that is recorded
@@ -281,7 +532,12 @@ func (j *Journal) Observe(at shellexec.Loc, name, arg string, read func() []stri
 // script that keeps `now := time.Now` and calls it later.
 func (j *Journal) WrapGo(name string, fn any) any {
 	class := goEffects[name]
-	if class != observe && class != act {
+	switch {
+	case class == observe, class == act, class == sleep:
+	case class == print_ && strings.HasPrefix(name, "logger."):
+		// The ones in fmt write to the session's streams, and are asked about
+		// there (Print). These write to stderr by themselves.
+	default:
 		return fn
 	}
 	if w, ok := j.wrapped[name]; ok {
@@ -293,48 +549,56 @@ func (j *Journal) WrapGo(name string, fn any) any {
 		call = fv.CallSlice // MakeFunc hands the variadic part over as a slice
 	}
 	w := reflect.MakeFunc(fv.Type(), func(args []reflect.Value) []reflect.Value {
-		if class == act {
-			return j.act(name, args, variadic, call)
+		switch class {
+		case act:
+			return j.act(name, fv.Type(), args, call)
+		case print_, sleep:
+			if !j.Print() {
+				return zeros(fv.Type())
+			}
+			return call(args)
 		}
-		outs := call(args)
 		text, full := describe(name, args, variadic)
-		j.mu.Lock()
-		defer j.mu.Unlock()
-		if j.recording() {
-			j.observeValues(j.st.At, text, full, outs)
-		}
-		return outs
+		return j.observe(j.st.At, text, full, fv.Type(), func() []reflect.Value { return call(args) })
 	}).Interface()
 	j.wrapped[name] = w
 	return w
 }
 
-// observeValues adds a value to the ones waiting for the next command.
-func (j *Journal) observeValues(at shellexec.Loc, text, full string, vals []reflect.Value) {
-	e := j.newEvent(kindObserve, at, text, full)
-	e.ended = e.started
-	b, err := encodeValues(vals)
-	if err == nil {
-		err = j.keep(e, b)
+// zeros is what a function of type t returns if it does nothing.
+func zeros(t reflect.Type) []reflect.Value {
+	outs := make([]reflect.Value, t.NumOut())
+	for i := range outs {
+		outs[i] = reflect.Zero(t.Out(i))
 	}
-	if err == nil {
-		err = j.full()
-	}
-	if err != nil {
-		j.stop(err)
-		return
-	}
-	j.pending = append(j.pending, e)
+	return outs
 }
 
 // act runs a Go function that changes something, os.RemoveAll say. It is a
 // command by another name, and has a row from its start like one.
-func (j *Journal) act(name string, args []reflect.Value, variadic bool, call func([]reflect.Value) []reflect.Value) []reflect.Value {
-	text, full := describe(name, args, variadic)
+func (j *Journal) act(name string, t reflect.Type, args []reflect.Value, call func([]reflect.Value) []reflect.Value) []reflect.Value {
+	text, full := describe(name, args, t.IsVariadic())
 	j.mu.Lock()
+	if j.stopping() {
+		defer j.mu.Unlock()
+		j.st.Interrupt()
+		return zeros(t)
+	}
+	if j.re != nil {
+		if old := j.next(kindAct, j.st.At, text, full); old != nil {
+			defer j.mu.Unlock()
+			j.said = 0
+			if old.cutOff() { // see again
+				j.st.Interrupt()
+				return zeros(t)
+			}
+			return j.recorded(t, old)
+		}
+	}
 	var e *event
 	if j.recording() {
 		e = j.newEvent(kindAct, j.st.At, text, full)
+		j.said, j.hush = 0, 0
 		if err := j.write(e); err != nil {
 			j.stop(err)
 		}
@@ -346,24 +610,24 @@ func (j *Journal) act(name string, args []reflect.Value, variadic bool, call fun
 	if e == nil {
 		return outs
 	}
-	e.ended = time.Now()
+	e.Ended = time.Now()
 	for _, o := range outs {
 		if o.Type() == errorType && !o.IsNil() {
-			e.status = 1
+			e.Status = 1
 		}
+	}
+	if j.unwinding && e.Status != 0 { // `defer os.Remove(lock)`, whose error nobody gets
+		j.passed = append(j.passed, Failure{Loc: e.Loc, Status: e.Status, Text: e.Text, seq: e.Seq})
 	}
 	if !j.recording() {
 		j.lateEnd(e)
 		return outs
 	}
-	b, err := encodeValues(outs)
-	if err == nil {
-		err = j.keep(e, b)
+	j.keepValues(e, outs)
+	if j.off {
+		return outs
 	}
-	if err == nil {
-		err = j.write(e)
-	}
-	if err != nil {
+	if err := j.write(e); err != nil {
 		j.stop(err)
 	}
 	return outs
@@ -396,27 +660,32 @@ func describe(name string, args []reflect.Value, variadic bool) (text, full stri
 
 // ---- rows ----
 
-// newEvent numbers an event that begins now. full is what the fingerprint is
-// of, with the working directory: `rm -r build` is another command elsewhere.
-// The line is left out of it, so that an edit further up changes nothing.
+// fingerprint tells an event from another. full is all there is to it, and the
+// working directory counts: `rm -r build` is another command elsewhere. The line
+// is left out, so that an edit further up changes nothing.
+func fingerprint(k kind, cwd, full string) string {
+	sum := sha256.Sum256([]byte(string(k) + "\x00" + cwd + "\x00" + full))
+	return hex.EncodeToString(sum[:12])
+}
+
+// newEvent numbers an event that begins now.
 func (j *Journal) newEvent(k kind, at shellexec.Loc, text, full string) *event {
 	cwd, _ := os.Getwd()
-	sum := sha256.Sum256([]byte(string(k) + "\x00" + cwd + "\x00" + full))
 	j.seq++
 	j.size += rowMemory + len(text)
-	return &event{seq: j.seq, kind: k, loc: at, text: text, cwd: cwd,
-		fingerprint: hex.EncodeToString(sum[:12]), started: time.Now()}
+	return &event{Event: Event{Seq: j.seq, Kind: string(k), Loc: at, Text: text, Cwd: cwd,
+		Fingerprint: fingerprint(k, cwd, full), Started: time.Now(), Said: j.said, DeferReg: j.deferReg}}
 }
 
 // keep puts what an event recorded in the event, or in a file if it is big.
 func (j *Journal) keep(e *event, b []byte) error {
 	if len(b) <= maxInline {
-		e.out = append([]byte(nil), b...) // b is somebody's buffer
+		e.Out = append([]byte(nil), b...) // b is somebody's buffer
 		j.size += len(b)
 		return nil
 	}
 	var err error
-	e.outfile, err = saveOut(j.dir, e.seq, b)
+	e.outfile, err = saveOut(j.dir, e.Seq, j.attempt, b)
 	return err
 }
 
@@ -457,8 +726,14 @@ func (j *Journal) write(e *event) error {
 			return nil
 		}
 		if e.inTable {
-			_, err := tx.Update(eventsTable, []any{e.seq}, map[string]any{
-				"ended": e.ended.UnixMicro(), "status": int64(e.status), "out": string(e.out), "outfile": e.outfile})
+			row, set := e.row(), map[string]any{}
+			for i, c := range eventColumns {
+				switch c.Name {
+				case "ended", "status", "out", "outfile", "until":
+					set[c.Name] = row[i]
+				}
+			}
+			_, err := tx.Update(eventsTable, []any{e.Seq}, set)
 			return err
 		}
 		e.inTable = true
@@ -467,30 +742,176 @@ func (j *Journal) write(e *event) error {
 }
 
 // row is the event in the order of eventColumns.
-func (e *event) row() []any {
-	r := []any{e.seq, string(e.kind), e.loc.File, int64(e.loc.Line), e.text, e.fingerprint, e.cwd,
-		e.started.UnixMicro(), nil, nil, string(e.out), e.outfile}
-	if !e.ended.IsZero() {
-		r[8], r[9] = e.ended.UnixMicro(), int64(e.status)
+func (e *Event) row() []any {
+	out := string(e.Out)
+	if e.outfile != "" {
+		out = "" // it is in the file
+	}
+	r := []any{e.Seq, e.Kind, e.Loc.File, int64(e.Loc.Line), e.Text, e.Fingerprint, e.Cwd,
+		e.Started.UnixMicro(), nil, nil, out, e.outfile, e.Said, nil, nil}
+	if !e.Ended.IsZero() {
+		r[8], r[9] = e.Ended.UnixMicro(), int64(e.Status)
+	}
+	if e.Until != 0 {
+		r[13] = e.Until
+	}
+	if e.DeferReg != 0 {
+		r[14] = e.DeferReg
 	}
 	return r
 }
 
-// Source keeps the text of a file that is about to run: the script, and then
-// each file it sources. One that is sourced again unchanged is kept once.
-func (j *Journal) Source(path string, text []byte) {
-	sum := sha256.Sum256(append([]byte(path+"\x00"), text...))
-	key := string(sum[:])
+// Source is told about a file that is about to run: the script, and then each
+// file it sources. text and err are what reading it gave, and Source returns
+// what to run. It keeps a copy of each. One that is sourced again unchanged is
+// kept once.
+//
+// A run that is abandoned runs the copies. It is to do what it did and then
+// clean up, whatever has become of the script since.
+func (j *Journal) Source(path string, text []byte, err error) ([]byte, error) {
 	j.mu.Lock()
 	defer j.mu.Unlock()
-	if !j.recording() || j.sources[key] {
-		return
+	e := j.sourcing
+	j.sourcing = nil
+	if j.re != nil {
+		if j.abandon {
+			name := scriptFile
+			if e != nil {
+				name = string(e.old.Out)
+			}
+			if b, rerr := os.ReadFile(filepath.Join(j.dir, name)); rerr == nil && name != "" {
+				return b, nil
+			}
+			return text, err
+		}
+		if err == nil {
+			j.re.sources = append(j.re.sources, sourceText{e, path, text})
+		}
+		return text, err
 	}
-	n := len(j.sources)
-	j.sources[key] = true
-	if err := saveSource(j.dir, path, text, n); err != nil {
-		j.stop(serr.Wrap(err, "op", "keep a copy of the script"))
+	if err == nil && j.recording() {
+		if serr := j.saveSource(e, path, text); serr != nil {
+			j.stop(serr)
+		}
 	}
+	return text, err
+}
+
+// saveSource keeps a copy of a file and notes in e, the `source`, which copy it
+// is. e is nil for the script itself.
+func (j *Journal) saveSource(e *event, path string, text []byte) error {
+	if e == nil {
+		if err := os.WriteFile(filepath.Join(j.dir, scriptFile), text, 0o600); err != nil {
+			return serr.Wrap(err, "op", "keep a copy of the script")
+		}
+		return nil
+	}
+	sum := sha256.Sum256(append([]byte(path+"\x00"), text...))
+	key := string(sum[:])
+	name := j.sourced[key]
+	if name == "" {
+		var err error
+		if name, err = saveSourced(j.dir, path, text); err != nil {
+			return serr.Wrap(err, "op", "keep a copy of a sourced file")
+		}
+		j.sourced[key] = name
+		if abs, err := filepath.Abs(path); err == nil {
+			if err := j.setFacts(map[string]string{copyFact + name: abs}); err != nil {
+				return err
+			}
+		}
+	}
+	e.Out = []byte(name)
+	_, err := j.db.Update(eventsTable, []any{e.Seq}, map[string]any{"out": name})
+	return err
+}
+
+// copyFact is how the facts begin that say what file a copy is of.
+const copyFact = "copy "
+
+// Copy is the kept copy of a sourced file, in a run that is being abandoned. The
+// session looks into such files before the script begins (runner/sourced.go).
+func (j *Journal) Copy(path string) ([]byte, bool) {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	abs, err := filepath.Abs(path)
+	if j.re == nil || !j.abandon || err != nil {
+		return nil, false
+	}
+	for name, of := range j.re.run.copies {
+		if of == abs {
+			b, err := os.ReadFile(filepath.Join(j.dir, name))
+			return b, err == nil
+		}
+	}
+	return nil, false
+}
+
+// ---- deferred calls ----
+
+// Deferred implements shellexec.Cleanups. The mark is the number of the event
+// that comes next, which tells what was there already when the call was
+// registered.
+func (j *Journal) Deferred(at shellexec.Loc, text string) int64 {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	j.defers = append(j.defers, deferral{at, text})
+	return j.seq + 1
+}
+
+// Enter implements shellexec.Cleanups. Deferred calls run in the opposite order
+// of their registration, across all functions: the inner ones have returned by
+// the time an outer one does. So it is always the last one.
+//
+// It stays in the list until it is over. If Ctrl+C comes in the middle of it, it
+// has not cleaned up, and is still waiting.
+func (j *Journal) Enter(mark int64) (outer int64) {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	if j.stopping() {
+		// The script of a run that is abandoned was to be interrupted, and the
+		// function returned before it was noticed. Not in the cleanup, please.
+		j.st.TakeInterrupt()
+	}
+	j.begun = append(j.begun, len(j.defers)-1)
+	outer = j.deferReg
+	if outer == 0 {
+		j.deferReg = mark // one inside another counts as part of it
+	}
+	return outer
+}
+
+// Leave implements shellexec.Cleanups.
+func (j *Journal) Leave(outer int64) {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	j.deferReg = outer
+	n := len(j.begun) - 1
+	// Not always the last one: if it failed, there may be some after it that
+	// functions called by it had registered, and that are held.
+	at := j.begun[n]
+	j.begun = j.begun[:n]
+	j.defers = slices.Delete(j.defers, at, at+1)
+}
+
+// Hold implements shellexec.Cleanups.
+func (j *Journal) Hold() bool {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	if j.abandon {
+		// The script has failed as it did then, and now they run. What it was
+		// interrupted by has done its work, and would stop them too.
+		j.st.TakeInterrupt()
+		j.unwinding = true
+		if j.re != nil && j.re.over() {
+			j.goLive(shellexec.Loc{})
+		}
+		return false
+	}
+	if j.re != nil && !j.re.over() {
+		return true // it has not got to where it was, and must leave all as it is
+	}
+	return !j.noHold && !j.off
 }
 
 // ---- the end ----
@@ -502,26 +923,58 @@ const (
 	outcomeFailed      = "failed" // a nonzero status, from exit, errexit or the last command
 	outcomeError       = "error"  // a Go error or a panic
 	outcomeInterrupted = "interrupted"
+	outcomeAbandoned   = "abandoned" // it failed, and its cleanups have been run since
 )
 
+// What ended the script, for a run that failed. It decides where to resume.
+const (
+	howErrexit = "errexit"
+	howExit    = "exit"
+	howError   = "error"
+	howSignal  = "signal"
+	howEnd     = "end" // it got to its last line, which failed
+)
+
+// Ending is what there is to say about a run that is over.
+type Ending struct {
+	Passed []Failure // what failed while the script went on, oldest first
+	Note   string    // how to go on with a run that failed, or ""
+	Status int       // what grsh should exit with
+}
+
 // Finish closes the run. status is what grsh is going to exit with, and err
-// what the script ended by, nil if it got to its end. It returns the failures
-// that the script went on after, oldest first.
-func (j *Journal) Finish(status int, err error) []Failure {
+// what the script ended by, nil if it got to its end.
+func (j *Journal) Finish(status int, err error) Ending {
 	j.mu.Lock()
 	defer j.mu.Unlock()
 	if j.db == nil {
-		return nil
+		return Ending{Status: status}
 	}
-	outcome, msg := outcomeOK, ""
-	var exit shellexec.ExitErr
+	if j.re != nil {
+		if !j.re.over() {
+			return j.endedEarly()
+		}
+		j.goLive(shellexec.Loc{}) // it has got further than the last time, if only to its end
+	}
+	outcome, msg, how, event := outcomeOK, "", "", int64(0)
+	exit, isExit := errors.AsType[shellexec.ExitErr](err)
 	switch {
+	case j.abandon:
+		outcome, status = outcomeAbandoned, 0
+		if len(j.passed) > 0 {
+			status = 1 // one of the cleanups failed
+		}
 	case errors.Is(err, shellexec.ErrInterrupted):
-		outcome = outcomeInterrupted
-	case err != nil && !errors.As(err, &exit):
-		outcome, msg = outcomeError, serr.WrapAsSErr(err).GetError().Error()
+		outcome, how = outcomeInterrupted, howSignal
+	case err != nil && !isExit:
+		outcome, how, event = outcomeError, howError, j.cause(err)
+		msg = serr.WrapAsSErr(err).GetError().Error()
+	case isExit && exit.Code != 0 && j.tripped:
+		outcome, how, event = outcomeFailed, howErrexit, j.trippedAt
+	case isExit && exit.Code != 0:
+		outcome, how = outcomeFailed, howExit
 	case status != 0:
-		outcome = outcomeFailed
+		outcome, how = outcomeFailed, howEnd
 	}
 	// The last command's failure is the script's own, if that is where it
 	// ended. The script did not go on after it.
@@ -529,31 +982,93 @@ func (j *Journal) Finish(status int, err error) []Failure {
 	if n := len(passed); n > 0 && err == nil && status != 0 && passed[n-1].seq == j.lastEnded {
 		passed = passed[:n-1]
 	}
-	j.close(outcome, status, msg)
-	if root := filepath.Dir(j.dir); root != "" {
-		prune(root)
-	}
-	return passed
+	j.cleaned = j.st.Cleaned()
+	j.close(outcome, status, msg, how, event)
+	end := Ending{Passed: passed, Status: status, Note: j.note}
+	prune(filepath.Dir(j.dir), keepRuns)
+	return end
 }
 
 // close writes the end of the run and lets go of it. Callers have the lock.
-func (j *Journal) close(outcome string, status int, msg string) {
+func (j *Journal) close(outcome string, status int, msg, how string, event int64) {
+	said := j.said
+	for _, e := range j.open {
+		if !e.inTable && e.Kind != string(kindJob) {
+			// A `wait`, cut off. It has no row, so what was printed before it
+			// was printed after the last command that has one.
+			said = e.Said
+		}
+	}
+	yes := func(b bool) string {
+		if b {
+			return "yes"
+		}
+		return ""
+	}
 	facts := map[string]string{"outcome": outcome, "status": strconv.Itoa(status), "error": msg,
+		"how": how, "event": strconv.FormatInt(event, 10), "said": strconv.FormatInt(said, 10),
+		"cleaned": yes(j.cleaned), "nohold": yes(j.noHold),
 		"ended": strconv.FormatInt(time.Now().UnixMicro(), 10)}
 	if !j.off {
 		if err := j.write(nil); err != nil { // the values read since the last command
 			j.stop(err)
 		}
 	}
-	err := j.setFacts(facts)
-	if cerr := j.db.Close(); err == nil {
+	held := slices.Clone(j.defers)
+	for _, i := range j.begun { // the signal handler gets here in the middle of one
+		held[i].text += "   (cut off in the middle)"
+	}
+	err := j.db.WriteTxn(func(tx *bytdb.Txn) error {
+		if err := putHeld(tx, held); err != nil {
+			return err
+		}
+		return putFacts(tx, facts)
+	})
+	if err == nil {
+		// Read back, and not made up from what is known here, since this is
+		// what a resume will go by.
+		r := &Run{ID: filepath.Base(j.dir)}
+		if err = r.load(j.db, j.dir); err == nil {
+			j.note = r.note()
+		}
+	}
+	if cerr := closeDB(j.db); err == nil {
 		err = cerr
 	}
 	if err != nil && !j.off {
+		// What is on the disk now is no use for a resume, and does not say
+		// which cleanups are left. So this is the only place that does.
+		_ = os.Remove(filepath.Join(j.dir, wholeFile))
 		fmt.Fprintf(j.warn, "grsh: the end of the journal could not be written: %s\n",
 			serr.WrapAsSErr(err).GetError().Error())
+		if n := len(held); n > 0 {
+			fmt.Fprintf(j.warn, "  %s NOT run:\n%s", plural(n, "cleanup"), heldList(held))
+		}
 	}
 	j.db = nil
+	j.lock.Close()
+}
+
+// putHeld writes the deferred calls that have not run, over what is there.
+func putHeld(tx *bytdb.Txn, defers []deferral) error {
+	if err := tx.Truncate(heldTable, false); err != nil {
+		return err
+	}
+	for i := range defers {
+		d := defers[len(defers)-1-i]
+		if err := tx.Insert(heldTable, int64(i+1), d.loc.File, int64(d.loc.Line), d.text); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// release lets go of a run that is being resumed, and leaves it as it was.
+func (j *Journal) release() {
+	if j.db != nil {
+		_ = closeDB(j.db) // nothing has been written to it
+		j.db = nil
+	}
 	j.lock.Close()
 }
 
@@ -562,7 +1077,7 @@ func (j *Journal) Discard() {
 	j.mu.Lock()
 	defer j.mu.Unlock()
 	if j.db != nil {
-		_ = j.db.Close()
+		_ = closeDB(j.db)
 		j.db = nil
 	}
 	_ = os.RemoveAll(j.dir) // newRunDir made it, for this run alone

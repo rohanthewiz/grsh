@@ -18,6 +18,7 @@ const runsUsage = `usage: grsh runs             list the recorded runs, newest f
 
 RUN is a name from the list, or its last four letters.
 A run is recorded with grsh --journal script.grsh, in ~/.grsh_runs.
+One that failed goes on with grsh resume, and is cleaned up by grsh abandon.
 `
 
 // RunsCommand is `grsh runs`. It returns the exit status.
@@ -34,7 +35,7 @@ func RunsCommand(args []string, out, errOut io.Writer) int {
 		case args[0] == "show" && len(args) <= 2:
 			err = showRun(root, strings.Join(args[1:], ""), out)
 		case args[0] == "rm" && len(args) > 1:
-			err = removeRuns(root, args[1:])
+			err = removeRuns(root, args[1:], errOut)
 		default:
 			return usage()
 		}
@@ -75,12 +76,17 @@ func listRuns(root string, out io.Writer) error {
 	return w.Flush()
 }
 
-// stateText is the state with the status, where that says more.
+// stateText is the state with the status, where that says more, and with what is
+// still to be done.
 func (r *Run) stateText() string {
-	if r.State == outcomeFailed {
-		return fmt.Sprintf("failed (%d)", r.Status)
+	s := r.State
+	if s == outcomeFailed {
+		s = fmt.Sprintf("failed (%d)", r.Status)
 	}
-	return r.State
+	if n := len(r.Held); n > 0 {
+		s += fmt.Sprintf(", %s waiting", plural(n, "cleanup"))
+	}
+	return s
 }
 
 // commandLine is what was run, with script for the script.
@@ -126,8 +132,17 @@ func showRun(root, name string, out io.Writer) error {
 		fmt.Fprintf(out, ": %s", r.Error)
 	}
 	fmt.Fprintln(out)
+	if r.Attempt > 1 {
+		fmt.Fprintf(out, "attempts %d, of which this is the last, with what it did not have to do again\n", r.Attempt)
+	}
 	if r.Stopped != "" {
 		fmt.Fprintf(out, "NOTE     the recording stopped early: %s\n", r.Stopped)
+	}
+	if len(r.Held) > 0 {
+		fmt.Fprintf(out, "waiting  not run yet, and run by grsh abandon %s:\n%s", r.short(), heldList(r.Held))
+	}
+	if p, err := r.point(); err == nil {
+		fmt.Fprintf(out, "resume   grsh resume %s would %s\n", r.short(), r.goesOn(p))
 	}
 
 	fmt.Fprintln(out)
@@ -143,6 +158,8 @@ func showRun(root, name string, out io.Writer) error {
 		switch {
 		case e.Ended.IsZero() && r.State == stateRunning:
 			state = "running"
+		case e.Kind == string(kindSource) && e.Until == 0:
+			state = "cut off" // the script ended in the file
 		case e.Ended.IsZero():
 			state, cut = "no end", true
 		case e.Status != 0:
@@ -182,7 +199,10 @@ func roundTime(d time.Duration) time.Duration {
 	return d
 }
 
-func removeRuns(root string, names []string) error {
+// short is the part of the run's name that is enough to tell it apart.
+func (r *Run) short() string { return r.ID[strings.LastIndexByte(r.ID, '-')+1:] }
+
+func removeRuns(root string, names []string, errOut io.Writer) error {
 	// All of them are looked up first: a typo in the third must not come out
 	// when two are gone.
 	var ids []string
@@ -194,8 +214,14 @@ func removeRuns(root string, names []string) error {
 		ids = append(ids, id)
 	}
 	for _, id := range ids {
+		// Not refused, since that is what was asked for. But it is the last
+		// that anybody will hear of these.
+		r, rerr := readRun(root, id)
 		if err := removeRun(root, id); err != nil {
 			return err
+		}
+		if rerr == nil && len(r.Held) > 0 {
+			fmt.Fprintf(errOut, "grsh: runs: %s is gone, and %s of it will never run:\n%s", id, plural(len(r.Held), "cleanup"), heldList(r.Held))
 		}
 	}
 	return nil

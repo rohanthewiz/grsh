@@ -1,0 +1,15 @@
+// A temp directory with a defer: what holding cleanups is for.
+errexit(true)
+mkdir work
+defer func() {
+    rm -rf work
+    echo cleaned >> log
+}()
+fmt.Println("one")
+echo app > work/app
+fmt.Println("two")
+out := $(cat work/app)
+fmt.Println("out:", out)
+tr a-z A-Z < work/app > app
+cat app
+fmt.Println("three")

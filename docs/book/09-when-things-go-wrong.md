@@ -289,6 +289,37 @@ that nothing in it looked at. The last line is how to see the whole run: every
 command, with its status and the time it took. `grsh runs` lists the runs there
 are. They are kept in `~/.grsh_runs`, where only you can read them.
 
+A recorded script that stops halfway can also go on from there. Say
+`publish.grsh` takes ten minutes to build something, and then the upload fails
+because the network is down:
+
+```
+$ grsh --journal publish.grsh
+grsh: publish.grsh:12: curl -fT site.tgz https://example.com/up failed (status 6)
+  4 commands done. 1 cleanup is waiting and has NOT run:
+    publish.grsh:3   rm -rf {tmp}
+  grsh resume publish.grsh     continue from line 12
+  grsh abandon publish.grsh    run the cleanup and close the run
+```
+
+Get the network back and type the first of the two:
+
+```
+$ grsh resume publish.grsh
+grsh: 4 commands already done, continuing at line 12
+```
+
+The build isn't done again. If the mistake was in line 12, you can correct the
+script first. Only the part that has already run must stay as it was.
+
+The *cleanup* is the script's `defer`, which deletes a temporary folder. It
+would normally run even when the script fails, but the upload still needs that
+folder, so a recorded script leaves it until the end. If you give up instead,
+`grsh abandon` does the cleaning.
+
+This needs `errexit(true)` at the top of the script. Without it a script
+doesn't stop when a command fails, so there is nothing to go on from.
+
 ## Two kinds of mistake
 
 Some mistakes can be seen without running anything: a missing bracket, or a

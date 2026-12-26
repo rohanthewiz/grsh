@@ -19,7 +19,7 @@ import (
 //
 // Each file is read once. That is enough, as its names stay declared, and it
 // is what ends a pair of files that source each other.
-func sourcedFiles() func(line string) []string {
+func (s *Session) sourcedFiles() func(line string) []string {
 	seen := map[string]bool{}
 	return func(line string) []string {
 		// Nearly every shell line stops here, without being parsed twice.
@@ -39,6 +39,12 @@ func sourcedFiles() func(line string) []string {
 						continue
 					}
 					seen[path] = true
+					if s.journal != nil {
+						if b, ok := s.journal.Copy(path); ok {
+							srcs = append(srcs, string(b))
+							continue
+						}
+					}
 					// Regular files only: reading a pipe or a terminal
 					// would wait, and take what `source` is to read.
 					if fi, err := os.Stat(path); err != nil || !fi.Mode().IsRegular() {

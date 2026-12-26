@@ -31,6 +31,19 @@ type Run struct {
 	Started time.Time
 	Ended   time.Time // zero for a run with no end
 	Events  []Event
+	// Held are the deferred calls that have not run, the next one to run last.
+	Held    []deferral
+	Attempt int64 // how often it has been started: 1, and one for each resume
+
+	// For resuming it; see point.
+	Name            string // the script as it was given, which is what $0 was
+	format          int
+	how             string
+	event, said     int64
+	unwound         int64 // the first event of an `abandon` that did not get to its end, or 0
+	cleaned, noHold bool
+	input           string
+	copies          map[string]string // the kept copies of sourced files, with their paths
 }
 
 // The states of a run that has not written down how it ended.
@@ -52,7 +65,10 @@ type Event struct {
 	Started     time.Time
 	Ended       time.Time // zero if it never ended
 	Status      int
-	Out         []byte
+	Out         []byte // for a `source`, the name of the kept copy
+	outfile     string
+	// See eventColumns. 0 is null.
+	Said, Until, DeferReg int64
 }
 
 // Command reports whether the event is something the script did, and not a
@@ -130,16 +146,29 @@ func readRun(root, id string) (*Run, error) {
 	if err != nil {
 		return nil, serr.Wrap(err, "op", "read the journal", "run", id)
 	}
-	defer db.Close()
-	tables := db.Tables()
-	if slices.Contains(tables, runTable) {
-		if err := r.readFacts(db); err != nil {
-			return nil, err
-		}
+	defer closeDB(db)
+	if err := r.load(db, dir); err != nil {
+		return nil, err
 	}
-	if slices.Contains(tables, eventsTable) {
-		if err := r.readEvents(db, dir); err != nil {
-			return nil, err
+	return r, nil
+}
+
+// load reads the run from its database. r has its ID, and in State whether it is
+// going on.
+func (r *Run) load(db *bytdb.Engine, dir string) error {
+	tables := db.Tables()
+	for _, t := range []struct {
+		name string
+		read func() error
+	}{
+		{runTable, func() error { return r.readFacts(db) }},
+		{eventsTable, func() error { return r.readEvents(db, dir) }},
+		{heldTable, func() error { return r.readHeld(db) }},
+	} {
+		if slices.Contains(tables, t.name) { // killed while it was being made
+			if err := t.read(); err != nil {
+				return err
+			}
 		}
 	}
 	if _, err := os.Stat(filepath.Join(dir, wholeFile)); os.IsNotExist(err) {
@@ -153,7 +182,21 @@ func readRun(root, id string) (*Run, error) {
 			r.State = stateExec
 		}
 	}
-	return r, nil
+	return nil
+}
+
+func (r *Run) readHeld(db *bytdb.Engine) error {
+	for row, err := range db.Scan(heldTable) {
+		if err != nil {
+			return serr.Wrap(err, "op", "read the journal", "run", r.ID)
+		}
+		file, _ := row.Col("file").(string)
+		line, _ := row.Col("line").(int64)
+		text, _ := row.Col("text").(string)
+		r.Held = append(r.Held, deferral{shellexec.Loc{File: file, Line: int(line)}, text})
+	}
+	slices.Reverse(r.Held)
+	return nil
 }
 
 func (r *Run) readFacts(db *bytdb.Engine) error {
@@ -167,7 +210,17 @@ func (r *Run) readFacts(db *bytdb.Engine) error {
 	}
 	r.Script, r.Cwd, r.Error, r.Stopped = facts["script"], facts["cwd"], facts["error"], facts["stopped"]
 	_ = json.Unmarshal([]byte(facts["args"]), &r.Args) // for show; none is no reason to fail
-	r.Status, _ = strconv.Atoi(facts["status"])
+	num := func(name string) int64 { n, _ := strconv.ParseInt(facts[name], 10, 64); return n }
+	r.Status, r.format, r.Attempt = int(num("status")), int(num("format")), max(num("attempt"), 1)
+	r.Name, r.how, r.input, r.event, r.said = facts["name"], facts["how"], facts["input"], num("event"), num("said")
+	r.unwound = num("unwound")
+	r.cleaned, r.noHold = facts["cleaned"] != "", facts["nohold"] != ""
+	r.copies = map[string]string{}
+	for k, v := range facts {
+		if name, ok := strings.CutPrefix(k, copyFact); ok {
+			r.copies[name] = v
+		}
+	}
 	r.Started, r.Ended = microTime(facts["started"]), microTime(facts["ended"])
 	if o := facts["outcome"]; o != "" {
 		r.State = o
@@ -192,12 +245,13 @@ func (r *Run) readEvents(db *bytdb.Engine, dir string) error {
 		num := func(col string) int64 { n, _ := row.Col(col).(int64); return n }
 		e := Event{Seq: num("seq"), Kind: str("kind"), Loc: shellexec.Loc{File: str("file"), Line: int(num("line"))},
 			Text: str("text"), Fingerprint: str("fingerprint"), Cwd: str("cwd"),
-			Started: time.UnixMicro(num("started")), Status: int(num("status")), Out: []byte(str("out"))}
+			Started: time.UnixMicro(num("started")), Status: int(num("status")), Out: []byte(str("out")), outfile: str("outfile"),
+			Said: num("said"), Until: num("until"), DeferReg: num("defer_reg")}
 		if end := num("ended"); end != 0 { // null while it runs
 			e.Ended = time.UnixMicro(end)
 		}
-		if name := str("outfile"); name != "" {
-			if e.Out, err = os.ReadFile(filepath.Join(dir, name)); err != nil {
+		if e.outfile != "" {
+			if e.Out, err = os.ReadFile(filepath.Join(dir, e.outfile)); err != nil {
 				return serr.Wrap(err, "op", "read what a command printed", "run", r.ID)
 			}
 		}
@@ -263,22 +317,23 @@ func removeRun(root, id string) error {
 	return nil
 }
 
-// prune deletes the runs that are over and have keepRuns newer ones. A run
+// prune deletes the runs that are over and have keep newer ones. A run
 // with no end stays until somebody removes it by hand: it crashed, and what it
-// left behind is written down nowhere else.
+// left behind is written down nowhere else. One with cleanups that are waiting
+// stays too, since only its journal can still run them.
 //
 // It is housekeeping at the end of somebody's script, so what goes wrong here
 // is left for the next time.
-func prune(root string) {
+func prune(root string, keep int) {
 	ids, err := runIDs(root)
-	if err != nil || len(ids) <= keepRuns {
+	if err != nil || len(ids) <= keep {
 		return
 	}
-	for _, id := range ids[keepRuns:] {
+	for _, id := range ids[keep:] {
 		if alive(filepath.Join(root, id)) {
 			continue
 		}
-		if r, err := readRun(root, id); err == nil && !r.Ended.IsZero() {
+		if r, err := readRun(root, id); err == nil && !r.Ended.IsZero() && len(r.Held) == 0 {
 			_ = removeRun(root, id)
 		}
 	}

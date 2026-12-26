@@ -2,6 +2,8 @@ package shellexec
 
 import (
 	"bytes"
+	"fmt"
+	"io"
 	"math/rand"
 	"os"
 	"slices"
@@ -34,7 +36,11 @@ func (r *fakeRecorder) Begin(s *Step) (Verdict, error) {
 func (r *fakeRecorder) End(s *Step, res Result) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.log = append(r.log, "end "+strconv.Itoa(res.Status)+" "+s.String())
+	word := "end "
+	if res.Skipped {
+		word = "skipped "
+	}
+	r.log = append(r.log, word+strconv.Itoa(res.Status)+" "+s.String())
 }
 
 // goStrings evaluates the one kind of {expr} that QuoteWord writes.
@@ -155,6 +161,71 @@ func TestSkippedStepTouchesNothing(t *testing.T) {
 			}
 			if s := strings.Join(trace.log, "\n"); strings.Contains(s, "nosuch") || strings.Contains(s, "echo") {
 				t.Errorf("a skipped step was traced:\n%s", s)
+			}
+		})
+	}
+}
+
+// TestAgain: a step that runs again to bring the shell to where it was. What it
+// did to the world is there already.
+func TestAgain(t *testing.T) {
+	const quiet, open = AgainQuiet, AgainOpen
+	for _, tc := range []struct {
+		line      string
+		again     Again
+		out, keep string
+		status    int
+	}{
+		{"source lib > keep.txt", quiet, "", "old\n", 0},
+		{"source lib >> keep.txt", quiet, "", "old\n", 0},
+		{"source lib &> keep.txt", quiet, "", "old\n", 0},
+		{"source lib > made.txt", quiet, "", "old\n", 0}, // deleted since
+		{"source lib < missing.txt", quiet, "", "old\n", 0},
+		{"source lib", quiet, "", "old\n", 0},
+		{"cd nowhere", quiet, "", "old\n", 1}, // without its message
+		{"cat keep.txt no$(source lib)", quiet, "", "old\n", 1},
+		// The script was in the middle of the file. What comes now is new, and
+		// goes after what is there.
+		{"source lib > keep.txt", open, "", "old\nlib\n", 0},
+		{"source lib >> keep.txt", open, "", "old\nlib\n", 0},
+		{"source lib &> keep.txt", open, "", "old\nlib\n", 0},
+		{"source lib", open, "lib\n", "old\n", 0},
+	} {
+		t.Run(fmt.Sprint(tc.line, " ", tc.again), func(t *testing.T) {
+			t.Chdir(t.TempDir())
+			for name, text := range map[string]string{"keep.txt": "old\n", "lib": "echo lib\n"} {
+				if err := os.WriteFile(name, []byte(text), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			v := Verdict{Again: tc.again}
+			st := NewState()
+			var trace fakeRecorder
+			st.Recorder, st.Trace = &fakeRecorder{skip: map[string]Verdict{"source": v, "cd": v}}, &trace
+			st.SourceFn = func(string) error {
+				_, err := io.WriteString(st.Out(), "lib\n")
+				return err
+			}
+			out, errOut, status := runLineSplit(t, st, tc.line)
+			if strings.HasPrefix(tc.line, "cat") {
+				// The output of the capture is there, though nobody hears of
+				// the step that made it: `cat keep.txt nolib`, which is not there.
+				if out != "old\n" || !strings.Contains(errOut, "lib") {
+					t.Errorf("printed %q and %q", out, errOut)
+				}
+				return
+			}
+			if out != tc.out || status != tc.status || errOut != "" {
+				t.Errorf("printed %q and %q, status %d; want %q, %d", out, errOut, status, tc.out, tc.status)
+			}
+			if b, _ := os.ReadFile("keep.txt"); string(b) != tc.keep {
+				t.Errorf("keep.txt is %q, want %q", b, tc.keep)
+			}
+			if _, err := os.Stat("made.txt"); err == nil {
+				t.Error("made.txt was made again")
+			}
+			if len(trace.log) != 0 {
+				t.Errorf("traced: %q", trace.log)
 			}
 		})
 	}

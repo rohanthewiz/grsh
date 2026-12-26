@@ -6,6 +6,8 @@
 //	echo "ls" | grsh         run a script from stdin
 //	grsh --journal script.grsh   run a script and record what it does
 //	grsh runs                the recorded runs
+//	grsh resume script.grsh  go on with a run that failed
+//	grsh abandon script.grsh run the cleanups of one, and nothing else
 //
 // Scripts may start with a shebang: #!/usr/bin/env grsh
 package main
@@ -37,10 +39,11 @@ func main() {
 		flagExplain = flag.Bool("explain", false, "print each line's shell/Go classification and the rule that decided it (interactively: show it in the hint line)")
 		flagNoRC    = flag.Bool("norc", false, "skip ~/.grshrc at interactive startup")
 		flagXTrace  = flag.Bool("x", false, "print each command on stderr before it runs, like xtrace(true)")
-		flagJournal = flag.Bool("journal", false, "record what the script does, for grsh runs")
+		flagJournal = flag.Bool("journal", false, "record what the script does, so that grsh resume can go on with it if it fails")
+		flagNoHold  = flag.Bool("no-hold", false, "with --journal: run the deferred calls at a failure. The run cannot be resumed then")
 	)
 	flag.Usage = func() {
-		fmt.Fprintf(os.Stderr, "usage: grsh [flags] script.grsh [args...]\n   or: grsh -c \"commands\"\n   or: grsh                (interactive; reads stdin when piped)\n   or: grsh tutor [chapter] (interactive tutorial)\n   or: grsh runs           (what scripts run with --journal did)\n\nFlags:\n")
+		fmt.Fprintf(os.Stderr, "usage: grsh [flags] script.grsh [args...]\n   or: grsh -c \"commands\"\n   or: grsh                (interactive; reads stdin when piped)\n   or: grsh tutor [chapter] (interactive tutorial)\n   or: grsh runs           (what scripts run with --journal did)\n   or: grsh resume script.grsh (go on with a run that failed)\n   or: grsh abandon script.grsh (run its deferred calls instead)\n\nFlags:\n")
 		flag.PrintDefaults()
 	}
 	flag.Parse()
@@ -66,12 +69,18 @@ func main() {
 			os.Exit(tutor.Run(version, flag.Args()[1:], os.Stdout, os.Stderr))
 		case "runs": // list, show and remove what --journal recorded
 			os.Exit(journal.RunsCommand(flag.Args()[1:], os.Stdout, os.Stderr))
+		case "resume", "abandon": // go on with a run that --journal recorded
+			os.Exit(resumeCommand(flag.Arg(0), flag.Args()[1:], *flagXTrace, debug))
 		}
 	}
 	// A run is something to come back to, and that takes a script that will
 	// still be there. Refused and not ignored: somebody wanted a record.
 	if *flagJournal && (*flagC != "" || flag.NArg() == 0) {
 		fmt.Fprintln(os.Stderr, "grsh: --journal needs a script file")
+		os.Exit(2)
+	}
+	if *flagNoHold && !*flagJournal {
+		fmt.Fprintln(os.Stderr, "grsh: --no-hold is for --journal: without it nothing is held")
 		os.Exit(2)
 	}
 
@@ -89,7 +98,7 @@ func main() {
 			// A script that is not there gets RunFile's error, and no run.
 			if _, serr := os.Stat(script); serr == nil {
 				var jerr error
-				if jrnl, jerr = sess.StartJournal(script, flag.Args()[1:], os.Stderr); jerr != nil {
+				if jrnl, jerr = sess.StartJournal(script, flag.Args()[1:], journal.Options{Warn: os.Stderr, NoHold: *flagNoHold}); jerr != nil {
 					fmt.Fprintf(os.Stderr, "grsh: --journal: %s\n", shellexec.UserText(jerr))
 					os.Exit(2)
 				}
@@ -118,10 +127,19 @@ func main() {
 		if _, ok := errors.AsType[runner.ParseError](err); ok && jrnl.Empty() {
 			jrnl.Discard()
 		} else {
-			journal.Report(os.Stderr, jrnl.ID(), jrnl.Finish(code, err))
+			code = finish(jrnl, code, err)
 		}
 	}
 	os.Exit(code)
+}
+
+// finish closes a recorded run and says what there is to say about it. It
+// returns the exit status.
+func finish(j *journal.Journal, code int, err error) int {
+	end := j.Finish(code, err)
+	journal.Report(os.Stderr, j.ID(), end.Passed)
+	fmt.Fprint(os.Stderr, end.Note)
+	return end.Status
 }
 
 // exitCode is what grsh exits with after a script that ended by err. An error

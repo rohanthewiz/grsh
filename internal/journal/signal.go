@@ -37,7 +37,9 @@ func (j *Journal) CatchSignals() {
 	j.seen, j.caught = seen, caught
 	go func() {
 		sig := (<-c).(syscall.Signal)
-		j.interrupted(sig)
+		for !j.interrupted(sig) {
+			sig = (<-c).(syscall.Signal)
+		}
 		signal.Reset(sig)
 		_ = syscall.Kill(os.Getpid(), sig)
 		// Not reached, or not for long. But the evaluator may be waiting in
@@ -47,17 +49,32 @@ func (j *Journal) CatchSignals() {
 	}()
 }
 
-func (j *Journal) interrupted(sig syscall.Signal) {
+// interrupted writes the end of the run, and reports whether the process is to
+// die.
+func (j *Journal) interrupted(sig syscall.Signal) (die bool) {
 	// Locked for good, so that nothing is recorded after the end.
 	j.mu.Lock()
-	if j.db == nil {
-		return // the run was over already
+	switch {
+	case j.db == nil:
+		return true // the run was over already
+	case j.re != nil && j.stopping():
+		// `for {}` was interrupted, and abandoning the run has got to it again.
+		// Nothing in it comes by here, so once more it takes a Ctrl+C.
+		j.st.Interrupt()
+		j.mu.Unlock()
+		return false
+	case j.re != nil:
+		// It has only gone over what had happened. The run is as it was.
+		j.release()
+		return true
 	}
 	msg := "" // Ctrl+C needs no explaining
 	if sig != syscall.SIGINT {
 		msg = fmt.Sprintf("%s (signal %d)", sig, int(sig))
 	}
-	j.close(outcomeInterrupted, 128+int(sig), msg)
+	j.close(outcomeInterrupted, 128+int(sig), msg, howSignal, 0)
+	fmt.Fprint(j.warn, j.note)
+	return true
 }
 
 // signalGrace is how long a command that died of a signal is given the benefit

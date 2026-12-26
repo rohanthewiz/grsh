@@ -38,21 +38,9 @@ Earlier closures live in the session docs.
 
 N-098 to N-101 build the journal: a script run that can be stopped, fixed and
 continued. The design, with the decisions the user settled, is
-`ai_docs/plans/journal-and-resume-plan.md`. Recording is built (N-098). Next:
-N-099, then N-100. N-101 can be done at any time.
-
-- **N-099** · raised `2026-1226-0018-journal-and-resume-design` · value medium
-  **[rel] `grsh resume` and `grsh abandon`, where the point is certain.**
-  Phase 2a, needs N-098. Replay from the journal, with fingerprints,
-  and hold the cleanups of open frames at a final failure (`popFrame`), so
-  that a temp directory is still there. Covers errexit, Go errors and Ctrl+C;
-  anything else is refused with the reason. `--no-hold` runs the cleanups and
-  closes the run. Replay and holding must ship together. Done when the crash
-  test passes for a command that fails, at every event of every golden
-  script, on both evaluators. N-098 left for this item: the `defer_reg`,
-  `held` and `superseded` storage; refusing a run whose `whole` file is gone,
-  since commands ran that it does not have; keeping `prune` away from a run
-  with held cleanups; and the warning when a journaled run gets piped input.
+`ai_docs/plans/journal-and-resume-plan.md`. Recording (N-098) and resuming
+where the point is certain (N-099) are built. Next: N-100. N-101 can be done at
+any time.
 
 - **N-100** · raised `2026-1226-0018-journal-and-resume-design` · value medium
   **[rel] `grsh resume` where it has to ask.** Phase 2b, needs N-099. `exit N`,
@@ -178,6 +166,23 @@ Wanted, but not next.
 ## Closed
 
 Newest first. Earlier closures live in the session docs.
+
+- **N-099** · raised `2026-1226-0018-journal-and-resume-design` · closed 2026-12-26, `2026-1226-0150-n099-n100-n101-resume-abandon-plan`
+  **`grsh resume` and `grsh abandon`, where the point is certain.** A recorded
+  run that failed goes on from the command that did: the script runs again from
+  the top and is answered from the journal until it gets there
+  (`journal/replay.go`). Its deferred calls are held at a final failure
+  (`interp/cleanups.go`), and run at the end of a resume or by `abandon`.
+  `--no-hold` is the way out. Checked by TestCrash: each of the golden scripts,
+  and 7 new ones in `testdata/resume`, is stopped at every one of its commands,
+  by a failure and by Ctrl+C, then resumed and compared with a plain run in
+  output, files, status and the processes started, and abandoned and compared
+  with a run that did not hold. 539 cases, both evaluators, and the race
+  detector. Twelve faults put in on purpose were all found, by it or by the
+  directed tests (TestResumeEdited, TestResumePoint, TestAbandonInterrupted ...).
+  TestResume has the binary, with real Ctrl+C. The crash test found that
+  `abandon` lost a `defer` registered after the last command, and the binary's
+  that a run in a symlinked directory could not be resumed from elsewhere.
 
 - **N-098** · raised `2026-1226-0018-journal-and-resume-design` · closed 2026-12-26, `2026-1226-0036-n097-n032-n098-exit-xtrace-journal`
   **`grsh --journal script` records a run, and `grsh runs` lists, shows and

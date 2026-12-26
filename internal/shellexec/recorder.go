@@ -22,6 +22,8 @@ package shellexec
 import (
 	"bytes"
 	"io"
+	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode"
@@ -34,10 +36,11 @@ import (
 // started.
 //
 // Begin is called on the evaluator's goroutine, and decides whether the step
-// runs. End follows for a step that ran, once it is over. For a background job
-// that is on the job's goroutine, while the script is somewhere else, so End
-// has to be safe to call at any time. No End comes for a step that never
-// finishes: `exec`, or a job that outlives the script.
+// runs. End follows once it is over, and at once for one that was skipped
+// (Result.Skipped). For a background job End is on the job's goroutine, while
+// the script is somewhere else, so it has to be safe to call at any time. No
+// End comes for a step that never finishes, `exec` or a job that outlives the
+// script, nor for a job that was skipped.
 //
 // Steps nest. A `source` begins, then the commands in the file begin and end,
 // then the `source` ends. The commands of a $(...) or a {f()} inside a word
@@ -59,6 +62,11 @@ type Result struct {
 	// for: no && or || after it, no capture or sh() to hand it to. errexit was
 	// off, so the script went on.
 	Unchecked bool
+	// Skipped is set for a step that did not run, because Begin said so.
+	Skipped bool
+	// Unwound is set when an error went through the step: an `exit`, or a
+	// `source` whose file ended the script. Such a `source` was not finished.
+	Unwound bool
 }
 
 // Watcher is a Recorder that also wants to know what the script learns from
@@ -71,6 +79,24 @@ type Watcher interface {
 	// StatusRead says that the script looked at the last status, with
 	// status(), ok() or $?. So a failure just before was not overlooked.
 	StatusRead()
+	// Print is asked when the script's Go code, or grsh itself about one of its
+	// words, is going to write something that no step stands for. It reports
+	// whether to write it: a resumed run does not say things twice.
+	Print() bool
+	// Tripped says that errexit ends the script here. event is the step that
+	// failed (Step.Event), or 0 when it was not a step but a word that could
+	// not be expanded.
+	Tripped(event int64)
+	// Failed links err, which a capture or sh() is about to hand to the script,
+	// to the step that failed. If the script ends by that error, this is where
+	// it went wrong.
+	Failed(err error, event int64)
+}
+
+// watcher is the Recorder, if it is a Watcher, or nil.
+func (st *State) watcher() Watcher {
+	w, _ := st.Recorder.(Watcher)
+	return w
 }
 
 // Loc is a place in a script. The zero value is an unknown one.
@@ -93,7 +119,7 @@ func (st *State) locOf(ev WordEvaluator) Loc {
 
 // observe reads a value through the Recorder, if that is a Watcher.
 func (st *State) observe(ev WordEvaluator, name, arg string, read func() []string) []string {
-	if w, ok := st.Recorder.(Watcher); ok {
+	if w := st.watcher(); w != nil {
 		return w.Observe(st.locOf(ev), name, arg, read)
 	}
 	return read()
@@ -103,10 +129,29 @@ func (st *State) observe(ev WordEvaluator, name, arg string, read func() []strin
 // script the number goes through here, so that a Watcher can tell a failure
 // that was looked at from one that was not.
 func (st *State) ReadStatus() int {
-	if w, ok := st.Recorder.(Watcher); ok {
+	if w := st.watcher(); w != nil {
 		w.StatusRead()
 	}
 	return st.LastStatus
+}
+
+// mayPrint reports whether a message for out should be written. What goes into
+// a capture always is: it is a value of the script's then, and not something
+// that has been said.
+func (st *State) mayPrint(out io.Writer) bool {
+	w := st.watcher()
+	return w == nil || captureOf(out) != nil || w.Print()
+}
+
+// FromCommand notes that err stands for the failure of the last command, and
+// returns it. The error itself is left as it is: an attribute with the number
+// would show when the script prints it, and a recorded run has to print what an
+// unrecorded one does.
+func (st *State) FromCommand(err error) error {
+	if w := st.watcher(); w != nil && st.failed > 0 {
+		w.Failed(err, st.failed)
+	}
+	return err
 }
 
 // Verdict is a Recorder's answer. The zero value says to run the step.
@@ -119,6 +164,62 @@ type Verdict struct {
 	// which is how a capture gets its value again. It is the output that got
 	// as far as the pipeline's own stdout, so redirections do not apply to it.
 	Output []byte
+	// Again is for a step that has run before, in a run that is being resumed,
+	// and that has to run again because it changes the shell and not the world.
+	Again Again
+}
+
+// Again is how a step runs that has run before.
+type Again int
+
+const (
+	NotAgain Again = iota // it is new
+	// AgainQuiet runs it and lets nothing show: what it prints goes nowhere,
+	// unless into a capture, and the files it is redirected to are not touched.
+	AgainQuiet
+	// AgainOpen is for a `source` that is going to be in the middle of its file
+	// when the replay ends, with new commands to come. Its streams are the real
+	// ones. A file it was writing to is not emptied, but added to.
+	AgainOpen
+)
+
+// rewire is what a step's redirections and streams are when it runs again.
+func (v Verdict) rewire(redirs []resolvedRedir, stdio Stdio) ([]resolvedRedir, Stdio) {
+	if v.Again == NotAgain {
+		return redirs, stdio
+	}
+	redirs = slices.Clone(redirs)
+	for i := range redirs {
+		r := &redirs[i]
+		switch r.Op {
+		case shellparse.RedirOut:
+			r.Op = shellparse.RedirAppend
+		case shellparse.RedirOutErr:
+			r.Op = shellparse.RedirOutErrApp
+		}
+		if v.Again != AgainQuiet {
+			continue
+		}
+		switch r.Op {
+		case shellparse.RedirAppend, shellparse.RedirOutErrApp:
+			// Not even opened, which would make a file again that the script
+			// has deleted since.
+			r.path = os.DevNull
+		case shellparse.RedirIn:
+			if _, err := os.Stat(r.path); err != nil {
+				r.path = os.DevNull // it was there when it was needed
+			}
+		}
+	}
+	if v.Again == AgainQuiet {
+		if captureOf(stdio.Out) == nil {
+			stdio.Out = io.Discard
+		}
+		if captureOf(stdio.Err) == nil {
+			stdio.Err = io.Discard
+		}
+	}
+	return redirs, stdio
 }
 
 // Step is one thing the shell is about to do: a foreground pipeline, or a
@@ -137,6 +238,9 @@ type Step struct {
 	// capture, and adds nothing to it.
 	Capture bool
 	Loc     Loc
+	// Event is the Recorder's number for the step, which it sets in Begin. 0 is
+	// none.
+	Event int64
 }
 
 // Stage is one command of a pipeline, expanded: what is in it is what runs.
@@ -153,9 +257,13 @@ type Stage struct {
 // neither pays: two nil checks for each pipeline.
 func (st *State) recording() bool { return st.Recorder != nil || st.Trace != nil }
 
+// failedHere is what State.failed is set to while a step runs, to tell a step
+// that failed by itself from a `source` with a failed command in it.
+const failedHere = -1
+
 // record asks about step and then runs it, or does not. run is the half of the
 // executor that opens and starts things.
-func (st *State) record(step *Step, stdio Stdio, run func() (int, error)) (int, error) {
+func (st *State) record(step *Step, stdio Stdio, run func(Verdict) (int, error)) (int, error) {
 	rec := st.Recorder // the step may be a `source` that changes it
 	buf := captureOf(stdio.Out)
 	step.Capture = buf != nil
@@ -167,15 +275,20 @@ func (st *State) record(step *Step, stdio Stdio, run func() (int, error)) (int, 
 	if err != nil {
 		return 1, err
 	}
+	status := v.Status
+	st.failed = failedHere
 	if v.Skip {
 		if len(v.Output) > 0 && stdio.Out != nil {
 			_, _ = stdio.Out.Write(v.Output)
 		}
-		return v.Status, nil
+	} else {
+		status, err = run(v)
 	}
-	status, err := run()
+	if status != 0 && st.failed == failedHere {
+		st.failed = step.Event
+	}
 	if rec != nil {
-		res := Result{Status: status}
+		res := Result{Status: status, Skipped: v.Skip, Unwound: err != nil}
 		if buf != nil {
 			// Nothing writes to it now: run has waited for its processes, and
 			// a job started in a capture has no way in (jobSafeWriter).
@@ -207,10 +320,11 @@ func captureOf(out io.Writer) *captureBuffer {
 }
 
 // begin asks the Recorder, and shows the Trace what is really going to run. In
-// that order, since a trace of a skipped command would be a lie.
+// that order, since a trace of a skipped command would be a lie. One that runs
+// again has been in a trace already.
 func (st *State) begin(step *Step) (Verdict, error) {
 	if st.Recorder != nil {
-		if v, err := st.Recorder.Begin(step); err != nil || v.Skip {
+		if v, err := st.Recorder.Begin(step); err != nil || v.Skip || v.Again != NotAgain {
 			return v, err
 		}
 	}

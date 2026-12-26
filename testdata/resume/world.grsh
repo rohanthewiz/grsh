@@ -1,0 +1,35 @@
+// What a script learns from the world is what it learned the first time.
+if !exists("made") {
+    touch made
+}
+fmt.Println(exists("made"), exists("missing"))
+touch a.tmp b.tmp
+echo *.tmp > list
+rm *.tmp
+echo *.tmp >> list
+s, err := readFile("list")
+fmt.Print(s, err, "\n")
+start := time.Now()
+writeFile("stamp", "x")
+d := time.Now().Sub(start)
+ok1 := d < time.Minute
+echo {ok1}
+echo {d} > d1
+echo {d} > d2
+cmp d1 d2
+echo $$ > pid
+os.Remove("pid")
+_, err = readFile("missing")
+fmt.Println(err != nil)
+appendFile("list", "more\n")
+mkdir dir
+cd dir
+echo in > here
+cd ..
+cd nowhere 2> /dev/null
+echo "cd: $?"
+export COLOR=red
+command sh -c 'echo $COLOR'
+here := $(pwd)
+false || echo {pwd() == here}
+cat list

@@ -1,0 +1,10 @@
+// Jobs that are over when the script goes on.
+command sh -c 'echo one > j1' &
+wait %1
+echo "one: $?"
+command sh -c 'exit 3' &
+wait %1
+echo "two: $?"
+true && command sh -c 'echo three > j3' &
+wait
+cat j1 j3

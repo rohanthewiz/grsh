@@ -80,6 +80,10 @@ func runList(st *State, list *shellparse.CmdList, ev WordEvaluator, stdio Stdio)
 		// ErrExit is read after the item has run, not once per list: an
 		// item can switch it on (`source strict.grsh; false`).
 		if status != 0 && !tested && st.errExitActive() {
+			// In an sh() it would be the script's to handle, and no end.
+			if w := st.watcher(); w != nil && st.handOvers == 0 {
+				w.Tripped(st.failed)
+			}
 			return status, ExitErr{Code: status}
 		}
 	}
@@ -180,11 +184,11 @@ func runPipeline(st *State, pl *shellparse.Pipeline, ev WordEvaluator, stdio Std
 func runSimple(st *State, cmd *shellparse.Command, ev WordEvaluator, stdio Stdio) (int, error) {
 	words, err := ExpandWords(st, cmd.Words, ev)
 	if err != nil {
-		return userErr(stdio, err)
+		return st.wordErr(stdio, err)
 	}
 	redirs, err := resolveRedirs(st, cmd.Redirs, ev)
 	if err != nil {
-		return userErr(stdio, err)
+		return st.wordErr(stdio, err)
 	}
 	if len(words) == 0 && len(redirs) == 0 {
 		return 0, nil // `$UNSET` on its own: no command, and nothing to record
@@ -195,7 +199,8 @@ func runSimple(st *State, cmd *shellparse.Command, ev WordEvaluator, stdio Stdio
 		return runResolved(st, assigns, argv, redirs, stdio)
 	}
 	step := &Step{Pipes: [][]Stage{{{Assigns: assigns, Argv: argv, redirs: redirs}}}, Loc: st.locOf(ev)}
-	return st.record(step, stdio, func() (int, error) {
+	return st.record(step, stdio, func(v Verdict) (int, error) {
+		redirs, stdio := v.rewire(redirs, stdio)
 		return runResolved(st, assigns, argv, redirs, stdio)
 	})
 }
@@ -316,12 +321,12 @@ func runPipes(st *State, cmds []*shellparse.Command, ev WordEvaluator, stdio Std
 	for i, cmd := range cmds {
 		argv, err := ExpandWords(st, cmd.Words, ev)
 		if err != nil {
-			return userErr(stdio, err)
+			return st.wordErr(stdio, err)
 		}
 		assigns, argv := splitAssignPrefix(argv)
 		argv = expandAlias(st, argv)
 		if len(argv) == 0 {
-			return userErr(stdio, serr.New("empty command in pipeline"))
+			return st.wordErr(stdio, serr.New("empty command in pipeline"))
 		}
 		full[i], assigned[i] = argv, assigns
 		switch {
@@ -330,13 +335,13 @@ func runPipes(st *State, cmds []*shellparse.Command, ev WordEvaluator, stdio Std
 		case isRefused(argv[0]):
 			// `cmd | read x` is the commonest form of the habit. Refused
 			// here, before any stage starts, so nothing runs half-wired.
-			return refuseCommand(stdio, argv[0])
+			return st.refuseWord(stdio, argv[0])
 		case stageBuiltin(argv[0], argv[1:]):
 			// Prefix assignments are dropped, as for a simple builtin
 			// (see splitAssignPrefix).
 			builtin[i], argvs[i] = true, argv
 		case isBuiltin(argv[0]):
-			return userErr(stdio, refusedStage(argv[0], false))
+			return st.wordErr(stdio, refusedStage(argv[0], false))
 		}
 		names[i] = strings.Join(argv, " ")
 		if builtin[i] {
@@ -354,7 +359,7 @@ func runPipes(st *State, cmds []*shellparse.Command, ev WordEvaluator, stdio Std
 	for i, cmd := range cmds {
 		var err error
 		if redirs[i], err = resolveRedirs(st, cmd.Redirs, ev); err != nil {
-			return userErr(stdio, err)
+			return st.wordErr(stdio, err)
 		}
 	}
 	p := &expandedPipes{execs: execs, argvs: argvs, builtin: builtin, names: names, redirs: redirs}
@@ -365,7 +370,8 @@ func runPipes(st *State, cmds []*shellparse.Command, ev WordEvaluator, stdio Std
 	for i := range stages {
 		stages[i] = Stage{Assigns: assigned[i], Argv: full[i], redirs: redirs[i]}
 	}
-	return st.record(&Step{Pipes: [][]Stage{stages}, Loc: st.locOf(ev)}, stdio, func() (int, error) {
+	return st.record(&Step{Pipes: [][]Stage{stages}, Loc: st.locOf(ev)}, stdio, func(Verdict) (int, error) {
+		// Never again: a builtin that changes the shell cannot be a stage.
 		return runExpandedPipes(st, p, stdio)
 	})
 }
@@ -725,6 +731,27 @@ func userErr(stdio Stdio, err error) (int, error) {
 	}
 	fmt.Fprintf(stdio.Err, "grsh: %s\n", userText(err))
 	return 1, nil
+}
+
+// wordErr is userErr for a command that did not get as far as being a step: a
+// word of it could not be expanded, or there is no such thing as a pipeline with
+// `cd` in it. The Recorder has not heard of it, so the message is not hidden by
+// skipping the step, and has to be asked about.
+func (st *State) wordErr(stdio Stdio, err error) (int, error) {
+	st.failed = 0 // no step to go back to
+	if _, isExit := errors.AsType[ExitErr](err); isExit || errors.Is(err, ErrInterrupted) || !st.mayPrint(stdio.Err) {
+		stdio.Err = io.Discard // the first two print nothing, and must not count
+	}
+	return userErr(stdio, err)
+}
+
+// refuseWord is the same for refuseCommand.
+func (st *State) refuseWord(stdio Stdio, name string) (int, error) {
+	st.failed = 0
+	if !st.mayPrint(stdio.Err) {
+		stdio.Err = io.Discard
+	}
+	return refuseCommand(stdio, name)
 }
 
 // externalStatus converts an exec error into a shell status.

@@ -89,7 +89,8 @@ func TestJournal(t *testing.T) {
 
 	t.Run("a script that fails", func(t *testing.T) {
 		writeScript(t, dir, "fail.grsh", "errexit(true)\ncommand sh -c 'exit 7'\necho never\n")
-		if r := run(t, bin, dir, "--journal", "fail.grsh"); r.code != 7 || r.stdout+r.stderr != "" {
+		if r := run(t, bin, dir, "--journal", "fail.grsh"); r.code != 7 || r.stdout != "" ||
+			r.stderr != "grsh: fail.grsh:2: command sh -c 'exit 7' failed (status 7)\n  0 commands done.\n  grsh resume fail.grsh    continue from line 2\n" {
 			t.Errorf("%+v", r)
 		}
 		wantIn(t, show(t), "failed (7)", "status 7")

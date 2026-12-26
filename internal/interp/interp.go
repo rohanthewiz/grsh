@@ -236,6 +236,7 @@ type deferredCall struct {
 	node ast.Node
 	fn   Value
 	args []Value
+	mark int64 // the journal's, in a recorded run; see shellexec.Cleanups
 }
 
 // strayBranch reports a labeled break or continue that unwound all the
@@ -280,6 +281,9 @@ func (in *Interp) pushFrame() {
 //	                      ▼
 //	                 return recovered=true, nil
 //	                 (callClosure then hands back zero results)
+//
+// In a recorded run that can be resumed, a failure that nothing can catch leaves
+// the deferred calls undone (holds, in cleanups.go).
 func (in *Interp) popFrame(bodyErr error) (recovered bool, err error) {
 	// The frame is COPIED out and its slot cleared before any deferred
 	// call runs. Each deferred call pushes a frame of its own into that
@@ -292,9 +296,15 @@ func (in *Interp) popFrame(bodyErr error) (recovered bool, err error) {
 	f := in.frames[top]
 	in.frames[top] = frame{}
 	in.frames = in.frames[:top]
+	if len(f.defers) == 0 {
+		return false, bodyErr // nearly every call
+	}
+	if bodyErr != nil && in.holds(bodyErr, f.defers) {
+		return false, bodyErr
+	}
 	err = bodyErr
 	var pc *panicCtx
-	if bodyErr != nil && len(f.defers) > 0 && recoverable(bodyErr) {
+	if bodyErr != nil && recoverable(bodyErr) {
 		pc = &panicCtx{err: bodyErr, depth: len(in.frames) + 1}
 		in.panics = append(in.panics, pc)
 		defer func() { in.panics = in.panics[:len(in.panics)-1] }()
@@ -317,22 +327,41 @@ func (in *Interp) popFrame(bodyErr error) (recovered bool, err error) {
 	// rather than `err == bodyErr`: errors are interfaces over arbitrary
 	// types, and comparing two holding an uncomparable one panics.
 	bodyPending := bodyErr != nil
+	cleanups := in.sh.Cleanups()
+	cleanedBefore := in.sh.Cleaned()
 	for i := len(f.defers) - 1; i >= 0; i-- {
 		d := f.defers[i]
+		if err != nil {
+			in.sh.SetCleaned(true) // it runs because of err, or in spite of it
+		}
+		var outer int64
+		if cleanups != nil {
+			outer = cleanups.Enter(d.mark)
+		}
 		var callErr error
 		if cl, ok := d.fn.(*Closure); ok {
 			_, callErr = in.callClosure(d.node, cl, d.args)
 		} else {
 			_, callErr = in.callReflect(d.node, d.fn, d.args, "deferred call")
 		}
+		if cleanups != nil {
+			cleanups.Leave(outer)
+		}
 		// The recover happened in THIS deferred call: from here the body's
 		// error is gone, and a later deferred call's failure is the
 		// function's error, as a panic in a deferred call is in Go.
 		if pc != nil && pc.recovered && bodyPending {
 			err, bodyPending = nil, false
+			in.sh.SetCleaned(cleanedBefore)
 		}
 		if err == nil {
 			err = callErr
+			// A cleanup that fails is a failure like any other, and the ones
+			// that have not run yet are held. None of them can recover from
+			// this one: that takes an error of the body's.
+			if err != nil && i > 0 && in.holds(err, nil) {
+				break
+			}
 		}
 	}
 	return pc != nil && pc.recovered, err
@@ -985,8 +1014,12 @@ func (in *Interp) evalStmt(env *Env, st ast.Stmt) (control, error) {
 		// Addressed only now, after the callee and arguments are
 		// evaluated. Those may call functions, and each call's push can
 		// move in.frames (frames are values; see frame).
+		d := deferredCall{node: n.Call, fn: fnV, args: args}
+		if c := in.sh.Cleanups(); c != nil {
+			d.mark = c.Deferred(in.locOf(n), in.deferText(n))
+		}
 		f := &in.frames[len(in.frames)-1]
-		f.defers = append(f.defers, deferredCall{node: n.Call, fn: fnV, args: args})
+		f.defers = append(f.defers, d)
 		return control{}, nil
 
 	default:

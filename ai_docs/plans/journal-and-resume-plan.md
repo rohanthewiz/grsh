@@ -343,9 +343,40 @@ from this plan, or adds to it:
   the script could get to its next command before grsh died. The end of every
   command now waits for a signal that is on its way (`afterSignal`). Whatever
   2a does at an interrupt has to keep that.
-- `defer_reg`, `held` and `superseded` are not there yet. They belong to
-  phase 2a, as does the warning about piped input: until a run can be resumed,
-  there is nothing to warn about.
+
+*As built (N-099, `replay.go`, `resume.go`, `shellexec/cleanups.go`,
+`interp/cleanups.go`):* `defer_reg`, `held`, `superseded` and the piped-input
+warning are there now. Where it differs from this plan, or adds to it:
+
+- **A mismatch ends the process** (`refuse`), and is not an error in the script.
+  An error on its way up would run deferred calls and could be recovered.
+- **Prints are counted.** No event stands for a `fmt.Println`, so each command's
+  row has how many there were since the one before (`said`), and a resume
+  swallows that many after the last command it skips. A print beyond that is
+  new, and starts the live part. `time.Sleep` counts as a print.
+- **The error is followed back to its command** by identity: the error at the
+  bottom of the chain is the same value however it is wrapped, joined or given
+  to `panic`. No attribute is added, since `%v` of an error would show it.
+- **A Go error is refused if commands other than prints ran since** the one it
+  came from. Those would run twice. N-100 can ask.
+- **A run whose defers ran because of the failure is refused** (`cleaned`): one
+  that might have recovered and did not, or one that failed itself on the way.
+- **`abandon` runs the saved copies** of the script and of what it sources, so it
+  works whatever has become of them. After Ctrl+C or a crash the script does not
+  fail by itself the second time. It is interrupted at the first thing it had
+  not done, and not before, because a `defer` may come after the last event.
+- **A deferred call that has begun is completed by `abandon`**, and stays in the
+  list of held ones until it is over. After Ctrl+C in the middle of a cleanup,
+  nothing has been cleaned up.
+- **An `abandon` that is interrupted can be repeated.** The cleanups it did have
+  events, and `unwound` says which is the first.
+- **A `source` has a kind of its own.** It runs again, silent if its file was
+  done before the resume point and with its redirections appending otherwise.
+  Which it was is in `until`, the last event in the file.
+- **The piped-input warning is part of the failure message**, and not at the
+  start, so a run that succeeds says nothing extra.
+- `time.Time` values lose their monotonic clock reading in the first run too, or
+  a difference between two would not be the same again.
 
 `xtrace`, `--plan`, recording and replay are four implementations of this one
 interface. That is why `xtrace` is phase 0: it proves the hook is in the right
@@ -437,8 +468,7 @@ and the documentation must say that.
   in the first version.
 - **Nothing is retried halfway.** An interrupted `rsync` starts over.
 - **Piped input is gone.** `cat list | grsh --journal s.grsh` resumes with
-  whatever stdin it is given then. grsh warns when a journaled run starts with
-  stdin that is not a terminal.
+  whatever stdin it is given then. grsh says so when such a run fails.
 - **Code that can differ between runs**: ranging over a map with pointer or
   channel keys, or printing a pointer's address. The fingerprint check
   notices if it reaches a command.

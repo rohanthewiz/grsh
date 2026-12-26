@@ -164,13 +164,21 @@ func NewSession(o Options) *Session {
 }
 
 // StartJournal records what the session does from here on, as a run of script
-// (`grsh --journal`). The caller ends the run, with the journal's Finish. warn
-// is for what the journal has to say in the middle of a script.
+// (`grsh --journal`). The caller ends the run, with the journal's Finish.
 //
 // It comes before the first line runs, and is not an Option, because it can
 // fail, and then the script should not start: somebody asked for a record.
-func (s *Session) StartJournal(script string, args []string, warn io.Writer) (*journal.Journal, error) {
-	j, err := journal.Start(s.st, script, args, warn)
+func (s *Session) StartJournal(script string, args []string, opt journal.Options) (*journal.Journal, error) {
+	return s.withJournal(journal.Start(s.st, script, args, opt))
+}
+
+// ResumeJournal goes on with a recorded run (`grsh resume`). The session has to
+// be one for the run's script and arguments, in its directory.
+func (s *Session) ResumeJournal(r *journal.Run, opt journal.Options) (*journal.Journal, error) {
+	return s.withJournal(journal.Resume(s.st, r, opt))
+}
+
+func (s *Session) withJournal(j *journal.Journal, err error) (*journal.Journal, error) {
 	if err != nil {
 		return nil, err
 	}
@@ -327,11 +335,11 @@ func (s *Session) KillJobs() int { return s.st.Jobs.KillAll(syscall.SIGKILL) }
 
 func (s *Session) RunFile(path string) error {
 	b, err := os.ReadFile(path)
+	if s.journal != nil {
+		b, err = s.journal.Source(path, b, err)
+	}
 	if err != nil {
 		return serr.Wrap(err, "op", "read script")
-	}
-	if s.journal != nil {
-		s.journal.Source(path, b)
 	}
 	return s.RunSource(path, string(b))
 }
@@ -447,7 +455,7 @@ func (s *Session) RunSource(name, src string) (err error) {
 	// would otherwise leave the live classifier's depth incremented,
 	// wedging the REPL into demanding phantom closing braces forever.
 	cls := s.cls.Clone()
-	cls.Sourced = sourcedFiles()
+	cls.Sourced = s.sourcedFiles()
 	chunks, err := cls.File(src)
 	if err != nil {
 		// The classifier reports a line number without a file; this is

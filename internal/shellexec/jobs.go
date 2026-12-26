@@ -379,7 +379,7 @@ func launchJob(st *State, ao *shellparse.AndOr, ev WordEvaluator, stdio Stdio) (
 		for _, cmd := range pl.Cmds {
 			argv, err := ExpandWords(st, cmd.Words, ev)
 			if err != nil {
-				return userErr(stdio, err)
+				return st.wordErr(stdio, err)
 			}
 			assigns, argv := splitAssignPrefix(argv)
 			argv = expandAlias(st, argv)
@@ -389,12 +389,12 @@ func launchJob(st *State, ao *shellparse.AndOr, ev WordEvaluator, stdio Stdio) (
 				argv, forced = argv[1:], true
 			}
 			if len(argv) == 0 {
-				return userErr(stdio, serr.New("empty command in background job"))
+				return st.wordErr(stdio, serr.New("empty command in background job"))
 			}
 			// Refused before the job exists, as in a pipeline. forced
 			// says `command` was stripped above: it reaches $PATH as ever.
 			if !forced && isRefused(argv[0]) {
-				return refuseCommand(stdio, argv[0])
+				return st.refuseWord(stdio, argv[0])
 			}
 			// A builtin stage runs HERE, at launch, like every expansion:
 			// the job's goroutine may touch no shell or interpreter state,
@@ -408,10 +408,10 @@ func launchJob(st *State, ao *shellparse.AndOr, ev WordEvaluator, stdio Stdio) (
 				// `command echo` is the program, here as anywhere.
 			} else if stageBuiltin(argv[0], argv[1:]) {
 				if rec, err = recordStage(st, argv); err != nil {
-					return userErr(stdio, err)
+					return st.wordErr(stdio, err)
 				}
 			} else if isBuiltin(argv[0]) {
-				return userErr(stdio, refusedStage(argv[0], true))
+				return st.wordErr(stdio, refusedStage(argv[0], true))
 			}
 			var env []string
 			if len(assigns) > 0 {
@@ -419,7 +419,7 @@ func launchJob(st *State, ao *shellparse.AndOr, ev WordEvaluator, stdio Stdio) (
 			}
 			redirs, err := resolveRedirs(st, cmd.Redirs, ev)
 			if err != nil {
-				return userErr(stdio, err)
+				return st.wordErr(stdio, err)
 			}
 			prepared = append(prepared, preparedCmd{argv: argv, env: env, redirs: redirs, rec: rec})
 			names = append(names, strings.Join(argv, " "))

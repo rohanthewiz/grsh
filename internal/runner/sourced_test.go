@@ -78,7 +78,7 @@ func TestSourcedPipeIsNotRead(t *testing.T) {
 		t.Skip(err)
 	}
 	done := make(chan []string, 1)
-	go func() { done <- sourcedFiles()("source pipe") }()
+	go func() { done <- NewSession(Options{}).sourcedFiles()("source pipe") }()
 	select {
 	case srcs := <-done:
 		if len(srcs) != 0 {

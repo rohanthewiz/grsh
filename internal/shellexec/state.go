@@ -92,6 +92,15 @@ type State struct {
 	// chains; bash 3.2 and dash forget the exemption inside `source`.
 	errExitOff int
 
+	// failed is the step that failed last, by its number (Step.Event), or 0 if
+	// what failed last was no step. Kept while there is a Recorder, and to be
+	// asked right after a nonzero status, when it says what that came from. For
+	// a `source` it is the command in the file.
+	failed int64
+
+	// unwind is about an error on its way up; see cleanups.go.
+	unwind
+
 	// IO is where the statement running now reads and writes: its commands,
 	// fmt.Println, sh(), readLine, and the stderr of its captures. The
 	// runner sets it to the session's streams, so an embedded host never
@@ -202,8 +211,24 @@ type (
 	currentErr struct{ st *State }
 )
 
-func (w currentOut) Write(p []byte) (int, error) { return w.st.IO.Out.Write(p) }
-func (w currentErr) Write(p []byte) (int, error) { return w.st.IO.Err.Write(p) }
+func (w currentOut) Write(p []byte) (int, error) { return w.st.print(w.st.IO.Out, p) }
+func (w currentErr) Write(p []byte) (int, error) { return w.st.print(w.st.IO.Err, p) }
+
+// print writes p to out, if the Recorder has no objection.
+func (st *State) print(out io.Writer, p []byte) (int, error) {
+	if !st.mayPrint(out) {
+		return len(p), nil
+	}
+	return out.Write(p)
+}
+
+// TraceErr is Err for a Trace, whose lines are not the script's: they are not
+// what a Watcher is asked about in Print.
+func (st *State) TraceErr() io.Writer { return traceErr{st} }
+
+type traceErr struct{ st *State }
+
+func (w traceErr) Write(p []byte) (int, error) { return w.st.IO.Err.Write(p) }
 
 // Out and Err are the streams of IO, for Go code to keep.
 func (st *State) Out() io.Writer { return currentOut{st} }

@@ -87,7 +87,7 @@ var goEffects = index(map[effect][]string{
 	sleep: {"time.Sleep"},
 })
 
-// kind is what an event is. The first five are steps of the shell, and the
+// kind is what an event is. The first six are steps of the shell, and the
 // others are Go calls, and values that a command's words were made from.
 type kind string
 
@@ -107,6 +107,9 @@ const (
 	// kindShell is a builtin that changes the shell, or waits for its jobs. A
 	// resumed run is a new shell, so these run again.
 	kindShell kind = "shell"
+	// kindSource is `source`, which runs again as well. The commands in the file
+	// are events of their own, between its start and its end.
+	kindSource kind = "source"
 
 	kindObserve kind = "observe"
 	kindAct     kind = "act"
@@ -116,9 +119,10 @@ const (
 var builtinKinds = index(map[kind][]string{
 	kindQuick: {"echo", "printf", "test", "[", "true", "false", ":", "pwd",
 		"type", "history", "jobs", "command", "kill"},
-	kindShell: {"cd", "export", "unset", "exit", "alias", "unalias", "source", ".",
+	kindShell: {"cd", "export", "unset", "exit", "alias", "unalias",
 		"wait", "fg", "bg", "pushd", "popd", "dirs"},
-	kindExec: {"exec"},
+	kindSource: {"source", "."},
+	kindExec:   {"exec"},
 })
 
 // index turns a list by class into a lookup by name.

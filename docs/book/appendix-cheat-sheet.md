@@ -10,6 +10,8 @@
 | `grsh -x file.grsh` | print each command before it runs |
 | `grsh --journal file.grsh` | record what it does |
 | `grsh runs`, `grsh runs show` | the recorded runs, and what the last one did |
+| `grsh resume file.grsh` | go on with it after a failure, from the command that failed |
+| `grsh abandon file.grsh` | run its waiting `defer`s instead |
 | `grsh --explain file.grsh` | show which language each line is |
 | `grsh --debug file.grsh` | show errors in full |
 | `grsh tutor` | the interactive tutorial |

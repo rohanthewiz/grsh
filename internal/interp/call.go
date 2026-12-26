@@ -51,7 +51,7 @@ func (in *Interp) evalCapture(env *Env, call *ast.CallExpr) ([]Value, error) {
 	}
 	var cmdErr Value
 	if status != 0 {
-		cmdErr = serr.New("command failed", "status", strconv.Itoa(status), "loc", in.pos(call))
+		cmdErr = in.sh.FromCommand(serr.New("command failed", "status", strconv.Itoa(status), "loc", in.pos(call)))
 	}
 	return []Value{out, cmdErr}, nil
 }
@@ -83,12 +83,16 @@ type wordEval struct {
 }
 
 // Loc is the line of the command whose words these are, for the recorder.
-func (w *wordEval) Loc() shellexec.Loc {
-	p := w.in.fset.Position(w.node.Pos())
+func (w *wordEval) Loc() shellexec.Loc { return w.in.locOf(w.node) }
+
+func (in *Interp) locOf(n ast.Node) shellexec.Loc {
+	p := in.fset.Position(n.Pos())
 	return shellexec.Loc{File: p.Filename, Line: p.Line}
 }
 
-func (w *wordEval) EvalGoExpr(src string) ([]string, error) {
+func (w *wordEval) EvalGoExpr(src string) (fields []string, err error) {
+	done := w.in.sh.EnterExpr()
+	defer func() { done(err) }()
 	e, err := w.in.parseFragment(src, w.node)
 	if err != nil {
 		return nil, err
@@ -1012,14 +1016,18 @@ func (in *Interp) callReflect(call ast.Node, fn Value, args []Value, name string
 	// calls nest: sh("source f") runs a file, and its calls have places too.
 	if in.sh.Recorder != nil {
 		defer func(outer shellexec.Loc) { in.sh.At = outer }(in.sh.At)
-		p := in.fset.Position(call.Pos())
-		in.sh.At = shellexec.Loc{File: p.Filename, Line: p.Line}
+		in.sh.At = in.locOf(call)
 	}
 	outs := fv.Call(rargs)
 	in.lastSig = resultSig{rt: t} // see Interp.lastSig
 	vals = make([]Value, len(outs))
 	for i, o := range outs {
 		vals[i] = o.Interface()
+		// Ctrl+C is a request to stop and not a result. As one, it could be
+		// dropped: `e := sh("source f")` would go on to the next statement.
+		if vals[i] == shellexec.ErrInterrupted {
+			return nil, shellexec.ErrInterrupted
+		}
 	}
 	return vals, nil
 }

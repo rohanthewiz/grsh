@@ -30,10 +30,10 @@ func SetTrace(st *shellexec.State, on bool) {
 		st.Trace = nil
 		return
 	}
-	// Err is the stderr of the statement that is running, looked up at each
+	// It is the stderr of the statement that is running, looked up at each
 	// write. A traced `source lib.grsh 2> log` has its commands in the log
 	// with everything else the file says, as in bash.
-	st.Trace = NewTrace(st.Err())
+	st.Trace = NewTrace(st.TraceErr())
 }
 
 // Begin writes the step. In one Write, so that a background job's output does

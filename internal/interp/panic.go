@@ -59,13 +59,12 @@ func (e RuntimeError) Error() string { return "runtime error: " + e.msg }
 //   - ErrInterrupted is Ctrl+C. A deferred recover() that swallowed it
 //     would make a loop with a recovering helper impossible to stop.
 //   - ExitErr is `exit N`. It must reach the top with its status.
-func recoverable(err error) bool {
-	if errors.Is(err, shellexec.ErrInterrupted) {
-		return false
-	}
-	var ex shellexec.ExitErr
-	return !errors.As(err, &ex)
-}
+func recoverable(err error) bool { return !shellexec.Final(err) }
+
+// Panicked is the value that panic() was given, for a journal that looks for
+// the command an error came from. It is not called Unwrap on purpose. With that
+// name `panic(err)`, for the err of an sh("exit 3"), would count as an exit.
+func (p PanicErr) Panicked() any { return p.Val }
 
 // recoveredValue is what recover() hands the script for err: the value a
 // panic() was given, or a RuntimeError for any other interpreter error.
@@ -138,7 +137,11 @@ func (in *Interp) printBuiltin(env *Env, call *ast.CallExpr, ln bool) ([]Value, 
 	if ln {
 		b.WriteByte('\n')
 	}
-	_, _ = io.WriteString(in.sh.IO.Err, b.String())
+	if in.sh.Recorder != nil { // as in callReflect
+		defer func(outer shellexec.Loc) { in.sh.At = outer }(in.sh.At)
+		in.sh.At = in.locOf(call)
+	}
+	_, _ = io.WriteString(in.sh.Err(), b.String())
 	return nil, nil
 }
 

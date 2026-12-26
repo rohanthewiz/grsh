@@ -36,7 +36,9 @@ func runIn(t *testing.T, bin string, dir string, stdin string, args ...string) r
 	cmd.Dir = dir
 	var so, se bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &so, &se
-	cmd.Stdin = strings.NewReader(stdin)
+	if stdin != "" { // or /dev/null, where a pipe with nothing in it is a pipe
+		cmd.Stdin = strings.NewReader(stdin)
+	}
 	err := cmd.Run()
 	code := 0
 	if xe, ok := err.(*exec.ExitError); ok {

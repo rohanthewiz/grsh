@@ -1,0 +1,19 @@
+// A defer that recovers is not a cleanup, and one that declines is no help.
+func try(name string) {
+    defer func() {
+        if r := recover(); r != nil {
+            fmt.Println("recovered:", r)
+            echo "after {name}" >> log
+        }
+    }()
+    echo "trying {name}" >> log
+    _, err := $(cat {name})
+    if err != nil {
+        panic("no " + name)
+    }
+    echo "got {name}" >> log
+}
+echo x > there
+try("there")
+try("nothere")
+cat log

@@ -1,0 +1,24 @@
+// Files that are sourced: one with a function, one that is redirected and whose
+// output is deleted, one in a capture, and defers in all of them.
+cat > lib.grsh <<'LIB'
+echo in lib >> log
+fmt.Println("from lib")
+func hello(s string) string { return "hello " + s }
+cd .
+LIB
+cat > two.grsh <<'TWO'
+defer func() { appendFile("log", "two is over\n") }()
+echo in two
+ls two.grsh
+fmt.Println("said by two")
+echo two is done >> log
+TWO
+source lib.grsh
+echo {hello("a")}
+source two.grsh > out.txt
+cat out.txt
+rm out.txt
+source two.grsh > keep.txt
+x := $(source two.grsh)
+fmt.Println(len(x), hello(x))
+cat log keep.txt

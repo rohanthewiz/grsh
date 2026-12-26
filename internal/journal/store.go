@@ -20,11 +20,17 @@ import (
 //	~/.grsh_runs/                          0700
 //	  2026-1226-093105-release-k3f9/
 //	    lock           flock, held for as long as the run is going on
-//	    journal.db     bytdb: the tables run and events
-//	    script.grsh    the script as it was run
+//	    journal.db     bytdb: the tables run, events, held and superseded
+//	    script.grsh    the script as it was last run
 //	    sourced/       the files it sourced, 01-lib.grsh and so on
-//	    out/17         what event 17 recorded, when that is too big for a row
+//	    out/17         what event 17 recorded, when that is too big for a row.
+//	                   out/17.2 is that of the second attempt
 //	    whole          empty, and removed if the recording stops before the run
+//
+// A run is one script from its start to its end, in as many attempts as that
+// takes. Resuming one adds to its journal. The events from the resume point on
+// are going to happen again, so their rows move to superseded, and nothing is
+// deleted.
 //
 // whole is there because the usual reason to stop is a full disk, and then
 // journal.db cannot be told either. It would look like the journal of a crash,
@@ -53,12 +59,15 @@ const (
 	sourcedDir = "sourced"
 	outDir     = "out"
 
-	runTable    = "run"    // key and value, one row for each fact about the run
-	eventsTable = "events" // see eventColumns
+	runTable        = "run"        // key and value, one row for each fact about the run
+	eventsTable     = "events"     // see eventColumns
+	heldTable       = "held"       // see heldColumns
+	supersededTable = "superseded" // the attempt, and then as events
 
-	// format is the version of all this. A later grsh can tell from it what it
-	// cannot resume.
-	format = 1
+	// format is the version of all this, so that a grsh can tell what it cannot
+	// resume. 2 added what replaying needs: the last three event columns and
+	// two tables.
+	format = 2
 
 	// maxInline is the most that a row holds of a capture or a value. bytdb
 	// keeps its data in memory, so more than that goes to a file in out/.
@@ -91,6 +100,25 @@ var eventColumns = []bytdb.Column{
 	{Name: "status", Type: bytdb.TInt},
 	{Name: "out", Type: bytdb.TString},     // a capture's text, or encodeValues
 	{Name: "outfile", Type: bytdb.TString}, // where it is instead, if it is big
+
+	// said is how many things the script's Go code has printed since the last
+	// command. A resumed run says them no second time.
+	{Name: "said", Type: bytdb.TInt},
+	// until is for a `source`: the last event in the file. It is null for one
+	// that did not get to the end of its file, since the script ended in it.
+	{Name: "until", Type: bytdb.TInt},
+	// defer_reg is for a command of a deferred call: the number of the event
+	// that came next when the call was registered. null for the others.
+	{Name: "defer_reg", Type: bytdb.TInt},
+}
+
+// heldColumns is a row for each deferred call that has not run, in the order in
+// which they will: the last one registered comes first.
+var heldColumns = []bytdb.Column{
+	{Name: "n", Type: bytdb.TInt},
+	{Name: "file", Type: bytdb.TString},
+	{Name: "line", Type: bytdb.TInt},
+	{Name: "text", Type: bytdb.TString},
 }
 
 // Root is where the runs are, ~/.grsh_runs.
@@ -137,6 +165,11 @@ const idTime = "2006-0102-150405"
 // runID names a run so that the names sort by time and can be told apart:
 // 2026-1226-093105-release-k3f9.
 func runID(script string, now time.Time) string {
+	return fmt.Sprintf("%s-%s-%s", now.Format(idTime), idName(script), strings.ToLower(rand.Text()[:4]))
+}
+
+// idName is the part of the name that is the script's.
+func idName(script string) string {
 	name := strings.TrimSuffix(filepath.Base(script), filepath.Ext(script))
 	name = strings.Map(func(r rune) rune {
 		if r == '.' || r == '_' || r >= '0' && r <= '9' || r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' {
@@ -147,7 +180,7 @@ func runID(script string, now time.Time) string {
 	if len(name) > 40 {
 		name = name[:40]
 	}
-	return fmt.Sprintf("%s-%s-%s", now.Format(idTime), name, strings.ToLower(rand.Text()[:4]))
+	return name
 }
 
 // lockRun opens a run's lock file and takes the lock, how being LOCK_EX or
@@ -172,6 +205,17 @@ func lockRun(dir string, how int) (*os.File, error) {
 	return f, nil
 }
 
+// syncPolicy is for createDB, which says why, and openDB. A test may change it.
+var syncPolicy = btypedb.SyncEverySecond
+
+// These are variables for the same reason. Making a database and closing it always
+// wait for the disk, and that takes longer than all else in a test that has
+// thousands of runs.
+var (
+	newDB   = createDB
+	closeDB = (*bytdb.Engine).Close
+)
+
 // createDB makes the database of a new run.
 //
 // The sync policy is to fsync once a second. Measured on an M1, for a row:
@@ -188,7 +232,7 @@ func lockRun(dir string, how int) (*os.File, error) {
 // rows, those of the last second.
 func createDB(dir string) (*bytdb.Engine, error) {
 	path := filepath.Join(dir, dbFile)
-	db, err := bytdb.Open(path, btypedb.WithSyncPolicy(btypedb.SyncEverySecond))
+	db, err := bytdb.Open(path, btypedb.WithSyncPolicy(syncPolicy))
 	if err != nil {
 		return nil, serr.Wrap(err, "op", "create the journal")
 	}
@@ -202,32 +246,53 @@ func createDB(dir string) (*bytdb.Engine, error) {
 	if err == nil {
 		_, err = db.CreateTable(eventsTable, eventColumns, "seq")
 	}
+	if err == nil {
+		_, err = db.CreateTable(heldTable, heldColumns, "n")
+	}
+	if err == nil {
+		attempt := bytdb.Column{Name: "attempt", Type: bytdb.TInt}
+		_, err = db.CreateTable(supersededTable, append([]bytdb.Column{attempt}, eventColumns...), "attempt", "seq")
+	}
 	if err != nil {
-		db.Close()
+		_ = closeDB(db)
 		return nil, serr.Wrap(err, "op", "create the journal")
 	}
 	return db, nil
 }
 
-// saveSource keeps a copy of a file of the script: the script itself when n is
-// 0, and the n-th file it sourced after that.
-func saveSource(dir, path string, text []byte, n int) error {
-	name := scriptFile
-	if n > 0 {
-		if err := os.MkdirAll(filepath.Join(dir, sourcedDir), 0o700); err != nil {
-			return err
-		}
-		name = filepath.Join(sourcedDir, fmt.Sprintf("%02d-%s", n, filepath.Base(path)))
+// openDB opens the database of a run that is going to be resumed. The caller
+// has its lock.
+func openDB(dir string) (*bytdb.Engine, error) {
+	db, err := bytdb.Open(filepath.Join(dir, dbFile), btypedb.WithSyncPolicy(syncPolicy))
+	if err != nil {
+		return nil, serr.Wrap(err, "op", "open the journal")
 	}
-	return os.WriteFile(filepath.Join(dir, name), text, 0o600)
+	return db, nil
+}
+
+// saveSourced keeps a copy of a file that the script sources, next to the ones
+// there are, and returns its name in the run's directory.
+func saveSourced(dir, path string, text []byte) (string, error) {
+	if err := os.MkdirAll(filepath.Join(dir, sourcedDir), 0o700); err != nil {
+		return "", err
+	}
+	there, err := os.ReadDir(filepath.Join(dir, sourcedDir))
+	if err != nil {
+		return "", err
+	}
+	name := filepath.Join(sourcedDir, fmt.Sprintf("%02d-%s", len(there)+1, filepath.Base(path)))
+	return name, os.WriteFile(filepath.Join(dir, name), text, 0o600)
 }
 
 // saveOut puts what event seq recorded in a file, and returns its name in the
-// run's directory.
-func saveOut(dir string, seq int64, b []byte) (string, error) {
+// run's directory. The number is one that an earlier attempt may have used.
+func saveOut(dir string, seq, attempt int64, b []byte) (string, error) {
 	if err := os.MkdirAll(filepath.Join(dir, outDir), 0o700); err != nil {
 		return "", err
 	}
 	name := filepath.Join(outDir, strconv.FormatInt(seq, 10))
+	if attempt > 1 {
+		name += "." + strconv.FormatInt(attempt, 10)
+	}
 	return name, os.WriteFile(filepath.Join(dir, name), b, 0o600)
 }

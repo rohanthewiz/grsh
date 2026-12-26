@@ -81,7 +81,7 @@ func record(t *testing.T, src string, prepare func(*journal.Journal)) (out strin
 	}
 	var buf, warn bytes.Buffer
 	sess := runner.NewSession(runner.Options{Stdin: strings.NewReader("one\ntwo\n"), Stdout: &buf, Stderr: &buf, ScriptName: "s.grsh"})
-	j, serr := sess.StartJournal("s.grsh", nil, &warn)
+	j, serr := sess.StartJournal("s.grsh", nil, journal.Options{Warn: &warn})
 	if serr != nil {
 		t.Fatal(serr)
 	}
@@ -93,7 +93,7 @@ func record(t *testing.T, src string, prepare func(*journal.Journal)) (out strin
 	if xe, ok := errors.AsType[shellexec.ExitErr](err); ok {
 		status = xe.Code
 	}
-	passed = j.Finish(status, err)
+	passed = j.Finish(status, err).Passed
 	r, rerr := journal.ReadRun(filepath.Join(home, ".grsh_runs"), j.ID())
 	if rerr != nil {
 		t.Fatal(rerr)
@@ -126,7 +126,7 @@ func TestGoldenJournaled(t *testing.T) {
 			var out, warn bytes.Buffer
 			sess := runner.NewSession(runner.Options{Stdin: strings.NewReader(""), Stdout: &out, Stderr: &out,
 				ScriptName: script, ScriptArgs: args})
-			j, err := sess.StartJournal(script, args, &warn)
+			j, err := sess.StartJournal(script, args, journal.Options{Warn: &warn})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -403,7 +403,7 @@ func TestPrune(t *testing.T) {
 	defer bare("alive.grsh", 1).Close()
 	var first string
 	for i := range journal.KeepRuns + 1 { // all newer than the two
-		j, err := journal.Start(shellexec.NewState(), "done.grsh", nil, io.Discard)
+		j, err := journal.Start(shellexec.NewState(), "done.grsh", nil, journal.Options{Warn: io.Discard})
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -1,0 +1,19 @@
+// A defer that could recover and does not. The cleanups run then, and the
+// script ends by the error.
+defer func() {
+    echo outer >> log
+}()
+func try(name string) {
+    defer func() {
+        if name == "b" {
+            fmt.Println("recovered:", recover())
+        }
+        echo "left {name}" >> log
+    }()
+    echo "in {name}" >> log
+    panic("no " + name)
+}
+try("b")
+echo between >> log
+try("a")
+echo never >> log
