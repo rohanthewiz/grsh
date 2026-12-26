@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/rohanthewiz/grsh/internal/journal"
 	"github.com/rohanthewiz/grsh/internal/shellexec"
 	"github.com/rohanthewiz/grsh/internal/shellparse"
 	"github.com/rohanthewiz/serr"
@@ -114,5 +115,6 @@ func Make(st *shellexec.State) map[string]any {
 		"ok":       func() bool { return st.LastStatus == 0 },
 		"errexit":  func(on bool) { st.ErrExit = on },
 		"pipefail": func(on bool) { st.PipeFail = on },
+		"xtrace":   func(on bool) { journal.SetTrace(st, on) },
 	}
 }

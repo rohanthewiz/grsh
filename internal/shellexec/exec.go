@@ -174,30 +174,52 @@ func runPipeline(st *State, pl *shellparse.Pipeline, ev WordEvaluator, stdio Std
 }
 
 // runSimple runs a single (non-piped) command: builtin or external.
+//
+// It is in two halves, for the recorder between them (recorder.go). This one
+// works out what the command is and touches nothing: runResolved opens the
+// redirections and runs it.
 func runSimple(st *State, cmd *shellparse.Command, ev WordEvaluator, stdio Stdio) (int, error) {
-	argv, err := ExpandWords(st, cmd.Words, ev)
+	words, err := ExpandWords(st, cmd.Words, ev)
 	if err != nil {
 		return userErr(stdio, err)
 	}
-	sio, closers, err := applyRedirs(st, cmd.Redirs, ev, stdio)
+	redirs, err := resolveRedirs(st, cmd.Redirs, ev)
+	if err != nil {
+		return userErr(stdio, err)
+	}
+	if len(words) == 0 && len(redirs) == 0 {
+		return 0, nil // `$UNSET` on its own: no command, and nothing to record
+	}
+	assigns, rest := splitAssignPrefix(words)
+	argv := expandAlias(st, rest)
+	if !st.recording() {
+		return runResolved(st, assigns, argv, redirs, stdio)
+	}
+	step := &Step{Pipes: [][]Stage{{{Assigns: assigns, Argv: argv, redirs: redirs}}}}
+	return st.record(step, stdio, func() (int, error) {
+		return runResolved(st, assigns, argv, redirs, stdio)
+	})
+}
+
+// runResolved is the second half of runSimple. argv is after aliases.
+func runResolved(st *State, assigns, argv []string, redirs []resolvedRedir, stdio Stdio) (int, error) {
+	sio, closers, err := applyResolved(redirs, stdio)
 	defer closeAll(closers)
 	if err != nil {
 		return userErr(stdio, err)
 	}
 	if len(argv) == 0 {
-		return 0, nil // redirs only, e.g. `> file` truncates
+		if len(assigns) > 0 {
+			// Bare FOO=bar would create a shell variable namespace parallel to
+			// Go's — grsh's model is "variables are Go", so reject with the
+			// two supported spellings.
+			return userErr(stdio, serr.New("shell assignment is not supported",
+				"hint", `use FOO := "bar" (Go) or export FOO=bar (environment)`))
+		}
+		// Redirections only (`> file` truncates), or an alias for nothing.
+		// The second used to index argv[0] and fail as an internal error.
+		return 0, nil
 	}
-
-	assigns, argv := splitAssignPrefix(argv)
-	if len(argv) == 0 {
-		// Bare FOO=bar would create a shell variable namespace parallel to
-		// Go's — grsh's model is "variables are Go", so reject with the
-		// two supported spellings.
-		return userErr(stdio, serr.New("shell assignment is not supported",
-			"hint", `use FOO := "bar" (Go) or export FOO=bar (environment)`))
-	}
-
-	argv = expandAlias(st, argv)
 
 	force := false
 	if commandOption(argv) {
@@ -286,7 +308,10 @@ func runPipes(st *State, cmds []*shellparse.Command, ev WordEvaluator, stdio Std
 	argvs := make([][]string, n)
 	builtin := make([]bool, n)
 	names := make([]string, n)
-	statuses := make([]int, n)
+	// full and assigned are the stages as a recorder is shown them, before
+	// `command` is stripped from the argv that runs.
+	full := make([][]string, n)
+	assigned := make([][]string, n)
 
 	// Build all commands first so expansion errors abort before anything runs.
 	for i, cmd := range cmds {
@@ -299,6 +324,7 @@ func runPipes(st *State, cmds []*shellparse.Command, ev WordEvaluator, stdio Std
 		if len(argv) == 0 {
 			return userErr(stdio, serr.New("empty command in pipeline"))
 		}
+		full[i], assigned[i] = argv, assigns
 		switch {
 		case argv[0] == "command" && len(argv) > 1 && !commandOption(argv):
 			argv = argv[1:]
@@ -323,6 +349,45 @@ func runPipes(st *State, cmds []*shellparse.Command, ev WordEvaluator, stdio Std
 		}
 	}
 
+	// Targets and heredoc bodies are expanded here, with the words, and opened
+	// in runExpandedPipes: the recorder is asked in between.
+	redirs := make([][]resolvedRedir, n)
+	for i, cmd := range cmds {
+		var err error
+		if redirs[i], err = resolveRedirs(st, cmd.Redirs, ev); err != nil {
+			return userErr(stdio, err)
+		}
+	}
+	p := &expandedPipes{execs: execs, argvs: argvs, builtin: builtin, names: names, redirs: redirs}
+	if !st.recording() {
+		return runExpandedPipes(st, p, stdio)
+	}
+	stages := make([]Stage, n)
+	for i := range stages {
+		stages[i] = Stage{Assigns: assigned[i], Argv: full[i], redirs: redirs[i]}
+	}
+	return st.record(&Step{Pipes: [][]Stage{stages}}, stdio, func() (int, error) {
+		return runExpandedPipes(st, p, stdio)
+	})
+}
+
+// expandedPipes is a pipeline that is ready to run, with nothing opened yet.
+// The slices are parallel, one entry for each stage.
+type expandedPipes struct {
+	execs   []*exec.Cmd // nil for a builtin stage
+	argvs   [][]string  // what a builtin stage runs
+	builtin []bool
+	names   []string
+	redirs  [][]resolvedRedir
+}
+
+// runExpandedPipes is the second half of runPipes: it opens the pipes and the
+// redirections, starts the stages and waits for them.
+func runExpandedPipes(st *State, p *expandedPipes, stdio Stdio) (int, error) {
+	n := len(p.execs)
+	execs, argvs, builtin, names := p.execs, p.argvs, p.builtin, p.names
+	statuses := make([]int, n)
+
 	wiring, err := wireStages(n, builtin, stdio)
 	if err != nil {
 		return 0, err
@@ -332,11 +397,11 @@ func runPipes(st *State, cmds []*shellparse.Command, ev WordEvaluator, stdio Std
 	// all applied before any stage runs, builtin or not, so a failed one
 	// leaves nothing half-started.
 	var allClosers []io.Closer
-	for i, cmd := range cmds {
-		if len(cmd.Redirs) == 0 {
+	for i := range execs {
+		if len(p.redirs[i]) == 0 {
 			continue
 		}
-		sio, closers, err := applyRedirs(st, cmd.Redirs, ev, wiring.sios[i])
+		sio, closers, err := applyResolved(p.redirs[i], wiring.sios[i])
 		allClosers = append(allClosers, closers...)
 		if err != nil {
 			wiring.abort()
@@ -349,7 +414,7 @@ func runPipes(st *State, cmds []*shellparse.Command, ev WordEvaluator, stdio Std
 
 	// Builtin stages run now, while nothing else does: recorded, then
 	// played into their stdio (pipe-bound output through a feeder).
-	for i := range cmds {
+	for i := range execs {
 		if !builtin[i] {
 			continue
 		}
@@ -545,15 +610,6 @@ func applyResolved(redirs []resolvedRedir, base Stdio) (Stdio, []io.Closer, erro
 		out.Err = v
 	}
 	return out, closers, nil
-}
-
-// applyRedirs resolves and applies in one step (the foreground path).
-func applyRedirs(st *State, redirs []shellparse.Redir, ev WordEvaluator, base Stdio) (Stdio, []io.Closer, error) {
-	resolved, err := resolveRedirs(st, redirs, ev)
-	if err != nil {
-		return base, nil, err
-	}
-	return applyResolved(resolved, base)
 }
 
 // splitAssignPrefix strips leading NAME=value words (per-command

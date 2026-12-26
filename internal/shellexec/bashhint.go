@@ -19,7 +19,7 @@ var bashHints = map[string]string{
 	"typeset":  `variables are Go: x := 1, or var x int`,
 	"readonly": `variables are Go; there is no read-only form`,
 	"function": `functions are Go: func name(args) { ... }`,
-	"set":      `set -e is errexit(true), set -o pipefail is pipefail(true); set -x is not supported yet`,
+	"set":      `set -e is errexit(true), set -o pipefail is pipefail(true); set -x is xtrace(true)`,
 	"shopt":    `grsh has no shell options beyond errexit(true) and pipefail(true)`,
 	"eval":     `there is no eval; sh("cmd args") runs a command line built at runtime`,
 	"trap":     `there is no trap; in Go code, defer runs on the way out of a function or the script`,

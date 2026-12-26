@@ -36,22 +36,13 @@ Earlier closures live in the session docs.
 
 ## Open
 
-N-032 and N-098 to N-101 build the journal: a script run that can be stopped,
-fixed and continued. The design, with the decisions the user settled, is
-`ai_docs/plans/journal-and-resume-plan.md`. Order: N-032 first, then N-098,
-N-099, N-100. N-101 needs only N-098.
-
-- **N-032** · raised `2026-0824-1627-round1-bugfixes-and-interactive-ux` · value medium
-  **[ux] `xtrace(true)` (= `set -x`), and `grsh -x`.** Now also phase 0 of the
-  journal. Each pipeline goes to stderr after expansion and before it runs,
-  quoted so it can be pasted back. Build it as the first `Recorder`, the
-  interface the journal will use: `runSimple` and `runPipes` resolve their
-  redirections, ask the recorder, and only then open anything
-  (`resolveRedirs` and `applyResolved` are separate already). `launchJob`
-  asks too. No recorder costs one nil check.
+N-098 to N-101 build the journal: a script run that can be stopped, fixed and
+continued. The design, with the decisions the user settled, is
+`ai_docs/plans/journal-and-resume-plan.md`. Order: N-098, N-099, N-100. N-101
+needs only N-098.
 
 - **N-098** · raised `2026-1226-0018-journal-and-resume-design` · value medium
-  **[rel] `grsh --journal script` records a run.** Phase 1, needs N-032.
+  **[rel] `grsh --journal script` records a run.** Phase 1.
   `internal/journal`: one bytdb file per run under `~/.grsh_runs`, a `flock`
   (bytdb does no locking), an effect class for every registry function and
   builtin, applied where they are looked up, and `grsh runs`, `runs show`,
@@ -63,7 +54,7 @@ N-099, N-100. N-101 needs only N-098.
 
 - **N-099** · raised `2026-1226-0018-journal-and-resume-design` · value medium
   **[rel] `grsh resume` and `grsh abandon`, where the point is certain.**
-  Phase 2a, needs N-097 and N-098. Replay from the journal, with fingerprints,
+  Phase 2a, needs N-098. Replay from the journal, with fingerprints,
   and hold the cleanups of open frames at a final failure (`popFrame`), so
   that a temp directory is still there. Covers errexit, Go errors and Ctrl+C;
   anything else is refused with the reason. `--no-hold` runs the cleanups and
@@ -195,6 +186,17 @@ Wanted, but not next.
 ## Closed
 
 Newest first. Earlier closures live in the session docs.
+
+- **N-032** · raised `2026-0824-1627-round1-bugfixes-and-interactive-ux` · closed 2026-12-26, `2026-1226-0036-n097-n032-n098-exit-xtrace-journal`
+  **`xtrace(true)` and `grsh -x`.** Each pipeline or job is a line on stderr,
+  after expansion and before it runs, quoted so that it pastes back. It is the
+  first `Recorder` (shellexec/recorder.go): `runSimple`, `runPipes` and
+  `launchJob` resolve their redirections, ask, and only then open anything.
+  With no recorder the cost is unchanged. Checked by TestGoldenTraced (all 56
+  scripts), TestStepReadsBack (3000 random steps read back by the parser),
+  TestTracePastesBack, and TestSkippedStepTouchesNothing, which the journal's
+  replay will rest on. Fixed on the way: `alias x=''` and then `x` was an
+  internal error.
 
 - **N-097** · raised `2026-1226-0018-journal-and-resume-design` · closed 2026-12-26, `2026-1226-0036-n097-n032-n098-exit-xtrace-journal`
   **`exit` in a function called from a command word exits.** `userErr` lets

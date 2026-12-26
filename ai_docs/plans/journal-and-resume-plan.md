@@ -307,13 +307,18 @@ then, so `time.Now()` in a hot loop costs no extra writes.
 ```
 
 ```go
-// Recorder sees every pipeline after expansion and before anything is opened
-// or started. A nil Recorder costs one comparison per pipeline.
+// Recorder sees every step after expansion and before anything is opened or
+// started. A Step is a foreground pipeline, or a whole background job.
 type Recorder interface {
-    Begin(Pipeline) (Verdict, error) // Run, Skip (with status and output), or stop
-    End(id int64, status int, captured []byte)
+    Begin(*Step) (Verdict, error) // run, skip (with status and output), or stop
+    End(step *Step, status int)   // from the job's goroutine, for a job
 }
 ```
+
+*As built (N-032, `shellexec/recorder.go`):* the session has two of them. The
+`Recorder` decides whether a step runs, and the `Trace` is shown the ones that
+do, so `xtrace(true)` works inside a journaled run. With neither, a pipeline
+costs what it did before (measured on `[ a = a ]`: 500 ns, 29 allocations).
 
 `xtrace`, `--plan`, recording and replay are four implementations of this one
 interface. That is why `xtrace` is phase 0: it proves the hook is in the right

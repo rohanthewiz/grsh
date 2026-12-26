@@ -104,6 +104,16 @@ type State struct {
 	// went to the terminal, past both (N-087).
 	IO Stdio
 
+	// Recorder and Trace see every pipeline and job after expansion and before
+	// it runs; see recorder.go. nil, the usual case, is off.
+	//
+	// They are two fields and not a list because they are not alike. The
+	// Recorder decides whether a step runs, and there can be only one that
+	// does. The Trace is told about what is going to run, and xtrace(true) can
+	// put it there at any time, in a run that is being recorded as in any other.
+	Recorder Recorder
+	Trace    Recorder
+
 	// Jobs tracks background (&) jobs for this session.
 	Jobs *JobTable
 

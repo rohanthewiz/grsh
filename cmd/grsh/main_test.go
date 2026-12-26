@@ -99,6 +99,22 @@ func TestCLI(t *testing.T) {
 		}
 	})
 
+	// grsh -x is xtrace(true) before the first line, whichever way the
+	// script comes in, and the script can turn it off again.
+	t.Run("dash x traces", func(t *testing.T) {
+		const src = "f := \"a b\"\necho {f}\nxtrace(false)\necho quiet\n"
+		p := writeScript(t, dir, "x.grsh", src)
+		for name, r := range map[string]result{
+			"script": run(t, bin, dir, "-x", p),
+			"-c":     run(t, bin, dir, "-x", "-c", src),
+			"stdin":  runIn(t, bin, dir, src, "-x"),
+		} {
+			if r.stdout != "a b\nquiet\n" || r.stderr != "+ echo 'a b'\n" || r.code != 0 {
+				t.Errorf("%s: got %+v", name, r)
+			}
+		}
+	})
+
 	t.Run("version", func(t *testing.T) {
 		r := run(t, bin, dir, "-version")
 		if !strings.HasPrefix(r.stdout, "grsh ") {

@@ -243,6 +243,35 @@ function *call*, and they are what makes it one.
 In bash this would be a `trap`. Outside any function, `defer` waits for the
 end of the script.
 
+## Watching a script run
+
+When a script does something you didn't expect, it helps to see the commands
+it really runs. `xtrace(true)` prints each one just before it starts.
+
+```grsh
+xtrace(true)
+
+dir := "old notes"
+mkdir -p {dir}
+for _, name := range []string{"a", "b"} {
+    echo "note {name}" > "{dir}/{name}.txt"
+}
+cat {dir}/a.txt | tr a-z A-Z
+xtrace(false)
+rm -r {dir}
+```
+```text
++ mkdir -p 'old notes'
++ echo 'note a' > 'old notes/a.txt'
++ echo 'note b' > 'old notes/b.txt'
++ cat 'old notes/a.txt' | tr a-z A-Z
+NOTE A
+```
+
+The variables are filled in, and the quotes are where a shell needs them, so
+you can copy a line to the prompt and try it there. To watch a whole script
+without editing it, run it with `grsh -x`. In bash this is `set -x`.
+
 ## Two kinds of mistake
 
 Some mistakes can be seen without running anything: a missing bracket, or a

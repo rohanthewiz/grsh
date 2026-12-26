@@ -33,6 +33,7 @@ func main() {
 		flagDebug   = flag.Bool("debug", false, "verbose error output")
 		flagExplain = flag.Bool("explain", false, "print each line's shell/Go classification and the rule that decided it (interactively: show it in the hint line)")
 		flagNoRC    = flag.Bool("norc", false, "skip ~/.grshrc at interactive startup")
+		flagXTrace  = flag.Bool("x", false, "print each command on stderr before it runs, like xtrace(true)")
 	)
 	flag.Usage = func() {
 		fmt.Fprintf(os.Stderr, "usage: grsh [flags] script.grsh [args...]\n   or: grsh -c \"commands\"\n   or: grsh                (interactive; reads stdin when piped)\n   or: grsh tutor [chapter] (interactive tutorial)\n\nFlags:\n")
@@ -66,14 +67,14 @@ func main() {
 	var sess *runner.Session
 	switch {
 	case *flagC != "":
-		sess = runner.NewSession(runner.Options{ScriptName: "grsh", ScriptArgs: flag.Args(), Explain: explain})
+		sess = runner.NewSession(runner.Options{ScriptName: "grsh", ScriptArgs: flag.Args(), Explain: explain, XTrace: *flagXTrace})
 		err = sess.Eval(*flagC)
 	case flag.NArg() > 0:
 		script := flag.Arg(0)
-		sess = runner.NewSession(runner.Options{ScriptName: script, ScriptArgs: flag.Args()[1:], Explain: explain})
+		sess = runner.NewSession(runner.Options{ScriptName: script, ScriptArgs: flag.Args()[1:], Explain: explain, XTrace: *flagXTrace})
 		err = sess.RunFile(script)
 	case term.IsTerminal(int(os.Stdin.Fd())):
-		sess = runner.NewSession(runner.Options{ScriptName: "grsh", Explain: explain})
+		sess = runner.NewSession(runner.Options{ScriptName: "grsh", Explain: explain, XTrace: *flagXTrace})
 		os.Exit(repl.Run(sess, version, *flagNoRC))
 	default:
 		// Piped stdin: run it as a script (echo "ls" | grsh).
@@ -82,7 +83,7 @@ func main() {
 			fmt.Fprintf(os.Stderr, "grsh: %v\n", rerr)
 			os.Exit(2)
 		}
-		sess = runner.NewSession(runner.Options{ScriptName: "<stdin>", Explain: explain})
+		sess = runner.NewSession(runner.Options{ScriptName: "<stdin>", Explain: explain, XTrace: *flagXTrace})
 		err = sess.RunSource("<stdin>", string(src))
 	}
 

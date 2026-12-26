@@ -37,8 +37,6 @@ doesn't offer, there is often a command that does the job.
 ## Shell that isn't there
 
 - Process substitution, `<(...)`, and here-strings, `<<<`.
-- `set -x`, for watching a script run. Meanwhile, `--explain` and an `echo`
-  or two will have to do.
 - `${VAR:-default}` and its many relatives. This one is deliberate, and Go
   does the work (chapter 13).
 

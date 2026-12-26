@@ -22,6 +22,7 @@ You have met most of these.
 | `cd(dir)`, `pwd()` | change directory, or ask which one it is |
 | `ok()`, `status()` | how the last command did |
 | `errexit(true)`, `pipefail(true)` | be strict about failures |
+| `xtrace(true)` | print each command before it runs |
 | `sh(line)`, `capture(line)` | run a command line held in a string |
 | `iff(condition, a, b)` | choose between two values |
 

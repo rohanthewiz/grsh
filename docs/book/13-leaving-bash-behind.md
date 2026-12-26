@@ -74,12 +74,13 @@ real script.
 | `echo "oops" >&2` | `println("oops")`, or the same |
 | `set -e` | `errexit(true)` |
 | `set -o pipefail` | `pipefail(true)` |
+| `set -x` | `xtrace(true)`, or `grsh -x` |
 | `trap 'cleanup' EXIT` | `defer cleanup()` |
 | `read -p "name? " x` | `x := readLine("name? ")` |
 | `eval "$line"` | `sh(line)` |
 
-Some things have no translation, because they aren't there yet: `set -x`,
-`<<<`, and `<(...)`. For the last two, a pipe or a temporary file will do.
+Some things have no translation, because they aren't there yet: `<<<` and
+`<(...)`. A pipe or a temporary file will do for both.
 
 Most of the rest is unchanged. `test` and `[ ... ]` work as they always have,
 as do `&&`, `||`, redirection, heredocs, and every program on your system.

@@ -372,8 +372,10 @@ type preparedCmd struct {
 func launchJob(st *State, ao *shellparse.AndOr, ev WordEvaluator, stdio Stdio) (int, error) {
 	pipes := make([][]preparedCmd, 0, len(ao.Pipes))
 	var names []string
+	step := &Step{Ops: ao.Ops, Background: true}
 	for _, pl := range ao.Pipes {
 		prepared := make([]preparedCmd, 0, len(pl.Cmds))
+		stages := make([]Stage, 0, len(pl.Cmds))
 		for _, cmd := range pl.Cmds {
 			argv, err := ExpandWords(st, cmd.Words, ev)
 			if err != nil {
@@ -381,6 +383,7 @@ func launchJob(st *State, ao *shellparse.AndOr, ev WordEvaluator, stdio Stdio) (
 			}
 			assigns, argv := splitAssignPrefix(argv)
 			argv = expandAlias(st, argv)
+			full := argv // with the `command` that is stripped below
 			forced := false
 			if len(argv) > 1 && argv[0] == "command" && !commandOption(argv) {
 				argv, forced = argv[1:], true
@@ -420,20 +423,42 @@ func launchJob(st *State, ao *shellparse.AndOr, ev WordEvaluator, stdio Stdio) (
 			}
 			prepared = append(prepared, preparedCmd{argv: argv, env: env, redirs: redirs, rec: rec})
 			names = append(names, strings.Join(argv, " "))
+			stages = append(stages, Stage{Assigns: assigns, Argv: full, redirs: redirs})
 		}
 		pipes = append(pipes, prepared)
+		step.Pipes = append(step.Pipes, stages)
 	}
 
+	// The recorder is asked about the job as a whole, once, and here: the
+	// launch is the last thing that happens on a goroutine it may be asked on.
+	v, err := st.begin(step)
+	if err != nil {
+		return 1, err
+	}
 	job := st.Jobs.Add(strings.Join(names, " | ") + " &")
 	st.Jobs.markLast(job) // $! names this job from here on
+	if v.Skip {
+		// A job that is over already, so that `wait %1` finds one and gets the
+		// status. A job's output is never in a capture (runJob), so there is
+		// none to hand back.
+		st.Jobs.finish(job, v.Status)
+		return 0, nil
+	}
+	// The End is the job's to report, from its goroutine, and to the recorder
+	// that saw it begin.
+	var ended func(status int)
+	if rec := st.Recorder; rec != nil {
+		ended = func(status int) { rec.End(step, status) }
+	}
 	// PipeFail is captured at launch, like the rest of the expansion.
-	go runJob(st.Jobs, job, pipes, ao.Ops, stdio, st.PipeFail)
+	go runJob(st.Jobs, job, pipes, ao.Ops, stdio, st.PipeFail, ended)
 	return 0, nil
 }
 
 // runJob executes the prepared chain in the background: && / || logic on
-// local statuses only, final status recorded in the job table.
-func runJob(jt *JobTable, job *Job, pipes [][]preparedCmd, ops []shellparse.LogicOp, stdio Stdio, pipefail bool) {
+// local statuses only, final status recorded in the job table. ended, if not
+// nil, is told that status first.
+func runJob(jt *JobTable, job *Job, pipes [][]preparedCmd, ops []shellparse.LogicOp, stdio Stdio, pipefail bool, ended func(status int)) {
 	// Only real files (terminal, redirected file) are safe for concurrent
 	// writes; in capture/buffer contexts the job's output is discarded —
 	// use explicit redirection to keep it.
@@ -453,6 +478,11 @@ func runJob(jt *JobTable, job *Job, pipes [][]preparedCmd, ops []shellparse.Logi
 			}
 		}
 		status = runPreparedPipeline(jt, job, pl, stdio, pipefail)
+	}
+	// Before finish, which is what lets a `wait` return: when the script goes
+	// on, the job's end has been recorded.
+	if ended != nil {
+		ended(status)
 	}
 	jt.finish(job, status)
 }

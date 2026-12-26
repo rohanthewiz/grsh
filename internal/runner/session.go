@@ -23,6 +23,7 @@ import (
 	"github.com/rohanthewiz/grsh/internal/builtins"
 	"github.com/rohanthewiz/grsh/internal/classify"
 	"github.com/rohanthewiz/grsh/internal/interp"
+	"github.com/rohanthewiz/grsh/internal/journal"
 	"github.com/rohanthewiz/grsh/internal/shellexec"
 	"github.com/rohanthewiz/grsh/internal/stdlibreg"
 	"github.com/rohanthewiz/grsh/internal/transform"
@@ -37,6 +38,7 @@ type Options struct {
 	ScriptName string
 	ScriptArgs []string
 	Explain    io.Writer // when set, classification decisions are printed
+	XTrace     bool      // start with xtrace(true): print each command before it runs
 
 	// Embedded marks a session hosted inside another program (editor
 	// panel, bot): foreground pipelines run in their own process group
@@ -127,6 +129,9 @@ func NewSession(o Options) *Session {
 	// follows them too, rather than the process's — vital when the host owns
 	// the real terminal.
 	st.IO = stdio
+	if o.XTrace {
+		journal.SetTrace(st, true)
+	}
 
 	fns := builtins.Make(st)
 	cls := classify.New(stdlibreg.Names())

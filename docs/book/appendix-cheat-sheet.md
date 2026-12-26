@@ -7,6 +7,7 @@
 | `grsh` | the prompt |
 | `grsh file.grsh a b` | run a script with arguments |
 | `grsh -c '...'` | run one line |
+| `grsh -x file.grsh` | print each command before it runs |
 | `grsh --explain file.grsh` | show which language each line is |
 | `grsh --debug file.grsh` | show errors in full |
 | `grsh tutor` | the interactive tutorial |
@@ -95,6 +96,7 @@ no luck: 7 is odd
 | `x, err := f()` | hands you the error |
 | `_ = f()` | ignores it |
 | `errexit(true)`, `pipefail(true)` | make commands strict |
+| `xtrace(true)` | print each command before it runs |
 | `defer func() { … }()` | tidy up, whatever happens |
 | `exit 2` | leave, with a status |
 

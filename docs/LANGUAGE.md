@@ -738,6 +738,7 @@ Pre-declared in every script:
 | `status() int` / `ok() bool` | Last pipeline status |
 | `errexit(on bool)` | Toggle abort-on-failure (`set -e`) |
 | `pipefail(on bool)` | Pipeline status = rightmost nonzero (`set -o pipefail`) |
+| `xtrace(on bool)` | Print each command before it runs (`set -x`); see §7 |
 | `sh(cmdline) error` / `capture(cmdline) (string, error)` | Dynamic commands |
 
 ## 6. Registry packages
@@ -770,7 +771,26 @@ grsh -c "ls | wc -l"            # run a one-liner
 ./script.grsh                   # via shebang: #!/usr/bin/env grsh
 grsh                            # interactive REPL (stdin is a terminal)
 echo 'ls | wc -l' | grsh        # piped stdin runs as a script
+grsh -x script.grsh             # print each command before it runs
 ```
+
+### Watching a script run
+
+`xtrace(true)`, or `grsh -x`, prints every command on stderr just before it
+runs, with a `+` in front. `xtrace(false)` stops it.
+
+```
+f := "my file"
+wc -l {f} | tr -d ' ' > count.txt      # + wc -l 'my file' | tr -d ' ' > count.txt
+```
+
+The line shows what is about to run: variables, globs, `$(...)` and `{expr}`
+are filled in, and aliases replaced. It is quoted so that it can be pasted at a
+prompt and do the same. A whole pipeline is one line, and so is a background
+job. A command inside `$(...)` or a function called in a word comes before the
+command that needed it, and in `a && b` only what runs is shown. A heredoc is
+followed by its body. Go statements are not shown. Take care with a log of it:
+a password in a command's words is in the trace too.
 
 ### Interactive mode
 
@@ -938,6 +958,7 @@ the two is a grsh bug worth reporting with both outputs.
 | `$?` | `$?` in a shell word; `status()` / `ok()` from Go | one status, two spellings — each leg reads it its own way |
 | `set -e` | `errexit(true)` | explicit, greppable |
 | `set -o pipefail` | `pipefail(true)` | same |
+| `set -x` | `xtrace(true)`, or `grsh -x script.grsh`; a pipeline is one line, with its redirections | the line can be pasted back |
 | `` `cmd` `` backticks | rejected with hint (`` \` `` is a literal) | `$(...)` only |
 | `$((math))` | rejected with hint: `{1+2}` | a real language is right there |
 | `$'a\nb'` | rejected with hint: `{"a\nb"}` | Go string literals have the same escapes |
