@@ -42,6 +42,8 @@ var inProcess = map[string]func(args []string, stdio Stdio) (int, error){
 	"printf": builtinPrintf,
 	"test":   builtinTest,
 	"[":      builtinBracket,
+	// Not State.Getwd, as there is no State here. What sets State.Dir sees to
+	// this command as well (journal.Plan.Begin).
 	"pwd": func(_ []string, stdio Stdio) (int, error) {
 		dir, err := os.Getwd()
 		if err != nil {
@@ -179,14 +181,14 @@ func isDigitIn(c byte, base int) bool {
 // +N` (rotate the Nth entry to the top). It prints the stack afterwards,
 // as bash does.
 func builtinPushd(st *State, args []string, stdio Stdio) (int, error) {
-	here, _ := os.Getwd()
+	here, _ := st.Getwd()
 	switch {
 	case len(args) == 0:
 		if len(st.DirStack) == 0 {
 			return userErr(stdio, serr.New("pushd: no other directory"))
 		}
 		top := st.DirStack[len(st.DirStack)-1]
-		if code, _ := builtinCd([]string{top}, stdio); code != 0 {
+		if code, _ := builtinCd(st, []string{top}, stdio); code != 0 {
 			return code, nil
 		}
 		st.DirStack[len(st.DirStack)-1] = here
@@ -198,12 +200,12 @@ func builtinPushd(st *State, args []string, stdio Stdio) (int, error) {
 		}
 		// Rotate so entry n is first: full[n:] + full[:n].
 		rot := append(append([]string{}, full[n:]...), full[:n]...)
-		if code, _ := builtinCd([]string{rot[0]}, stdio); code != 0 {
+		if code, _ := builtinCd(st, []string{rot[0]}, stdio); code != 0 {
 			return code, nil
 		}
 		st.DirStack = reverse(rot[1:])
 	default:
-		if code, _ := builtinCd([]string{args[0]}, stdio); code != 0 {
+		if code, _ := builtinCd(st, []string{args[0]}, stdio); code != 0 {
 			return code, nil
 		}
 		st.DirStack = append(st.DirStack, here)
@@ -217,7 +219,7 @@ func builtinPopd(st *State, args []string, stdio Stdio) (int, error) {
 		return userErr(stdio, serr.New("popd: directory stack empty"))
 	}
 	top := st.DirStack[len(st.DirStack)-1]
-	if code, _ := builtinCd([]string{top}, stdio); code != 0 {
+	if code, _ := builtinCd(st, []string{top}, stdio); code != 0 {
 		return code, nil
 	}
 	st.DirStack = st.DirStack[:len(st.DirStack)-1]
@@ -227,7 +229,7 @@ func builtinPopd(st *State, args []string, stdio Stdio) (int, error) {
 // builtinDirs prints the stack, current directory first, $HOME as ~.
 // `dirs -c` clears it; `dirs -v` numbers it one per line.
 func builtinDirs(st *State, args []string, stdio Stdio) (int, error) {
-	here, _ := os.Getwd()
+	here, _ := st.Getwd()
 	verbose := false
 	for _, a := range args {
 		switch a {

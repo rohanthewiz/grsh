@@ -256,6 +256,47 @@ type Stage struct {
 	redirs []resolvedRedir
 }
 
+// Writes reports whether the step writes to a file, as far as its redirections
+// go. The names for the shell's own streams are not files, and nor is /dev/null.
+func (s *Step) Writes() bool {
+	for _, pl := range s.Pipes {
+		for _, stage := range pl {
+			if slices.ContainsFunc(stage.redirs, resolvedRedir.writes) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func (r resolvedRedir) writes() bool {
+	switch r.Op {
+	case shellparse.RedirOut, shellparse.RedirAppend, shellparse.RedirOutErr, shellparse.RedirOutErrApp:
+	default:
+		return false
+	}
+	switch r.path {
+	case os.DevNull, "/dev/stdout", "/dev/stderr", "/dev/tty":
+		return false
+	}
+	return !strings.HasPrefix(r.path, "/dev/fd/")
+}
+
+// OutputGone reports whether the output of a foreground step is redirected, so
+// that there is none for the $(...) that it is in.
+func (s *Step) OutputGone() bool {
+	last := s.Pipes[0][len(s.Pipes[0])-1]
+	return slices.ContainsFunc(last.redirs, func(r resolvedRedir) bool {
+		switch r.Op {
+		case shellparse.RedirOutErr, shellparse.RedirOutErrApp:
+			return true
+		case shellparse.RedirOut, shellparse.RedirAppend, shellparse.RedirDup:
+			return r.FD == 1
+		}
+		return false
+	})
+}
+
 // recording reports whether anybody is looking. It is all that a session with
 // neither pays: two nil checks for each pipeline.
 func (st *State) recording() bool { return st.Recorder != nil || st.Trace != nil }

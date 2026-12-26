@@ -492,6 +492,23 @@ command the world is no longer the one the script expects, so captures from
 there on are marked `(may differ)`. A plan is a good preview, not a promise,
 and the documentation must say that.
 
+*As built (N-101, `internal/journal/plan.go`):*
+
+- **It goes by the effect classes** of the journal. What a resume must not do
+  twice is what a plan must not do once. Builtins such as `echo` and `test` run,
+  unless they are redirected to a file.
+- **A capture that does not run gives its own text**, `$(mktemp -d)`, where the
+  first idea was nothing at all. `rm -rf '$(mktemp -d)/x'` can be read, and
+  `rm -rf /x` would be a lie. Without a terminal that is what every capture gives
+  that `--plan-run` does not name, so a plan needs no flags to be of use.
+- **`cd` into a directory that a skipped command makes** goes to an empty stand-in
+  (`State.Dir`). `git clone url app` and then `cd app` is too common to end a plan.
+  No capture runs in there.
+- **A line that does the same thing 1000 times ends the plan.** Scripts poll, and
+  what they wait for was never started.
+- **`exec` ends it**, and the deferred calls are not shown, as they would not run.
+- It works for `-c` and piped scripts as well, and not together with `--journal`.
+
 ## Limits
 
 - **"Done" means the command finished, not that its effect is still there.** A

@@ -243,6 +243,32 @@ function *call*, and they are what makes it one.
 In bash this would be a `trap`. Outside any function, `defer` waits for the
 end of the script.
 
+## Looking before you leap
+
+A script that moves or deletes files is worth a look before its first run.
+`grsh --plan` shows the commands without running them:
+
+```
+$ grsh --plan tidy.grsh
+  tidy.grsh:3   mkdir -p 'old notes'
+  tidy.grsh:4   mv a.txt 'old notes'
+  tidy.grsh:3   mkdir -p 'old notes'
+  tidy.grsh:4   mv b.txt 'old notes'
+  tidy.grsh:6   os.Remove("todo.md")
+All tidy.
+grsh: this is a preview. 5 steps were not done, and taken to succeed.
+```
+
+The loops and variables work as always, so you see the real file names. `echo`
+does no harm, and runs.
+
+Sometimes a script can't go on without a command's output, as in
+`branch := $(git branch --show-current)`. grsh asks you whether it may run that
+one.
+
+It's a preview, not a promise. grsh acts as if every command had worked, and a
+file that `tidy.grsh` would make isn't there when a later line looks for it.
+
 ## Watching a script run
 
 When a script does something you didn't expect, it helps to see the commands

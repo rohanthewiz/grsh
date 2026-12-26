@@ -99,17 +99,17 @@ func Make(st *shellexec.State) map[string]any {
 		"env":    os.Getenv,
 		"setenv": func(k, v string) { _ = os.Setenv(k, v) },
 		"cd": func(dir string) error {
-			prev, _ := os.Getwd()
-			if err := os.Chdir(dir); err != nil {
+			prev, _ := st.Getwd()
+			if err := st.Chdir(dir); err != nil {
 				return serr.Wrap(err, "op", "cd")
 			}
-			now, _ := os.Getwd()
+			now, _ := st.Getwd()
 			_ = os.Setenv("OLDPWD", prev)
 			_ = os.Setenv("PWD", now)
 			return nil
 		},
 		"pwd": func() string {
-			d, _ := os.Getwd()
+			d, _ := st.Getwd()
 			return d
 		},
 		"args":     func() []string { return st.ScriptArgs },

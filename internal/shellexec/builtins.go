@@ -42,7 +42,7 @@ func BuiltinNames() []string {
 func runBuiltin(st *State, name string, args []string, stdio Stdio) (int, error) {
 	switch name {
 	case "cd":
-		return builtinCd(args, stdio)
+		return builtinCd(st, args, stdio)
 	case "export":
 		return builtinExport(args, stdio)
 	case "unset":
@@ -306,7 +306,7 @@ func builtinKillJob(st *State, args []string, stdio Stdio) (int, error) {
 	return status, nil
 }
 
-func builtinCd(args []string, stdio Stdio) (int, error) {
+func builtinCd(st *State, args []string, stdio Stdio) (int, error) {
 	var dir string
 	switch {
 	case len(args) == 0:
@@ -324,12 +324,12 @@ func builtinCd(args []string, stdio Stdio) (int, error) {
 	default:
 		dir = args[0]
 	}
-	prev, _ := os.Getwd()
-	if err := os.Chdir(dir); err != nil {
+	prev, _ := st.Getwd()
+	if err := st.Chdir(dir); err != nil {
 		fmt.Fprintf(stdio.Err, "grsh: cd: %s: %s\n", dir, cdReason(err))
 		return 1, nil
 	}
-	now, _ := os.Getwd()
+	now, _ := st.Getwd()
 	_ = os.Setenv("OLDPWD", prev)
 	_ = os.Setenv("PWD", now)
 	return 0, nil

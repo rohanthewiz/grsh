@@ -774,12 +774,65 @@ grsh -c "ls | wc -l"            # run a one-liner
 ./script.grsh                   # via shebang: #!/usr/bin/env grsh
 grsh                            # interactive REPL (stdin is a terminal)
 echo 'ls | wc -l' | grsh        # piped stdin runs as a script
+grsh --plan script.grsh         # print what the script would do
 grsh -x script.grsh             # print each command before it runs
 grsh --journal script.grsh      # record what the script does
 grsh runs                       # the recorded runs
 grsh resume script.grsh         # go on with a recorded run that failed
 grsh abandon script.grsh        # run its deferred calls instead, and close it
 ```
+
+### Seeing what a script would do
+
+```
+$ grsh --plan --plan-run=git release.grsh
+  release.grsh:2   git describe --tags   # ran
+  release.grsh:3   mktemp -d   # not run, so its output is taken to be '$(mktemp -d)'
+last release: v1.3
+  release.grsh:8   git archive -o '$(mktemp -d)/app.tar' HEAD
+  release.grsh:9   git tag v1.4
+  release.grsh:11   writeFile("notes.txt", "fixes")
+  release.grsh:12   git push origin v1.4
+  release.grsh:5    rm -rf '$(mktemp -d)'
+grsh: this is a preview. 6 steps were not done, and taken to succeed.
+  To run what the script needs the output of: --plan-run=mktemp
+```
+
+`grsh --plan` runs the Go code of a script, and prints what would change
+something instead of doing it.
+
+| In the script | In a plan |
+|---|---|
+| a command, a job with `&`, `exec` | printed, and taken to succeed |
+| `writeFile`, `os.Remove` ... | printed, and there is no error |
+| `echo`, `test`, `[` ... | run, but printed if they write to a file |
+| `cd`, `export`, `alias`, `source` | done. The commands in a sourced file are part of the plan |
+| `fmt.Println`, `readFile`, `exists` ... | done |
+| `time.Sleep` | goes on at once |
+| a command in `$(...)` | run if you allow it |
+
+**`$(...)`.** The script needs the output to go on, but `$(docker run -d app)`
+does something. So grsh asks at the terminal, once for each program. Without a
+terminal it runs only what `--plan-run=git,date` names. That goes by name: with
+`git` in it, `$(git push)` runs too. It is only for commands in `$(...)`, and a
+`git push` on its own line is never run. If a command doesn't run, its text
+stands in for its output, as in `'$(mktemp -d)'` above.
+
+**A plan is a preview, not a promise.** After the first command that was not
+run, the script doesn't find what it would have found.
+
+- A command that runs after that is marked `(may differ)`. So may everything be
+  that the script reads by itself: `exists`, `test -f`, `*.txt`.
+- Every command is taken to succeed, so the plan shows what happens if nothing
+  goes wrong. `grep -q x f && echo found` prints `found`.
+- `cd` to a directory that a command would have made works, and `pwd` is right.
+  The script finds nothing in there.
+- `readFile` of a file that a command would have made fails, and that may be the
+  end of the script and the plan.
+- A loop that waits for something would never end. The plan stops when a line
+  has done the same thing 1000 times.
+
+The exit status is the script's, or 2 if the plan was stopped.
 
 ### Watching a script run
 

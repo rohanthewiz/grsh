@@ -132,6 +132,12 @@ type State struct {
 	// there is a Recorder.
 	At Loc
 
+	// Dir, when set, has the current directory instead of the operating system.
+	// It is for a script that must not notice that it is somewhere else
+	// (journal.Plan). Everything of the shell that asks where it is or goes
+	// elsewhere does so through Getwd and Chdir.
+	Dir Dir
+
 	// Jobs tracks background (&) jobs for this session.
 	Jobs *JobTable
 
@@ -241,6 +247,28 @@ func OSStdio() Stdio {
 
 // ExitErr is returned by the exit builtin; it propagates up to main.
 type ExitErr struct{ Code int }
+
+// Dir is where a session is, as far as the script can tell.
+type Dir interface {
+	Getwd() (string, error)
+	Chdir(dir string) error
+}
+
+// Getwd is os.Getwd for the script.
+func (st *State) Getwd() (string, error) {
+	if st.Dir != nil {
+		return st.Dir.Getwd()
+	}
+	return os.Getwd()
+}
+
+// Chdir is os.Chdir for the script.
+func (st *State) Chdir(dir string) error {
+	if st.Dir != nil {
+		return st.Dir.Chdir(dir)
+	}
+	return os.Chdir(dir)
+}
 
 func (e ExitErr) Error() string { return fmt.Sprintf("exit %d", e.Code) }
 

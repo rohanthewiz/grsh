@@ -4,6 +4,7 @@
 //	grsh script.grsh [args...]
 //	grsh -c "ls | wc -l"
 //	echo "ls" | grsh         run a script from stdin
+//	grsh --plan script.grsh  print what a script would do
 //	grsh --journal script.grsh   run a script and record what it does
 //	grsh runs                the recorded runs
 //	grsh resume script.grsh  go on with a run that failed
@@ -18,6 +19,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strings"
 
 	"github.com/rohanthewiz/grsh/internal/journal"
 	"github.com/rohanthewiz/grsh/internal/repl"
@@ -40,10 +42,12 @@ func main() {
 		flagNoRC    = flag.Bool("norc", false, "skip ~/.grshrc at interactive startup")
 		flagXTrace  = flag.Bool("x", false, "print each command on stderr before it runs, like xtrace(true)")
 		flagJournal = flag.Bool("journal", false, "record what the script does, so that grsh resume can go on with it if it fails")
+		flagPlan    = flag.Bool("plan", false, "print the commands of the script instead of running them. A preview: each is taken to succeed")
+		flagPlanRun = flag.String("plan-run", "", "with --plan: the `programs` that may run when the script needs their output, as in git,date")
 		flagNoHold  = flag.Bool("no-hold", false, "with --journal: run the deferred calls at a failure. The run cannot be resumed then")
 	)
 	flag.Usage = func() {
-		fmt.Fprintf(os.Stderr, "usage: grsh [flags] script.grsh [args...]\n   or: grsh -c \"commands\"\n   or: grsh                (interactive; reads stdin when piped)\n   or: grsh tutor [chapter] (interactive tutorial)\n   or: grsh runs           (what scripts run with --journal did)\n   or: grsh resume script.grsh (go on with a run that failed)\n   or: grsh abandon script.grsh (run its deferred calls instead)\n\nFlags:\n")
+		fmt.Fprintf(os.Stderr, "usage: grsh [flags] script.grsh [args...]\n   or: grsh -c \"commands\"\n   or: grsh                (interactive; reads stdin when piped)\n   or: grsh tutor [chapter] (interactive tutorial)\n   or: grsh --plan script.grsh (print what a script would do)\n   or: grsh runs           (what scripts run with --journal did)\n   or: grsh resume script.grsh (go on with a run that failed)\n   or: grsh abandon script.grsh (run its deferred calls instead)\n\nFlags:\n")
 		flag.PrintDefaults()
 	}
 	flag.Parse()
@@ -84,16 +88,40 @@ func main() {
 		os.Exit(2)
 	}
 
+	// Refused before anything runs. With one of these ignored, somebody who wants
+	// a preview would get the real thing, or a record of nothing.
+	switch interactive := *flagC == "" && flag.NArg() == 0 && term.IsTerminal(int(os.Stdin.Fd())); {
+	case *flagPlan && *flagJournal:
+		fmt.Fprintln(os.Stderr, "grsh: --plan does nothing that --journal could record. Use one of them")
+		os.Exit(2)
+	case *flagPlan && interactive:
+		fmt.Fprintln(os.Stderr, "grsh: --plan needs a script")
+		os.Exit(2)
+	case *flagPlanRun != "" && !*flagPlan:
+		fmt.Fprintln(os.Stderr, "grsh: --plan-run is for --plan")
+		os.Exit(2)
+	}
+
 	var err error
 	var sess *runner.Session
 	var jrnl *journal.Journal
+	var plan *journal.Plan
+	// newSession is for what is not the prompt.
+	newSession := func(name string, args []string) *runner.Session {
+		s := runner.NewSession(runner.Options{ScriptName: name, ScriptArgs: args, Explain: explain, XTrace: *flagXTrace})
+		if *flagPlan {
+			run := strings.FieldsFunc(*flagPlanRun, func(r rune) bool { return r == ',' || r == ' ' })
+			plan = s.StartPlan(journal.PlanOptions{Out: os.Stdout, Run: run, Ask: terminal()})
+		}
+		return s
+	}
 	switch {
 	case *flagC != "":
-		sess = runner.NewSession(runner.Options{ScriptName: "grsh", ScriptArgs: flag.Args(), Explain: explain, XTrace: *flagXTrace})
+		sess = newSession("grsh", flag.Args())
 		err = sess.Eval(*flagC)
 	case flag.NArg() > 0:
 		script := flag.Arg(0)
-		sess = runner.NewSession(runner.Options{ScriptName: script, ScriptArgs: flag.Args()[1:], Explain: explain, XTrace: *flagXTrace})
+		sess = newSession(script, flag.Args()[1:])
 		if *flagJournal {
 			// A script that is not there gets RunFile's error, and no run.
 			if _, serr := os.Stat(script); serr == nil {
@@ -118,10 +146,13 @@ func main() {
 			fmt.Fprintf(os.Stderr, "grsh: %v\n", rerr)
 			os.Exit(2)
 		}
-		sess = runner.NewSession(runner.Options{ScriptName: "<stdin>", Explain: explain, XTrace: *flagXTrace})
+		sess = newSession("<stdin>", nil)
 		err = sess.RunSource("<stdin>", string(src))
 	}
 
+	if plan != nil {
+		os.Exit(finishPlan(sess, plan, err, debug))
+	}
 	code := exitCode(sess, err, debug)
 	if jrnl == nil {
 		sess.SettleJobs()
@@ -150,6 +181,18 @@ func finish(sess *runner.Session, j *journal.Journal, code int, err error) int {
 	journal.Report(os.Stderr, j.ID(), end.Passed)
 	fmt.Fprint(os.Stderr, end.Note)
 	return end.Status
+}
+
+// finishPlan is finish for `grsh --plan`.
+func finishPlan(sess *runner.Session, plan *journal.Plan, err error, debug bool) int {
+	code := 0
+	if !errors.Is(err, shellexec.ErrInterrupted) { // that is the plan, which says why itself
+		code = exitCode(sess, err, debug)
+	}
+	sess.SettleJobs()
+	note, code := plan.Finish(code, err)
+	fmt.Fprint(os.Stderr, note)
+	return code
 }
 
 // exitCode is what grsh exits with after a script that ended by err. An error

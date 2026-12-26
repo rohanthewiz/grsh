@@ -107,3 +107,11 @@ func SetBoot(t *testing.T, id string) {
 	bootID = func() string { return id }
 	t.Cleanup(func() { bootID = was })
 }
+
+// StartsProgram reports whether a step has more in it than builtins.
+func StartsProgram(step *shellexec.Step) bool {
+	return step.Background || len(programs(step)) > 0
+}
+
+// State is the session's, to put a Trace in.
+func (p *Plan) State() *shellexec.State { return p.st }

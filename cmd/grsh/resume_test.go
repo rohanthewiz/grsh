@@ -167,35 +167,9 @@ echo {name} >> log
 			b, _ := os.ReadFile(filepath.Join(dir, "log"))
 			return string(b)
 		}
-		at := func(t *testing.T, dir, typed string, args ...string) (screen string, code int) {
+		at := func(t *testing.T, dir, typed string, args ...string) (string, int) {
 			t.Helper()
-			cmd := exec.Command(bin, args...)
-			cmd.Dir = dir
-			f, err := pty.Start(cmd)
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer f.Close()
-			late := time.AfterFunc(10*time.Second, func() {
-				t.Error("it did not come to an end")
-				_ = cmd.Process.Kill()
-			})
-			defer late.Stop()
-			// Typed when it asks. Before that there is nobody to get a Ctrl+C.
-			var b strings.Builder
-			for buf := make([]byte, 4096); ; {
-				n, err := f.Read(buf) // fails when the process is gone
-				b.Write(buf[:n])
-				if typed != "" && strings.Contains(b.String(), "[q]uit: ") {
-					_, _ = f.WriteString(typed)
-					typed = ""
-				}
-				if err != nil {
-					break
-				}
-			}
-			_ = cmd.Wait()
-			return strings.ReplaceAll(b.String(), "\r\n", "\n"), cmd.ProcessState.ExitCode()
+			return atTerminal(t, bin, dir, typed, args...)
 		}
 
 		dir := crashed(t)
@@ -290,4 +264,37 @@ echo {name} >> log
 			}
 		})
 	}
+}
+
+// atTerminal runs grsh with a terminal, and types when it asks. It returns what is
+// on the screen in the end, and the status.
+func atTerminal(t *testing.T, bin, dir, typed string, args ...string) (screen string, code int) {
+	t.Helper()
+	cmd := exec.Command(bin, args...)
+	cmd.Dir = dir
+	f, err := pty.Start(cmd)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	late := time.AfterFunc(10*time.Second, func() {
+		t.Error("it did not come to an end")
+		_ = cmd.Process.Kill()
+	})
+	defer late.Stop()
+	// Typed when it asks. Before that there is nobody to get a Ctrl+C.
+	var b strings.Builder
+	for buf := make([]byte, 4096); ; {
+		n, err := f.Read(buf) // fails when the process is gone
+		b.Write(buf[:n])
+		if typed != "" && strings.Contains(b.String(), "[q]uit: ") {
+			_, _ = f.WriteString(typed)
+			typed = ""
+		}
+		if err != nil {
+			break
+		}
+	}
+	_ = cmd.Wait()
+	return strings.ReplaceAll(b.String(), "\r\n", "\n"), cmd.ProcessState.ExitCode()
 }

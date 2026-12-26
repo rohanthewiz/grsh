@@ -36,18 +36,6 @@ Earlier closures live in the session docs.
 
 ## Open
 
-N-098 to N-101 build the journal: a script run that can be stopped, fixed and
-continued. The design, with the decisions the user settled, is
-`ai_docs/plans/journal-and-resume-plan.md`. Recording (N-098) and resuming
-(N-099, N-100) are built. N-101 is left.
-
-- **N-101** · raised `2026-1226-0018-journal-and-resume-design` · value medium
-  **[ux] `grsh --plan script` shows what a script would do.** Phase 3, needs
-  N-098 for the effect classes. The Go runs, statement commands and writes
-  are printed instead. A capture runs only if allowed, once per command name
-  or by `--plan-run=git,date`, and those after the first skipped command are
-  marked `(may differ)`.
-
 - **N-104** · raised `2026-1226-0215-n099-n100-n103-resume-abandon-last-job` · value high
   **[rel] The rest of `a && b &` is lost when the script ends.** The job's
   goroutine starts b when a is done, and by then grsh has gone. bash and zsh run
@@ -169,6 +157,18 @@ Wanted, but not next.
 ## Closed
 
 Newest first. Earlier closures live in the session docs.
+
+- **N-101** · raised `2026-1226-0018-journal-and-resume-design` · closed 2026-12-26, `2026-1226-0224-n101-plan`
+  **`grsh --plan script` shows what a script would do.** Commands and writes are
+  printed and taken to succeed, and the Go code runs. A capture runs if
+  `--plan-run=git,date` names it or the user says so, once for each program, and
+  is marked `(may differ)` after the first skipped command. One that does not run
+  gives its own text as its output. `cd` to a directory that is not there yet works
+  (`State.Dir`), and a waiting loop ends the plan. Checked by TestPlanDoesNothing
+  (no golden script starts a program or changes a file), TestPlan and
+  TestPlanAsks, and TestPlanFlag with a pty; 15 faults put in on purpose were
+  found. Of `ai_docs/plans/journal-and-resume-plan.md` only phase 4 is
+  left (N-102, in Roadmap).
 
 - **N-103** · raised `2026-1226-0215-n099-n100-n103-resume-abandon-last-job` · closed 2026-12-26, `2026-1226-0215-n099-n100-n103-resume-abandon-last-job`
   **A background job at the end of a script runs.** Before grsh exits or does an

@@ -7,6 +7,7 @@
 | `grsh` | the prompt |
 | `grsh file.grsh a b` | run a script with arguments |
 | `grsh -c '...'` | run one line |
+| `grsh --plan file.grsh` | print what it would do, and do nothing |
 | `grsh -x file.grsh` | print each command before it runs |
 | `grsh --journal file.grsh` | record what it does |
 | `grsh runs`, `grsh runs show` | the recorded runs, and what the last one did |

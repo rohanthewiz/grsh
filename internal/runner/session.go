@@ -189,6 +189,14 @@ func (s *Session) withJournal(j *journal.Journal, err error) (*journal.Journal, 
 	return j, nil
 }
 
+// StartPlan makes the session one that shows what a script would do (`grsh
+// --plan`). The caller ends it, with the Plan's Finish.
+func (s *Session) StartPlan(opt journal.PlanOptions) *journal.Plan {
+	p := journal.StartPlan(s.st, opt)
+	s.in.WrapBuiltins(s.fns, p.WrapGo) // as in withJournal
+	return p
+}
+
 // SetHistory gives the shell's `history` builtin the units to list. The
 // REPL owns the history store; a session without one (a script) lists
 // nothing.

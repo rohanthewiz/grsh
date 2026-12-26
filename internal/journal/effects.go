@@ -16,6 +16,8 @@ import "github.com/rohanthewiz/grsh/internal/shellexec"
 //	shell     call it                        its commands are recorded one by one
 //	sleep     do nothing                     the time has passed
 //
+// A plan (plan.go) goes by the same classes: it leaves out act and sleep.
+//
 // Every function has to be in here, by hand. There is no safe guess: taken for
 // pure, a function that deletes files deletes them twice, and taken for act, one
 // that sorts a slice leaves it unsorted. TestEveryFunctionHasAnEffect fails for
