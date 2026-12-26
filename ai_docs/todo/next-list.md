@@ -32,11 +32,70 @@ Earlier closures live in the session docs.
   performance, **[ux]** usability — so the list reads by concern as well
   as by ID.
 
-**Next ID: N-097**
+**Next ID: N-103**
 
 ## Open
 
-None.
+N-032 and N-097 to N-101 build the journal: a script run that can be stopped,
+fixed and continued. The design, with the decisions the user settled, is
+`ai_docs/plans/journal-and-resume-plan.md`. Order: N-097 and N-032 first, then
+N-098, N-099, N-100. N-101 needs only N-098.
+
+- **N-032** · raised `2026-0824-1627-round1-bugfixes-and-interactive-ux` · value medium
+  **[ux] `xtrace(true)` (= `set -x`), and `grsh -x`.** Now also phase 0 of the
+  journal. Each pipeline goes to stderr after expansion and before it runs,
+  quoted so it can be pasted back. Build it as the first `Recorder`, the
+  interface the journal will use: `runSimple` and `runPipes` resolve their
+  redirections, ask the recorder, and only then open anything
+  (`resolveRedirs` and `applyResolved` are separate already). `launchJob`
+  asks too. No recorder costs one nil check.
+
+- **N-097** · raised `2026-1226-0018-journal-and-resume-design` · value high
+  **[rel] `exit` in a function called from a command word does not exit.**
+  With `func f() string { exit 7 ... }`, `echo a{f()}b` prints
+  `grsh: exit 7 (in: {f()})` and the script goes on with status 1. Under
+  `errexit(true)` it stops, with status 1 and not 7. `userErr` (exec.go) lets
+  only `ErrInterrupted` through and turns every other error into a status;
+  `ExitErr` has to go through as well. Seen the same in a capture, in a
+  redirection target, in a pipeline and with `&`. The comment on
+  `recoverable` (panic.go) already promises it. Needed by N-099.
+
+- **N-098** · raised `2026-1226-0018-journal-and-resume-design` · value medium
+  **[rel] `grsh --journal script` records a run.** Phase 1, needs N-032.
+  `internal/journal`: one bytdb file per run under `~/.grsh_runs`, a `flock`
+  (bytdb does no locking), an effect class for every registry function and
+  builtin, applied where they are looked up, and `grsh runs`, `runs show`,
+  `runs rm`. At the end it lists commands that failed and were passed over.
+  Nothing can be resumed yet. Time `SyncEverySecond` before settling on it:
+  fsync on every row was 3.9 ms against 1 ms to start a process. Done when
+  the golden scripts behave the same with and without it, and a test fails
+  for a function with no effect class.
+
+- **N-099** · raised `2026-1226-0018-journal-and-resume-design` · value medium
+  **[rel] `grsh resume` and `grsh abandon`, where the point is certain.**
+  Phase 2a, needs N-097 and N-098. Replay from the journal, with fingerprints,
+  and hold the cleanups of open frames at a final failure (`popFrame`), so
+  that a temp directory is still there. Covers errexit, Go errors and Ctrl+C;
+  anything else is refused with the reason. `--no-hold` runs the cleanups and
+  closes the run. Replay and holding must ship together. Done when the crash
+  test passes for a command that fails, at every event of every golden
+  script, on both evaluators.
+
+- **N-100** · raised `2026-1226-0018-journal-and-resume-design` · value medium
+  **[rel] `grsh resume` where it has to ask.** Phase 2b, needs N-099. `exit N`,
+  a command in doubt after a crash, a job still running at the failure,
+  `--from LINE`, and the choices when the script no longer matches. With no
+  terminal, each question is a refusal that names the flag. Adds the check
+  that no cleanup registered before the resume point has already run after
+  it. Done when the crash test passes for `kill -9` before and after a
+  command's end row.
+
+- **N-101** · raised `2026-1226-0018-journal-and-resume-design` · value medium
+  **[ux] `grsh --plan script` shows what a script would do.** Phase 3, needs
+  N-098 for the effect classes. The Go runs, statement commands and writes
+  are printed instead. A capture runs only if allowed, once per command name
+  or by `--plan-run=git,date`, and those after the first skipped command are
+  marked `(may differ)`.
 
 ## Validate
 
@@ -48,9 +107,6 @@ None.
 ## Roadmap
 
 Wanted, but not next.
-
-- **N-032** · raised `2026-0824-1627-round1-bugfixes-and-interactive-ux` · value medium
-  `xtrace(true)` (= `set -x`).
 
 - **N-033** · raised `2026-0824-1627-round1-bugfixes-and-interactive-ux` · value medium
   Registry additions: a `net/http` client subset, `bufio.Scanner`,
@@ -103,6 +159,13 @@ Wanted, but not next.
   Each runs correctly at walker speed today. A loop inside a walked
   switch clause is still compiled (loopCode). Each kind mirrors its
   walker case and joins TestCompiledMatchesWalker's corpus.
+
+- **N-102** · raised `2026-1226-0018-journal-and-resume-design` · value low
+  **`bracket(up, down)`, a cleanup that must not wait.** Phase 4 of the
+  journal, needs N-099. A held `defer` suits a temp directory but not a lock
+  or a cordoned node. `down` runs at a failure even under `--journal`, and on
+  resume `up` runs again for real. See "What holding gets wrong" in
+  `ai_docs/plans/journal-and-resume-plan.md`.
 
 ## Non-goals
 
