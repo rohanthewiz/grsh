@@ -6,7 +6,9 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
 )
 
 // buildBinary compiles grsh once per test run.
@@ -215,4 +217,82 @@ func TestCLI(t *testing.T) {
 			t.Errorf("stderr = %q", r.stderr)
 		}
 	})
+}
+
+// TestJobAtTheEnd: a background job runs, also if grsh has nothing more to do when
+// it has launched it. Its processes are started by a goroutine, which os.Exit and
+// exec both put an end to.
+func TestJobAtTheEnd(t *testing.T) {
+	bin := buildBinary(t)
+	t.Setenv("HOME", t.TempDir()) // for the journal, and not for the build, which has a cache there
+	for _, tc := range []struct {
+		name, src string
+		args      []string
+	}{
+		{"last line", `command sh -c "echo x > y" &`, nil},
+		{"before exit", "command sh -c 'echo x > y' &\nexit 0", nil},
+		{"before a panic", "command sh -c 'echo x > y' &\npanic(1)", nil},
+		{"before exec", "command sh -c 'echo x > y' &\nexec true", nil},
+		{"builtin", "echo x > y &", nil},
+		{"every stage", "command echo x | command cat | command cat | command cat > y &", nil},
+		{"builtin into a pipe", "type ls | command cat > y &", nil},
+		{"several", "command true &\ncommand true &\ncommand sh -c 'echo x > y' &", nil},
+		{"recorded", `command sh -c "echo x > y" &`, []string{"--journal"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			writeScript(t, dir, "s.grsh", tc.src+"\n")
+			r := run(t, bin, dir, append(tc.args, "s.grsh")...)
+			if !comes(dir, "y") {
+				t.Errorf("the job did not run: %+v", r)
+			}
+			if strings.Contains(r.stderr, "not started") {
+				t.Errorf("stderr %q", r.stderr)
+			}
+		})
+	}
+
+	// It is held back until the resume is sure to go on, and that is when the
+	// script is over.
+	t.Run("resumed", func(t *testing.T) {
+		t.Parallel()
+		dir := t.TempDir()
+		// The stages take longer to start than the recording to close.
+		writeScript(t, dir, "s.grsh", "command sh -c 'test -e go || exec sleep 2; echo x' 2> /dev/null "+strings.Repeat("| command cat ", 40)+"> y &\n")
+		run(t, bin, dir, "--journal", "s.grsh")
+		writeScript(t, dir, "go", "")
+		if r := run(t, bin, dir, "resume", "s.grsh", "--from=end", "--in-doubt=rerun"); r.code != 0 || !comes(dir, "y") {
+			t.Errorf("the job did not run: %+v", r)
+		}
+	})
+
+	// Nobody is ever going to write to the fifo. That is said, once, and does not
+	// keep grsh for good.
+	t.Run("stuck", func(t *testing.T) {
+		t.Parallel()
+		dir := t.TempDir()
+		if err := syscall.Mkfifo(filepath.Join(dir, "fifo"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		writeScript(t, dir, "s.grsh", "command cat < fifo &\necho on\n")
+		begin := time.Now()
+		r := run(t, bin, dir, "--journal", "s.grsh")
+		if r.code != 0 || r.stdout != "on\n" || r.stderr != "grsh: not started, as it still waits to open a file: cat &\n" {
+			t.Errorf("%+v", r)
+		}
+		if took := time.Since(begin); took > 5*time.Second {
+			t.Errorf("it took %s", took)
+		}
+	})
+}
+
+// comes waits for a file with something in it.
+func comes(dir, name string) bool {
+	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
+		if fi, err := os.Stat(filepath.Join(dir, name)); err == nil && fi.Size() > 0 {
+			return true
+		}
+	}
+	return false
 }

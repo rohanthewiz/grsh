@@ -428,7 +428,7 @@ func runExpandedPipes(st *State, p *expandedPipes, stdio Stdio) (int, error) {
 			wiring.abort()
 			return userErr(stdio, err)
 		}
-		statuses[i] = rec.play(wiring.sios[i], wiring.pipeOut[i])
+		statuses[i] = rec.play(wiring.sios[i], wiring.pipeOut[i], &wiring.feeding)
 		wiring.pipeOut[i] = nil // its feeder owns it now
 	}
 	for i, c := range execs {

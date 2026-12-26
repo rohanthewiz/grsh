@@ -108,7 +108,9 @@ func main() {
 		err = sess.RunFile(script)
 	case term.IsTerminal(int(os.Stdin.Fd())):
 		sess = runner.NewSession(runner.Options{ScriptName: "grsh", Explain: explain, XTrace: *flagXTrace})
-		os.Exit(repl.Run(sess, version, *flagNoRC))
+		code := repl.Run(sess, version, *flagNoRC)
+		sess.SettleJobs()
+		os.Exit(code)
 	default:
 		// Piped stdin: run it as a script (echo "ls" | grsh).
 		src, rerr := io.ReadAll(os.Stdin)
@@ -121,13 +123,15 @@ func main() {
 	}
 
 	code := exitCode(sess, err, debug)
-	if jrnl != nil {
+	if jrnl == nil {
+		sess.SettleJobs()
+	} else {
 		// A syntax error is found before the first line runs, and leaves
 		// nothing to record. One in a sourced file comes later.
 		if _, ok := errors.AsType[runner.ParseError](err); ok && jrnl.Empty() {
 			jrnl.Discard()
 		} else {
-			code = finish(jrnl, code, err)
+			code = finish(sess, jrnl, code, err)
 		}
 	}
 	os.Exit(code)
@@ -135,8 +139,14 @@ func main() {
 
 // finish closes a recorded run and says what there is to say about it. It
 // returns the exit status.
-func finish(j *journal.Journal, code int, err error) int {
+//
+// The jobs are settled on both sides of it. Before, so that a job which is over
+// at once has its end in the record. After, for a job that a resume held back
+// until it was sure to go on, which for one on the last line is in Finish.
+func finish(sess *runner.Session, j *journal.Journal, code int, err error) int {
+	sess.SettleJobs()
 	end := j.Finish(code, err)
+	sess.SettleJobs()
 	journal.Report(os.Stderr, j.ID(), end.Passed)
 	fmt.Fprint(os.Stderr, end.Note)
 	return end.Status

@@ -87,9 +87,9 @@ func resumeCommand(verb string, args []string, xtrace, debug bool) int {
 	if opt.Abandon {
 		// How the script ends is no news: it has failed before, in the same
 		// way. What counts is how the cleanups went.
-		return finish(j, 0, err)
+		return finish(sess, j, 0, err)
 	}
-	return finish(j, exitCode(sess, err, debug), err)
+	return finish(sess, j, exitCode(sess, err, debug), err)
 }
 
 // terminal returns the function that asks a question at the terminal, for

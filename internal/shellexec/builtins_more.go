@@ -410,6 +410,8 @@ func builtinExec(st *State, args []string, stdio Stdio) (int, error) {
 	if err != nil {
 		return externalStatus(stdio, args[0], err)
 	}
+	// The goroutines that start the jobs do not survive it.
+	st.SettleJobs(stdio.Err)
 	// Exec does not return on success. On failure the shell carries on,
 	// which is bash's behaviour for a non-interactive shell with execfail.
 	err = syscall.Exec(path, args, os.Environ())

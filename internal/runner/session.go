@@ -322,6 +322,10 @@ func (s *Session) Kill() bool {
 	return running || signaled
 }
 
+// SettleJobs sees to it that the background jobs are started. A process that ends
+// by os.Exit calls it first, or the job on a script's last line never runs.
+func (s *Session) SettleJobs() { s.st.SettleJobs(os.Stderr) }
+
 // KillJobs ends the session's background jobs with SIGKILL, returning
 // how many it signalled. A host that is discarding a session calls it
 // first: each job has its own process group, so nothing that ends the

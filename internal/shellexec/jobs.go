@@ -15,9 +15,11 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
+	"time"
 
 	"github.com/rohanthewiz/grsh/internal/shellparse"
 	"github.com/rohanthewiz/serr"
@@ -43,9 +45,17 @@ type Job struct {
 	pgid      int
 	pgidSet   chan struct{}
 	readyOnce sync.Once
-	state     JobState
-	status    int
-	notified  bool
+	// away closes when the job's first pipeline can do without this process:
+	// every stage of it is started and has been fed, or the job is over.
+	// pgidSet is too early for that, with a stage or more still to come.
+	away     chan struct{}
+	awayOnce sync.Once
+	// held is the recorder's Verdict.After, nil for a job that starts at once.
+	held     <-chan struct{}
+	lost     bool // Settle has given up on it
+	state    JobState
+	status   int
+	notified bool
 
 	// Adopted jobs (a foreground pipeline suspended with ^Z). Background
 	// (&) jobs are owned by their launch goroutine; adopted jobs are
@@ -117,7 +127,7 @@ func (t *JobTable) Add(cmdline string) *Job {
 			id = j.ID + 1
 		}
 	}
-	j := &Job{ID: id, Cmdline: cmdline, Done: make(chan struct{}), pgidSet: make(chan struct{})}
+	j := &Job{ID: id, Cmdline: cmdline, Done: make(chan struct{}), pgidSet: make(chan struct{}), away: make(chan struct{})}
 	t.jobs = append(t.jobs, j)
 	return j
 }
@@ -142,7 +152,78 @@ func (t *JobTable) finish(j *Job, status int) {
 	j.status = status
 	t.mu.Unlock()
 	j.readyOnce.Do(func() { close(j.pgidSet) })
+	j.setAway()
 	close(j.Done)
+}
+
+func (j *Job) setAway() { j.awayOnce.Do(func() { close(j.away) }) }
+
+// settleWait is how long Settle waits. A job is on its way in milliseconds, also
+// on a busy machine. The one thing that takes longer is opening a fifo that has
+// nobody at its other end, and that can take forever.
+const settleWait = time.Second
+
+// Settle waits until every job can go on without this process, which is about to
+// end or to become another one. It returns the command lines of those that were
+// not started in time, for a message.
+//
+//	launchJob ──▶ goroutine: open redirects, start stages, feed ──▶ away
+//	    │                       ▲
+//	    ▼                       └ the process ending here loses the job
+//	next line ... end of script ──▶ Settle
+//
+// The wait is here and not in launchJob because of the fifo:
+//
+//	cat < fifo > out &
+//	echo hi > fifo
+//
+// The job is stuck in opening its end until the script has got to its next line.
+//
+// Only the first pipeline of `a && b &` is waited for. The rest is lost if a is
+// not done by then, since b is for the job's goroutine to start (N-104).
+//
+// A job that the recorder holds back is passed over: it is not certain that it
+// may ever start. So is one that an earlier Settle has given up on.
+func (t *JobTable) Settle() (lost []string) {
+	t.mu.Lock()
+	jobs := slices.Clone(t.jobs)
+	t.mu.Unlock()
+	late := time.After(settleWait) // for all of them together
+	var timedOut bool
+	for _, j := range jobs {
+		if j.lost {
+			continue
+		}
+		if j.held != nil {
+			select {
+			case <-j.held:
+			default:
+				continue
+			}
+		}
+		if !timedOut {
+			select {
+			case <-j.away:
+				continue
+			case <-late:
+				timedOut = true
+			}
+		}
+		select {
+		case <-j.away:
+		default:
+			j.lost = true
+			lost = append(lost, j.Cmdline)
+		}
+	}
+	return lost
+}
+
+// SettleJobs is Settle, and says on w what has been lost.
+func (st *State) SettleJobs(w io.Writer) {
+	for _, line := range st.Jobs.Settle() {
+		fmt.Fprintf(w, "grsh: not started, as it still waits to open a file: %s\n", line)
+	}
 }
 
 // Wait blocks until the job completes and returns its status.
@@ -279,6 +360,7 @@ func (t *JobTable) AdoptStopped(cmdline string, pgid int, pids []int, order map[
 	j.stopNotified = true
 	t.mu.Unlock()
 	j.readyOnce.Do(func() { close(j.pgidSet) })
+	j.setAway() // it was a foreground pipeline, so all of it is running
 	return j
 }
 
@@ -444,6 +526,7 @@ func launchJob(st *State, ao *shellparse.AndOr, ev WordEvaluator, stdio Stdio) (
 		st.Jobs.finish(job, v.Status)
 		return 0, nil
 	}
+	job.held = v.After
 	// The End is the job's to report, from its goroutine, and to the recorder
 	// that saw it begin.
 	var ended func(status int)
@@ -547,7 +630,7 @@ func runPreparedPipeline(jt *JobTable, job *Job, cmds []preparedCmd, stdio Stdio
 	// foreground group here, so the write is never a background one.
 	for i, pc := range cmds {
 		if pc.rec != nil {
-			statuses[i] = pc.rec.play(wiring.sios[i], wiring.pipeOut[i])
+			statuses[i] = pc.rec.play(wiring.sios[i], wiring.pipeOut[i], &wiring.feeding)
 			wiring.pipeOut[i] = nil // its feeder owns it now
 		}
 	}
@@ -572,6 +655,10 @@ func runPreparedPipeline(jt *JobTable, job *Job, cmds []preparedCmd, stdio Stdio
 		}
 	}
 	closeAll(parentFiles)
+	go func() {
+		wiring.feeding.Wait()
+		job.setAway()
+	}()
 
 	for i, c := range execs {
 		if !started[i] {

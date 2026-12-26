@@ -70,6 +70,7 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/rohanthewiz/serr"
 )
@@ -183,7 +184,11 @@ func recordStage(st *State, argv []string) (*recording, error) {
 // and now, before any process starts: while the shell still has the
 // terminal, so a write to it can never be a background write that
 // SIGTTOU would stop the shell for.
-func (rec *recording) play(sio Stdio, pipeW *os.File) int {
+//
+// feeding has the feeder until it is through. A foreground pipeline has no use
+// for that, as it ends when its processes do. A shell that is about to leave a
+// job behind does (JobTable.Settle).
+func (rec *recording) play(sio Stdio, pipeW *os.File, feeding *sync.WaitGroup) int {
 	status := rec.status
 	var feed []byte
 	for _, c := range rec.chunks {
@@ -205,7 +210,7 @@ func (rec *recording) play(sio Stdio, pipeW *os.File) int {
 		}
 	}
 	if pipeW != nil {
-		go feedPipe(pipeW, feed)
+		feeding.Go(func() { feedPipe(pipeW, feed) })
 	}
 	return status
 }
@@ -233,6 +238,8 @@ type stageWiring struct {
 	// processes start: every read end, and the write ends of external
 	// stages. Closing them is what makes EOF and EPIPE happen.
 	parentFiles []io.Closer
+	// feeding counts the feeders that are not through yet.
+	feeding sync.WaitGroup
 }
 
 // wireStages builds the pipes for n stages; builtin[i] marks the stages

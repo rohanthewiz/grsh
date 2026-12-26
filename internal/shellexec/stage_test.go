@@ -286,12 +286,12 @@ func TestRecordingKeepsWriteOrder(t *testing.T) {
 		t.Errorf("consecutive writes to one fd should share a chunk: %d chunks", len(rec.chunks))
 	}
 	var both strings.Builder
-	rec.play(Stdio{Out: &both, Err: &both}, nil)
+	rec.play(Stdio{Out: &both, Err: &both}, nil, nil)
 	if both.String() != "abEc" {
 		t.Errorf("played %q, want abEc", both.String())
 	}
 	var o, e strings.Builder
-	rec.play(Stdio{Out: &o, Err: &e}, nil)
+	rec.play(Stdio{Out: &o, Err: &e}, nil, nil)
 	if o.String() != "abc" || e.String() != "E" {
 		t.Errorf("split play: out %q err %q", o.String(), e.String())
 	}

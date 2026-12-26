@@ -32,7 +32,7 @@ Earlier closures live in the session docs.
   performance, **[ux]** usability — so the list reads by concern as well
   as by ID.
 
-**Next ID: N-104**
+**Next ID: N-105**
 
 ## Open
 
@@ -48,13 +48,18 @@ continued. The design, with the decisions the user settled, is
   or by `--plan-run=git,date`, and those after the first skipped command are
   marked `(may differ)`.
 
-- **N-103** · raised `2026-1226-0150-n099-n100-n101-resume-abandon-plan` · value high
-  **[rel] A background job at the end of a script never runs.** `launchJob`
-  starts a goroutine and returns, and if no program runs in the foreground after
-  that, grsh is gone before the goroutine has started the job's first process.
-  `command sh -c "echo x >> y" &` as the last line: 0 of 40 runs wrote the file,
-  and bash 40 of 40. The same with only builtins after it. Nothing is said. Older
-  than the journal; found while testing it.
+- **N-104** · raised `2026-1226-0213-n099-n100-n103-resume-abandon-last-job` · value med
+  **[rel] The rest of `a && b &` is lost when the script ends.** The job's
+  goroutine starts b when a is done, and by then grsh has gone. bash and zsh run
+  it. LANGUAGE.md has it as a difference (§8). **A question for the user**, since
+  each way out changes something that scripts can see:
+  1. grsh stays until the last pipeline of every job has been started. Small, but
+     `sleep 3600 && x &` holds the script for an hour, and whoever called it.
+  2. A job with `&&`, `||` or `;` gets a grsh of its own, as bash forks a subshell.
+     The script ends at once and nothing is lost. More work: the expanded
+     commands have to be handed over, and `$!`, `kill %1` and `fg` get another
+     process to deal with. The recommendation, if it is worth it.
+  3. grsh leaves as now, and says what it did not start.
 
 ## Validate
 
@@ -165,7 +170,16 @@ Wanted, but not next.
 
 Newest first. Earlier closures live in the session docs.
 
-- **N-100** · raised `2026-1226-0018-journal-and-resume-design` · closed 2026-12-26, `2026-1226-0150-n099-n100-n101-resume-abandon-plan`
+- **N-103** · raised `2026-1226-0213-n099-n100-n103-resume-abandon-last-job` · closed 2026-12-26, `2026-1226-0213-n099-n100-n103-resume-abandon-last-job`
+  **A background job at the end of a script runs.** Before grsh exits or does an
+  `exec`, `JobTable.Settle` waits until each job is on its way: every stage of its
+  first pipeline is started and fed. The wait is not in `launchJob`, since
+  `cat < fifo &` is stuck in opening the fifo until the script's next line. After
+  a second it gives up and says so. Checked by TestJobAtTheEnd (nine shapes, a
+  resumed run and a fifo nobody writes to; the six shapes tried on the old build
+  lost the job in 10 of 10 runs) and TestSettlePassesOver; six faults put in on purpose were found.
+
+- **N-100** · raised `2026-1226-0018-journal-and-resume-design` · closed 2026-12-26, `2026-1226-0213-n099-n100-n103-resume-abandon-last-job`
   **`grsh resume` where it has to ask.** After `exit N`, a crash, a Go error with
   other commands since, a job that was still running, and when a command no
   longer matches. At a terminal it asks, and without one it stops and names the
@@ -179,7 +193,7 @@ Newest first. Earlier closures live in the session docs.
   That one showed that a job was started at once, and not after the replay:
   `begin` lost the verdict of a step that runs.
 
-- **N-099** · raised `2026-1226-0018-journal-and-resume-design` · closed 2026-12-26, `2026-1226-0150-n099-n100-n101-resume-abandon-plan`
+- **N-099** · raised `2026-1226-0018-journal-and-resume-design` · closed 2026-12-26, `2026-1226-0213-n099-n100-n103-resume-abandon-last-job`
   **`grsh resume` and `grsh abandon`, where the point is certain.** A recorded
   run that failed goes on from the command that did: the script runs again from
   the top and is answered from the journal until it gets there

@@ -135,3 +135,17 @@ func TestBgOnRunningJobRefused(t *testing.T) {
 	}
 	runLine(t, st, `wait`)
 }
+
+// TestSettlePassesOver: a job that was suspended is running as far as Settle goes,
+// and one that the recorder holds back may never start. Neither is waited for.
+func TestSettlePassesOver(t *testing.T) {
+	st := NewState()
+	st.Jobs.AdoptStopped("cat", 0, nil, nil, nil, false)
+	never := make(chan struct{})
+	st.Recorder = &fakeRecorder{skip: map[string]Verdict{"sleep": {After: never}}}
+	runLine(t, st, "sleep 0 &")
+	begin := time.Now()
+	if lost := st.Jobs.Settle(); len(lost) != 0 || time.Since(begin) > settleWait/2 {
+		t.Errorf("lost %q after %s", lost, time.Since(begin))
+	}
+}
