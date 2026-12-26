@@ -48,7 +48,7 @@ continued. The design, with the decisions the user settled, is
   or by `--plan-run=git,date`, and those after the first skipped command are
   marked `(may differ)`.
 
-- **N-104** · raised `2026-1226-0213-n099-n100-n103-resume-abandon-last-job` · value med
+- **N-104** · raised `2026-1226-0215-n099-n100-n103-resume-abandon-last-job` · value high
   **[rel] The rest of `a && b &` is lost when the script ends.** The job's
   goroutine starts b when a is done, and by then grsh has gone. bash and zsh run
   it. LANGUAGE.md has it as a difference (§8). **A question for the user**, since
@@ -170,7 +170,7 @@ Wanted, but not next.
 
 Newest first. Earlier closures live in the session docs.
 
-- **N-103** · raised `2026-1226-0213-n099-n100-n103-resume-abandon-last-job` · closed 2026-12-26, `2026-1226-0213-n099-n100-n103-resume-abandon-last-job`
+- **N-103** · raised `2026-1226-0215-n099-n100-n103-resume-abandon-last-job` · closed 2026-12-26, `2026-1226-0215-n099-n100-n103-resume-abandon-last-job`
   **A background job at the end of a script runs.** Before grsh exits or does an
   `exec`, `JobTable.Settle` waits until each job is on its way: every stage of its
   first pipeline is started and fed. The wait is not in `launchJob`, since
@@ -179,7 +179,7 @@ Newest first. Earlier closures live in the session docs.
   resumed run and a fifo nobody writes to; the six shapes tried on the old build
   lost the job in 10 of 10 runs) and TestSettlePassesOver; six faults put in on purpose were found.
 
-- **N-100** · raised `2026-1226-0018-journal-and-resume-design` · closed 2026-12-26, `2026-1226-0213-n099-n100-n103-resume-abandon-last-job`
+- **N-100** · raised `2026-1226-0018-journal-and-resume-design` · closed 2026-12-26, `2026-1226-0215-n099-n100-n103-resume-abandon-last-job`
   **`grsh resume` where it has to ask.** After `exit N`, a crash, a Go error with
   other commands since, a job that was still running, and when a command no
   longer matches. At a terminal it asks, and without one it stops and names the
@@ -193,7 +193,7 @@ Newest first. Earlier closures live in the session docs.
   That one showed that a job was started at once, and not after the replay:
   `begin` lost the verdict of a step that runs.
 
-- **N-099** · raised `2026-1226-0018-journal-and-resume-design` · closed 2026-12-26, `2026-1226-0213-n099-n100-n103-resume-abandon-last-job`
+- **N-099** · raised `2026-1226-0018-journal-and-resume-design` · closed 2026-12-26, `2026-1226-0215-n099-n100-n103-resume-abandon-last-job`
   **`grsh resume` and `grsh abandon`, where the point is certain.** A recorded
   run that failed goes on from the command that did: the script runs again from
   the top and is answered from the journal until it gets there
