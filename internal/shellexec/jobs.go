@@ -16,7 +16,6 @@ import (
 	"io"
 	"os"
 	"os/exec"
-	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -145,6 +144,14 @@ func (t *JobTable) Add(cmdline string) *Job {
 	return j
 }
 
+// launched notes what j is going to run, and what it waits for before that. Under
+// the lock, for Halt: it may look at any time, and passes over a job without this.
+func (t *JobTable) launched(j *Job, held <-chan struct{}, chain *Step) {
+	t.mu.Lock()
+	j.held, j.chain = held, chain
+	t.mu.Unlock()
+}
+
 // markLast records j as the job $! refers to.
 func (t *JobTable) markLast(j *Job) {
 	t.mu.Lock()
@@ -208,9 +215,76 @@ func (t *JobTable) advance(j *Job, i int) {
 // nobody at its other end, and that can take forever.
 const settleWait = time.Second
 
+// Lost is what a job had still to start when its process went away.
+type Lost struct {
+	Job *Step // all of the job
+	// At is the first pipeline of the chain that is not started.
+	At int
+	// Running is set if that is so because the one before it is still running. If
+	// not, At is what the job has got to, and it is stuck in opening a file. Then
+	// nothing of the job is running.
+	Running bool
+}
+
+// Rest is what is not started, and Before what comes in front of it in the job:
+//
+//	a && b || c &      with b running
+//	└─────┘└─────┘
+//	Before   Rest
+//
+// Rest begins with the operator if it still depended on how b ends.
+func (l Lost) Rest() string {
+	rest := l.Job.rest(l.At).Line()
+	if l.Running {
+		return opText(l.Job.Ops[l.At-1]) + " " + rest
+	}
+	return rest
+}
+
+func (l Lost) Before() string {
+	if l.At == 0 {
+		return ""
+	}
+	before := Step{Pipes: l.Job.Pipes[:l.At], Ops: l.Job.Ops[:l.At-1]}
+	return before.Line()
+}
+
+// Due is the pipeline that is next if the one that was running went well, or -1 if
+// none is: `a || b &` is over then.
+func (l Lost) Due() int {
+	if !l.Running {
+		return l.At // it was its turn
+	}
+	for i := l.At; i < len(l.Job.Pipes); i++ {
+		if l.Job.Ops[i-1] == shellparse.AndOp {
+			return i
+		}
+	}
+	return -1
+}
+
+// String is what grsh says about it as it leaves.
+func (l Lost) String() string {
+	if !l.Running {
+		return "not started, as it still waits to open a file: " + l.Rest()
+	}
+	running := Step{Pipes: l.Job.Pipes[l.At-1 : l.At]}
+	return "not started, as " + running.Line() + " is still running: " + l.Rest()
+}
+
+// JobWatcher is a Recorder that also wants to know what is lost of a job.
+type JobWatcher interface {
+	// JobLost says that the process is about to end, or to become another one, and
+	// that this is not going to be started.
+	JobLost(Lost)
+	// JobKept takes it back, if it was said of this job: the process is still
+	// there, and the job goes on.
+	JobKept(job *Step)
+}
+
 // Settle waits until every job can go on without this process, which is about to
-// end or to become another one. It returns a message for each job that has
-// something left to start, which is lost.
+// end or to become another one. It returns what is lost of the jobs that have
+// something left to start.
 //
 //	launchJob ──▶ goroutine: open redirects, start stages, feed ──▶ away
 //	    │                       ▲
@@ -244,31 +318,72 @@ const settleWait = time.Second
 //
 // A job that the recorder holds back is passed over: it is not certain that it
 // may ever start.
-func (t *JobTable) Settle() (lost []string) {
-	t.mu.Lock()
-	jobs := slices.Clone(t.jobs)
-	t.mu.Unlock()
+func (t *JobTable) Settle() (lost []Lost) {
 	late, cancel := context.WithTimeout(context.Background(), settleWait) // for all of them together
 	defer cancel()
-	for _, j := range jobs {
-		if j.held != nil {
-			select {
-			case <-j.held:
-			default:
-				continue
-			}
-		}
-		if msg := t.settle(j, late); msg != "" {
-			lost = append(lost, msg)
+	for _, j := range t.All() {
+		if l, ok := t.settle(j, late); ok {
+			lost = append(lost, l)
 		}
 	}
 	return lost
 }
 
-// settle is Settle for one job. It returns "" if nothing of the job is lost.
-func (t *JobTable) settle(j *Job, late context.Context) string {
+// Halt is Settle for a process that is dying of a signal, and has no time to wait.
+// A job that is just starting something is left out: how far it gets is anybody's
+// guess. One that Settle has seen to already is not, since the signal may have
+// come before the caller of Settle could do anything about it.
+//
+// It may be called on any goroutine.
+func (t *JobTable) Halt() (lost []Lost) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	for _, j := range t.jobs {
+		if j.isHeld() || j.state == JobDone || !j.isAway {
+			continue
+		}
+		if j.stay == nil {
+			j.stay = make(chan struct{})
+		}
+		if l, ok := j.lost(); ok {
+			lost = append(lost, l)
+		}
+	}
+	return lost
+}
+
+// isHeld reports whether the recorder still holds the job back.
+func (j *Job) isHeld() bool {
+	if j.held == nil {
+		return false
+	}
+	select {
+	case <-j.held:
+		return false
+	default:
+		return true
+	}
+}
+
+// lost is what is not going to be started, if the job starts nothing from now on.
+// The caller has the lock.
+func (j *Job) lost() (l Lost, ok bool) {
+	switch {
+	case !j.isAway:
+		return Lost{Job: j.chain, At: j.at}, true
+	case j.chain != nil && j.at+1 < len(j.chain.Pipes):
+		return Lost{Job: j.chain, At: j.at + 1, Running: true}, true
+	}
+	return l, false
+}
+
+// settle is Settle for one job.
+func (t *JobTable) settle(j *Job, late context.Context) (l Lost, ok bool) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if j.isHeld() {
+		return l, false
+	}
 	// A loop, since the job can have gone on to its next pipeline when the one
 	// that was waited for is away: `echo x && b &` has no process to wait for in
 	// front of b, and b is started like the only pipeline of another job.
@@ -282,17 +397,10 @@ func (t *JobTable) settle(j *Job, late context.Context) string {
 		t.mu.Lock()
 	}
 	if j.stay != nil || j.state == JobDone {
-		return ""
+		return l, false
 	}
 	j.stay = make(chan struct{})
-	switch {
-	case !j.isAway:
-		return "not started, as it still waits to open a file: " + j.chain.from(j.at)
-	case j.chain != nil && j.at+1 < len(j.chain.Pipes):
-		running := Step{Pipes: j.chain.Pipes[j.at : j.at+1]}
-		return "not started, as " + running.Line() + " is still running: " + opText(j.chain.Ops[j.at]) + " " + j.chain.from(j.at+1)
-	}
-	return ""
+	return j.lost()
 }
 
 // Unsettle lets the jobs go on after a Settle, for a process that did not end.
@@ -307,11 +415,32 @@ func (t *JobTable) Unsettle() {
 	}
 }
 
-// SettleJobs is Settle, and says on w what has been lost.
+// SettleJobs is Settle, and tells the Recorder, and the user on w, what is lost.
+//
+// Not from inside Settle, which has the table's lock: a Recorder has one of its
+// own, and calls Halt with that one held.
 func (st *State) SettleJobs(w io.Writer) {
-	for _, msg := range st.Jobs.Settle() {
-		fmt.Fprintf(w, "grsh: %s\n", msg)
+	rec, _ := st.Recorder.(JobWatcher)
+	for _, l := range st.Jobs.Settle() {
+		if rec != nil {
+			rec.JobLost(l)
+		}
+		fmt.Fprintf(w, "grsh: %s\n", l)
 	}
+}
+
+// UnsettleJobs is Unsettle after a SettleJobs. The Recorder comes first. If the
+// process is killed in between, the record knows less than it could, and not
+// something that is no longer true.
+func (st *State) UnsettleJobs() {
+	if rec, _ := st.Recorder.(JobWatcher); rec != nil {
+		for _, j := range st.Jobs.All() {
+			if j.chain != nil {
+				rec.JobKept(j.chain)
+			}
+		}
+	}
+	st.Jobs.Unsettle()
 }
 
 // Wait blocks until the job completes and returns its status.
@@ -612,7 +741,7 @@ func launchJob(st *State, ao *shellparse.AndOr, ev WordEvaluator, stdio Stdio) (
 		st.Jobs.finish(job, v.Status)
 		return 0, nil
 	}
-	job.held, job.chain = v.After, step
+	st.Jobs.launched(job, v.After, step)
 	// The End is the job's to report, from its goroutine, and to the recorder
 	// that saw it begin.
 	var ended func(status int)
@@ -625,15 +754,16 @@ func launchJob(st *State, ao *shellparse.AndOr, ev WordEvaluator, stdio Stdio) (
 		if v.After != nil {
 			<-v.After
 		}
-		runJob(st.Jobs, job, pipes, ao.Ops, stdio, pipefail, ended)
+		runJob(st.Jobs, job, pipes, ao.Ops, v.From, stdio, pipefail, ended)
 	}()
 	return 0, nil
 }
 
 // runJob executes the prepared chain in the background: && / || logic on
 // local statuses only, final status recorded in the job table. ended, if not
-// nil, is told that status first.
-func runJob(jt *JobTable, job *Job, pipes [][]preparedCmd, ops []shellparse.LogicOp, stdio Stdio, pipefail bool, ended func(status int)) {
+// nil, is told that status first. from is the pipeline to begin with
+// (Verdict.From), whatever is in front of it.
+func runJob(jt *JobTable, job *Job, pipes [][]preparedCmd, ops []shellparse.LogicOp, from int, stdio Stdio, pipefail bool, ended func(status int)) {
 	// Only real files (terminal, redirected file) are safe for concurrent
 	// writes; in capture/buffer contexts the job's output is discarded —
 	// use explicit redirection to keep it.
@@ -644,7 +774,10 @@ func runJob(jt *JobTable, job *Job, pipes [][]preparedCmd, ops []shellparse.Logi
 
 	status := 0
 	for i, pl := range pipes {
-		if i > 0 {
+		if i < from {
+			continue
+		}
+		if i > from {
 			if ops[i-1] == shellparse.AndOp && status != 0 {
 				continue
 			}

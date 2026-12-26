@@ -69,7 +69,7 @@ func (r *Run) goesOn() string {
 	asks := len(since) > 0 || r.State == stateCrashed && (p.text != "" || r.rebooted())
 	for i := range r.Events {
 		e := &r.Events[i]
-		asks = asks || e.Kind == string(kindJob) && e.Ended.IsZero() && e.Seq < p.at
+		asks = asks || e.Kind == string(kindJob) && e.Ended.IsZero() && e.Seq < p.at && !e.lost.certain()
 	}
 	if asks {
 		s += ", with a question first"

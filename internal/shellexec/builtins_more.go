@@ -419,6 +419,6 @@ func builtinExec(st *State, args []string, stdio Stdio) (int, error) {
 	// So do the jobs then. SettleJobs has said that the rest of `a && b &` is
 	// not started, which was true, and the message below says why it may be yet.
 	err = syscall.Exec(path, args, os.Environ())
-	st.Jobs.Unsettle()
+	st.UnsettleJobs()
 	return userErr(stdio, serr.Wrap(err, "op", "exec "+args[0]))
 }

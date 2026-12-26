@@ -32,24 +32,30 @@ Earlier closures live in the session docs.
   performance, **[ux]** usability — so the list reads by concern as well
   as by ID.
 
-**Next ID: N-107**
+**Next ID: N-109**
 
 ## Open
 
-- **N-106** · raised `2026-1226-0814-n104-say-what-is-not-started` · value medium
-  **[rel] `grsh resume` does not know that the rest of a job was not started.**
-  For `a && b &` with a still running at the end, the question is "this background
-  job was still running when the script ended. It may be running now". With
-  `--in-doubt=done` the job is taken as finished and b never runs. The failed run
-  did say `not started`, but the record has nothing about it. Settle knows, so the
-  Recorder could be told, and the question could name what is missing.
+- **N-107** · raised `2026-1226-0833-n105-n106-job-names-and-the-lost-rest` · value low
+  **[rel] A job that was resumed in the middle is started again from its
+  beginning.** A resume with "done" starts `b` of `a && b &`. If that run fails too
+  with `b` still running, the next question has all of `a && b &` in it, and "start
+  it again" runs `a` a second time. The journal could keep where the job began
+  (`Verdict.From`) and name only that part. "Done" is right as it is.
 
 ## Validate
 
 Items whose remaining work is purely testing — run, measure, or write or
 repair a test. No product change is planned unless the check finds one.
 
-None.
+- **N-108** · raised `2026-1226-0833-n105-n106-job-names-and-the-lost-rest` · value medium
+  **`GRSH_INTERP=walk go test` can give back the results of the other evaluator.**
+  `walkByDefault` (interp/compile.go) reads the variable as the package is
+  initialized. That is before `go test` begins to note which variables a test
+  reads, so its cache does not know about this one, and says `(cached)` for code
+  that never ran with `walk`. `-count=1` is the way round it. Have the test
+  binaries read it once more where it is noted (a TestMain), and check that a
+  change of the variable is no longer cached. Then run all of `walk` once.
 
 ## Roadmap
 
@@ -152,6 +158,18 @@ Wanted, but not next.
 ## Closed
 
 Newest first. Earlier closures live in the session docs.
+
+- **N-106** · raised `2026-1226-0814-n104-say-what-is-not-started` · closed 2026-12-26, `2026-1226-0833-n105-n106-job-names-and-the-lost-rest`
+  **`grsh resume` starts what a job had still to start.** Settle tells the Recorder
+  what is lost of a job (`JobWatcher`), and the journal keeps it as a fact of the
+  run, so the format is the same and older runs can still be resumed. The question
+  names the part that may be running and the part that was not started. "Done" is
+  said of the first, and the job goes on with the second (`Verdict.From`); before,
+  `b` of `a && b &` was dropped. Ctrl+C and `exec` leave the record too, `kill -9`
+  does not. A job stuck in opening a file has started nothing, so there is no
+  question. `grsh runs show` lists what was not started. Checked by TestLost,
+  TestHalt, TestJobFrom, six tests in `journal/lost_test.go`, and the binary with a
+  real Ctrl+C, an `exec` and one that fails; 20 faults put in on purpose were found.
 
 - **N-105** · raised `2026-1226-0814-n104-say-what-is-not-started` · closed 2026-12-26, `2026-1226-0833-n105-n106-job-names-and-the-lost-rest`
   **A job is named as it was written.** `jobs`, `fg`, `bg` and the notices at the

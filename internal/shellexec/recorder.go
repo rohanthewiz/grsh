@@ -170,6 +170,10 @@ type Verdict struct {
 	// After, if not nil, holds a job back until it is closed. There is a job
 	// from now on, for `wait %1` and the like, but nothing of it has started.
 	After <-chan struct{}
+	// From is where in its chain a job begins. The pipelines in front of that have
+	// run in an earlier run, and it is this one's turn, whatever the && or || in
+	// front of it says. The job is still all of it, for `jobs` and in its End.
+	From int
 }
 
 // Again is how a step runs that has run before.
@@ -376,6 +380,9 @@ func (st *State) begin(step *Step) (v Verdict, err error) {
 		}
 	}
 	if st.Trace != nil {
+		if v.From > 0 {
+			step = step.rest(v.From)
+		}
 		_, err = st.Trace.Begin(step)
 	}
 	return v, err
@@ -394,10 +401,9 @@ func (s *Step) Line() string {
 	return line
 }
 
-// from is Line for what is left of a job's chain at pipeline i.
-func (s *Step) from(i int) string {
-	rest := Step{Pipes: s.Pipes[i:], Ops: s.Ops[i:], Background: s.Background}
-	return rest.Line()
+// rest is what is left of a job's chain at pipeline i.
+func (s *Step) rest(i int) *Step {
+	return &Step{Pipes: s.Pipes[i:], Ops: s.Ops[i:], Background: s.Background, Loc: s.Loc}
 }
 
 func opText(op shellparse.LogicOp) string {

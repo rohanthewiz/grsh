@@ -244,6 +244,38 @@ echo {name} >> log
 		}
 	})
 
+	// What a job had still to start is known however grsh came to its end, other than
+	// by kill -9 (N-106).
+	t.Run("ctrl+c with a job", func(t *testing.T) {
+		dir := t.TempDir()
+		writeScript(t, dir, "s.grsh", "command sh -c 'test -e go || exec sleep 3' && echo job >> log &\ntouch ready\ncommand sh -c 'test -e go || exec sleep 9'\nwait\necho b >> log\n")
+		interrupted(t, dir, "--journal", "s.grsh")
+		if s := run(t, bin, dir, "runs", "show").stdout; !strings.Contains(s, "\nnot started, since grsh was gone before it was their turn:\n  s.grsh:1  && echo job >> log &\n") {
+			t.Errorf("the run is\n%s", s)
+		}
+		writeScript(t, dir, "go", "")
+		r := run(t, bin, dir, "resume", "s.grsh", "--in-doubt=done")
+		if b, _ := os.ReadFile(filepath.Join(dir, "log")); r.code != 0 || string(b) != "job\nb\n" {
+			t.Errorf("%+v, log %q", r, b)
+		}
+	})
+	t.Run("exec with a job", func(t *testing.T) {
+		dir := t.TempDir()
+		const quiet = " > /dev/null 2>&1" // or the job would keep our pipes open
+		writeScript(t, dir, "s.grsh", "command sleep 1"+quiet+" && command touch y &\nexec true\n")
+		run(t, bin, dir, "--journal", "s.grsh")
+		if s := run(t, bin, dir, "runs", "show").stdout; !strings.Contains(s, "  s.grsh:1  && command touch y &\n") || !strings.Contains(s, "state    exec") {
+			t.Errorf("the run is\n%s", s)
+		}
+		// If the exec fails, the job goes on, and in the end nothing is lost of it.
+		writeScript(t, dir, "bad", "#!/nosuch/interpreter\n")
+		writeScript(t, dir, "s.grsh", "command sleep 0.3"+quiet+" && command sleep 3"+quiet+" &\nexec ./bad\ncommand sleep 1\n")
+		r := run(t, bin, dir, "--journal", "s.grsh")
+		if s := run(t, bin, dir, "runs", "show").stdout; !strings.Contains(r.stderr, "not started") || strings.Contains(s, "not started") || !strings.Contains(s, "no end") {
+			t.Errorf("%+v, the run is\n%s", r, s)
+		}
+	})
+
 	// Nothing in such a loop is in the journal, so the way out of it has to be
 	// another one than being asked for a command that did not run.
 	for _, tc := range []struct {

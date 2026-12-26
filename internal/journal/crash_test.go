@@ -191,6 +191,8 @@ func (w *world) run(start func(*runner.Session, *bytes.Buffer) (*journal.Journal
 			status = 2
 			a.err = runner.UserMessage(err)
 		}
+		j.ScriptOver() // these three are what cmd/grsh does
+		sess.SettleJobs()
 		end := j.Finish(status, err)
 		warn.WriteString(end.Note)
 		a.status, a.ended = end.Status, true

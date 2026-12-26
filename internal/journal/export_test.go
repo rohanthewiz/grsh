@@ -98,6 +98,9 @@ func (j *Journal) WaitJobs() {
 // Cleaned reports whether deferred calls have run because of the failure.
 func (r *Run) Cleaned() bool { return r.cleaned }
 
+// Unstarted is what the run says is lost of a job.
+func (e *Event) Unstarted() string { return e.lost.Rest }
+
 // Captured reports whether the command is in a $(...).
 func (e *Event) Captured() bool { return e.captured() }
 

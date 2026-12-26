@@ -68,6 +68,9 @@ func (j *Journal) interrupted(sig syscall.Signal) (die bool) {
 		j.release()
 		return true
 	}
+	for _, l := range j.st.Jobs.Halt() {
+		j.noteLost(l)
+	}
 	msg := "" // Ctrl+C needs no explaining
 	if sig != syscall.SIGINT {
 		msg = fmt.Sprintf("%s (signal %d)", sig, int(sig))

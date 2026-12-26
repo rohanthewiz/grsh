@@ -108,6 +108,11 @@ func (j *Journal) next(k kind, at shellexec.Loc, text, full string) *Event {
 			j.goLive(at)
 			return nil
 		}
+		if old.goOn && !old.lost.startsLike(text) {
+			// Another job, which cannot go on where the old one was.
+			old.goOn = false
+			_ = old.assume()
+		}
 		old.Text, old.Fingerprint, old.Cwd, old.changed = text, fp, cwd, true
 	}
 	if old.Loc != at {
@@ -151,6 +156,16 @@ func (j *Journal) differs(old *Event, k kind, at shellexec.Loc, text, cwd, fp st
 	} else {
 		msg += "\n  As for running the new one, " + err.Error()
 	}
+	keepText := "keep the old result"
+	if old.rerun {
+		keepText = "start the new one" // it has no result, and is to be started in any case
+	}
+	if old.goOn {
+		msg += "\n  Not started of the old one:  " + old.lost.Rest
+		if old.lost.startsLike(text) {
+			keepText = "start the rest of the new one"
+		}
+	}
 	// The old result will do for the same sort of thing only. `cd` and `source`
 	// have none: the script needs what they do to the shell.
 	callee := func(s string) string { return s[:strings.IndexAny(s+"(", "( ")] }
@@ -159,7 +174,7 @@ func (j *Journal) differs(old *Event, k kind, at shellexec.Loc, text, cwd, fp st
 	case strings.HasPrefix(fp, captureMark) != old.captured():
 	case (k == kindObserve || k == kindAct) && callee(old.Text) != callee(text):
 	default:
-		q.answers = append(q.answers, answer{"keep the old result", ""})
+		q.answers = append(q.answers, answer{keepText, ""})
 	}
 	if j.ask == nil || len(q.answers) == 0 {
 		j.refuse("%s\n%s", msg, strings.TrimSuffix(q.flags(), "\n"))
@@ -189,9 +204,20 @@ func (j *Journal) again(step *shellexec.Step, k kind, old *Event) (shellexec.Ver
 		return shellexec.Verdict{}, shellexec.ExitErr{Code: old.Status}
 	}
 	if k == kindJob {
-		if old.rerun {
-			j.open[step] = &event{Event: *old, inTable: true} // its End is still to come
-			return shellexec.Verdict{After: j.re.live}, nil
+		from := 0
+		if old.goOn {
+			// Asked of the step, which may not be the one that is recorded: with
+			// `a || b &` for `a && b &` there is nothing left to do.
+			from = shellexec.Lost{Job: step, At: old.lost.At, Running: old.lost.Running}.Due()
+			if from < 0 {
+				_ = old.assume()
+			}
+		}
+		if from >= 0 && (old.rerun || old.goOn) {
+			e := &event{Event: *old, inTable: true} // its End is still to come
+			e.lost = lost{}                         // see goLive
+			j.open[step] = e
+			return shellexec.Verdict{After: j.re.live, From: from}, nil
 		}
 		return shellexec.Verdict{Skip: true, Status: old.Status}, nil // it is over, and has no End
 	}
@@ -327,6 +353,19 @@ func (j *Journal) goLive(at shellexec.Loc) {
 			if unwound = re.run.unwound; unwound == 0 {
 				unwound = re.at
 			}
+		}
+		// What jobs had lost is being started, or their numbers are going to be those
+		// of other events. If this attempt is cut short as well, all that has been
+		// started is in doubt again, and it must not say of any of it that it was
+		// not. Abandoning a run starts no jobs, so there it stays true.
+		facts := map[string]string{}
+		for seq := range re.run.lost {
+			if !j.abandon || seq >= re.at {
+				facts[lostKey(seq)] = ""
+			}
+		}
+		if err := putFacts(tx, facts); err != nil {
+			return err
 		}
 		// Without an outcome the run is going on, or has crashed.
 		return putFacts(tx, map[string]string{"unwound": strconv.FormatInt(unwound, 10), "boot": bootID(),

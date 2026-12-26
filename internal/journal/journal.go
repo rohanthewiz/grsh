@@ -970,6 +970,18 @@ type Ending struct {
 	Status int       // what grsh should exit with
 }
 
+// ScriptOver says that the script has ended, before the jobs are settled and the
+// run is finished. If a resumed run has got to where it was, this is further than
+// that, if only to its end. So the jobs that it held back start now, while there is
+// still somebody to see to them, and a journal to write down what becomes of them.
+func (j *Journal) ScriptOver() {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	if j.db != nil && j.re != nil && j.re.over() {
+		j.goLive(shellexec.Loc{})
+	}
+}
+
 // Finish closes the run. status is what grsh is going to exit with, and err
 // what the script ended by, nil if it got to its end.
 func (j *Journal) Finish(status int, err error) Ending {
@@ -982,7 +994,7 @@ func (j *Journal) Finish(status int, err error) Ending {
 		if !j.re.over() {
 			return j.endedEarly()
 		}
-		j.goLive(shellexec.Loc{}) // it has got further than the last time, if only to its end
+		j.goLive(shellexec.Loc{}) // for a caller without a ScriptOver
 	}
 	outcome, msg, how, event := outcomeOK, "", "", int64(0)
 	exit, isExit := errors.AsType[shellexec.ExitErr](err)

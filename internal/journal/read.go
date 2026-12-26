@@ -44,6 +44,7 @@ type Run struct {
 	cleaned, noHold bool
 	input, boot     string
 	copies          map[string]string // the kept copies of sourced files, with their paths
+	lost            map[int64]lost    // what jobs had still to start, by their events
 }
 
 // The states of a run that has not written down how it ended.
@@ -75,6 +76,10 @@ type Event struct {
 	// rerun a job with none that is started again. changed is set for one that
 	// is not quite what its row says, assumed ones included.
 	assumed, rerun, changed bool
+	// lost is what a job had still to start, for one with no end. goOn is set if a
+	// resume is to start that, and nothing in front of it.
+	lost lost
+	goOn bool
 }
 
 // Command reports whether the event is something the script did, and not a
@@ -221,10 +226,18 @@ func (r *Run) readFacts(db *bytdb.Engine) error {
 	r.Name, r.how, r.input, r.event, r.said = facts["name"], facts["how"], facts["input"], num("event"), num("said")
 	r.unwound, r.boot = num("unwound"), facts["boot"]
 	r.cleaned, r.noHold = facts["cleaned"] != "", facts["nohold"] != ""
-	r.copies = map[string]string{}
+	r.copies, r.lost = map[string]string{}, map[int64]lost{}
 	for k, v := range facts {
 		if name, ok := strings.CutPrefix(k, copyFact); ok {
 			r.copies[name] = v
+		}
+		if name, ok := strings.CutPrefix(k, lostFact); ok && v != "" { // empty is taken back
+			seq, _ := strconv.ParseInt(name, 10, 64)
+			var l lost
+			if err := json.Unmarshal([]byte(v), &l); err != nil {
+				return serr.Wrap(err, "op", "read the journal", "run", r.ID)
+			}
+			r.lost[seq] = l
 		}
 	}
 	r.Started, r.Ended = microTime(facts["started"]), microTime(facts["ended"])
@@ -255,6 +268,11 @@ func (r *Run) readEvents(db *bytdb.Engine, dir string) error {
 			Said: num("said"), Until: num("until"), DeferReg: num("defer_reg"), DeferAt: num("defer_at")}
 		if end := num("ended"); end != 0 { // null while it runs
 			e.Ended = time.UnixMicro(end)
+		}
+		if e.Ended.IsZero() {
+			// A job that has an end as well has got to it after all: what was next
+			// was passed over.
+			e.lost = r.lost[e.Seq]
 		}
 		if e.outfile != "" {
 			if e.Out, err = os.ReadFile(filepath.Join(dir, e.outfile)); err != nil {

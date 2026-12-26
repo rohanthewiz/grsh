@@ -188,6 +188,10 @@ func (r *Run) choose(opt Options) (point, error) {
 		if e.Kind != string(kindJob) || !e.Ended.IsZero() || e.Seq >= p.at {
 			continue
 		}
+		if e.lost.certain() {
+			e.goOn = true // there is nothing to ask
+			continue
+		}
 		again := opt.InDoubt == Rerun
 		if opt.InDoubt == "" {
 			var err error
@@ -195,7 +199,12 @@ func (r *Run) choose(opt Options) (point, error) {
 				return point{}, err
 			}
 		}
-		if !again {
+		if !again && e.lost.Due {
+			// Done is what was running, and it is the turn of the next one. That the
+			// script may have read $! does not matter here: it has the number of a
+			// process that is over, as it would have had if grsh had stayed.
+			e.goOn = true
+		} else if !again {
 			_ = e.assume() // a job is not in a capture
 		} else if r.pidRead(e) {
 			// The script would go on with the number of the old process, and
@@ -304,12 +313,19 @@ func (r *Run) inDoubt(opt Options, e *Event) (again bool, err error) {
 
 // jobInDoubt asks about a job that outlived the script, as far as is known.
 func (r *Run) jobInDoubt(opt Options, e *Event) (again bool, err error) {
-	q := question{
-		text:    "this background job was still running when the script ended. It may be running now\n" + eventList(r, e),
-		answers: []answer{{"done, take it as finished", "--in-doubt=" + Done}},
+	text, done, redo := "this background job was still running when the script ended. It may be running now\n"+eventList(r, e),
+		"done, take it as finished", "start it again"
+	if l := e.lost; l.Rest != "" {
+		text = "this background job was still running when the script ended, and the rest of it was not started\n" + eventList(r, e) +
+			fmt.Sprintf("  This may be running now:  %s\n  This was not started:     %s\n", l.Before, l.Rest)
+		redo = "start all of it again"
+		if l.Due {
+			done = "done, so start the rest"
+		}
 	}
+	q := question{text: text, answers: []answer{{done, "--in-doubt=" + Done}}}
 	if !r.pidRead(e) {
-		q.answers = append(q.answers, answer{"start it again", "--in-doubt=" + Rerun})
+		q.answers = append(q.answers, answer{redo, "--in-doubt=" + Rerun})
 	}
 	n, err := opt.put(q)
 	return n == 1, err

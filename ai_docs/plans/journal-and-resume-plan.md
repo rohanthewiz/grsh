@@ -239,6 +239,7 @@ their recorded statuses.
 | `cd` `export` `alias` `pushd` `source` ... | run, end row | **run again**, compare the status |
 | `cmd &` | start row at launch, end row from the job | recreate the finished job |
 | a job still running when the run ended | start row only | in doubt, as after a crash |
+| what such a job had still to start (`b` of `a && b &`) | a fact in the run table, `lost N` | started, if `a` is said to be done |
 
 Three consequences worth stating:
 

@@ -171,13 +171,13 @@ func main() {
 // finish closes a recorded run and says what there is to say about it. It
 // returns the exit status.
 //
-// The jobs are settled on both sides of it. Before, so that a job which is over
-// at once has its end in the record. After, for a job that a resume held back
-// until it was sure to go on, which for one on the last line is in Finish.
+// The jobs are settled before that. Then one that is over at once has its end in the
+// record, and one that something is lost of has that. ScriptOver comes first, since
+// it starts the jobs that a resume held back until it was sure to go on.
 func finish(sess *runner.Session, j *journal.Journal, code int, err error) int {
+	j.ScriptOver()
 	sess.SettleJobs()
 	end := j.Finish(code, err)
-	sess.SettleJobs()
 	journal.Report(os.Stderr, j.ID(), end.Passed)
 	fmt.Fprint(os.Stderr, end.Note)
 	return end.Status

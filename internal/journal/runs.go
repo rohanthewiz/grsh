@@ -148,6 +148,7 @@ func showRun(root, name string, out io.Writer) error {
 	fmt.Fprintln(out)
 	w := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
 	values, cut := 0, false
+	var unstarted strings.Builder
 	for i := range r.Events {
 		e := &r.Events[i]
 		if !e.Command() {
@@ -160,10 +161,15 @@ func showRun(root, name string, out io.Writer) error {
 			state = "running"
 		case e.Kind == string(kindSource) && e.Until == 0:
 			state = "cut off" // the script ended in the file
+		case e.lost.certain():
+			state = "not started" // or no more than what is in front of that
 		case e.Ended.IsZero():
 			state, cut = "no end", true
 		case e.Status != 0:
 			state = fmt.Sprintf("status %d", e.Status)
+		}
+		if e.lost.Rest != "" {
+			fmt.Fprintf(&unstarted, "  %s  %s\n", r.specText(e), e.lost.Rest)
 		}
 		if !e.Ended.IsZero() {
 			took = roundTime(e.Ended.Sub(e.Started)).String()
@@ -175,6 +181,9 @@ func showRun(root, name string, out io.Writer) error {
 	}
 	if cut && r.Stopped == "" { // otherwise it is the journal that was gone
 		fmt.Fprint(out, "\nno end: grsh was gone before the command was. It may have done its work, or part of it.\n")
+	}
+	if unstarted.Len() > 0 {
+		fmt.Fprintf(out, "\nnot started, since grsh was gone before it was their turn:\n%s", unstarted.String())
 	}
 	if values > 0 {
 		fmt.Fprintf(out, "\n%d value(s) that the script read are recorded too: times, files, globs.\n", values)

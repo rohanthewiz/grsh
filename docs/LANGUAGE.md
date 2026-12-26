@@ -290,7 +290,8 @@ Deliberate v1 semantics (each differs from bash — see §8):
 
   With `||` in front, it is only missed if what is running fails. To have it
   run, end the script with `wait`, or write `command sh -c 'a && b' &`. A signal
-  that ends grsh leaves it no time for the message.
+  that ends grsh leaves it no time for the message. A run recorded with
+  `--journal` knows what was not started, and `grsh resume` can start it.
 - `$!` is the pid of the last job started with `&`; `wait %N` + `status()`
   collects one.
 
@@ -983,6 +984,10 @@ that.
 
 - "Done" means that the command ended. Whether what it did is still there, grsh
   does not look at.
+- For `a && b &` with `a` still running at the end, "done" is said of `a`, and
+  the resumed run starts `b`. With `a || b &` the job is over then. After
+  `kill -9` nobody knows how far a job had got, and all of it is taken as done, or
+  started again.
 - The command that failed or was cut off runs again from its start.
 - What had been read from a pipe on stdin (`cat list | grsh --journal ...`) is
   gone. grsh says so when it matters.
