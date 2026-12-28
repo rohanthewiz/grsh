@@ -32,16 +32,19 @@ Earlier closures live in the session docs.
   performance, **[ux]** usability — so the list reads by concern as well
   as by ID.
 
-**Next ID: N-109**
+**Next ID: N-110**
 
 ## Open
 
-- **N-107** · raised `2026-1226-0833-n105-n106-job-names-and-the-lost-rest` · value low
-  **[rel] A job that was resumed in the middle is started again from its
-  beginning.** A resume with "done" starts `b` of `a && b &`. If that run fails too
-  with `b` still running, the next question has all of `a && b &` in it, and "start
-  it again" runs `a` a second time. The journal could keep where the job began
-  (`Verdict.From`) and name only that part. "Done" is right as it is.
+- **N-109** · raised `2026-1228-1202-n107-where-a-resumed-job-began` · value low
+  **[rel] A `$!` from an earlier attempt keeps a job from being started again.** If
+  the script has read `$!` after `a && b &`, `--in-doubt=rerun` is refused, since the
+  script has the number of the old process and may `kill` it. But when a resume has
+  begun the job at `b`, that number is `a`'s, which has been over since an earlier
+  attempt. Starting `b` again would be no worse than "done, so start the rest" was.
+  Only "done" is left, or `--from` the job, which runs `a` again. `pidRead`
+  (journal/resume.go) would have to know in which attempt `$!` was read: one that was
+  read after the resume point is `b`'s, and has to be refused as now.
 
 ## Validate
 
@@ -158,6 +161,16 @@ Wanted, but not next.
 ## Closed
 
 Newest first. Earlier closures live in the session docs.
+
+- **N-107** · raised `2026-1226-0833-n105-n106-job-names-and-the-lost-rest` · closed 2026-12-28, `2026-1228-1202-n107-where-a-resumed-job-began`
+  **A job that a resume began in the middle is started again from there.** goLive
+  writes where it began as a fact of the run, `began N`, before the job starts
+  anything, so it is known after a `kill -9` too. The question names what was done
+  before apart from what is in doubt, and "start it again" leaves the first out. If
+  the job was edited in what was done, or in the operator after it, it is another job
+  and all of it runs. "Done" is as it was. Checked by TestResumeBegan (12 cases),
+  TestResumeLostTwice, TestLost, TestLostBeforeItBegins, and the binary with a real
+  `kill -9`; 10 faults put in on purpose, one of which took a new test to find.
 
 - **N-106** · raised `2026-1226-0814-n104-say-what-is-not-started` · closed 2026-12-26, `2026-1226-0833-n105-n106-job-names-and-the-lost-rest`
   **`grsh resume` starts what a job had still to start.** Settle tells the Recorder
