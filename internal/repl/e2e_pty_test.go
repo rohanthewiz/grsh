@@ -93,6 +93,16 @@ type ptyShell struct {
 	splitProbe int
 }
 
+// interpEnv is GRSH_INTERP for a grsh that gets an environment of its own, so
+// that the suite can be run on the tree walker. The read also tells go test
+// that the results depend on it (interp.walkByDefault).
+func interpEnv() []string {
+	if mode := os.Getenv("GRSH_INTERP"); mode != "" {
+		return []string{"GRSH_INTERP=" + mode}
+	}
+	return nil
+}
+
 func startShell(t *testing.T, env ...string) *ptyShell {
 	t.Helper()
 	return startShellArgs(t, nil, env...)
@@ -129,7 +139,7 @@ func startShellArgs(t *testing.T, args []string, env ...string) *ptyShell {
 		"INPUTRC=" + inputrc,
 		"PATH=" + os.Getenv("PATH"),
 		"TERM=xterm-256color",
-	}, env...)
+	}, append(interpEnv(), env...)...)
 	if err := cmd.Start(); err != nil {
 		t.Fatalf("start grsh: %v", err)
 	}

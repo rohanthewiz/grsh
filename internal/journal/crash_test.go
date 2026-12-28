@@ -336,6 +336,9 @@ func TestCrash(t *testing.T) {
 		crashShard(t, shard)
 		return
 	}
+	// The shards inherit this, and do all the work. It is read here for go test,
+	// which has to know that the results depend on it (interp.walkByDefault).
+	_ = os.Getenv("GRSH_INTERP")
 	for i := range crashShards {
 		t.Run(strconv.Itoa(i), func(t *testing.T) {
 			t.Parallel()

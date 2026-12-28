@@ -30,6 +30,7 @@ func newTestServer(t *testing.T) (*Server, *http.Client, string) {
 // timeout long enough that the reaper never fires mid-test.
 func newTestServerWith(t *testing.T, o Options) (*Server, *http.Client, string) {
 	t.Helper()
+	noteEvaluator()
 	ready := make(chan struct{}, 1)
 	o.Addr, o.Ready = "127.0.0.1:0", ready
 	if o.IdleTimeout == 0 {
@@ -305,6 +306,7 @@ func TestTourClassifies(t *testing.T) {
 // TestVisitorsAreReclaimed: a closed tab must not leave a playground on
 // disk and a shell session running until the process ends.
 func TestVisitorsAreReclaimed(t *testing.T) {
+	noteEvaluator()
 	ready := make(chan struct{}, 1)
 	// An idle timeout of zero makes every visitor immediately overdue,
 	// which is the reaper's condition without a test that sleeps for it.

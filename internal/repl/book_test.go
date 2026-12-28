@@ -410,9 +410,7 @@ func newBookPlace(t *testing.T, path string) *bookPlace {
 		},
 	}
 	// So that the book can be replayed on the tree walker as well.
-	if mode := os.Getenv("GRSH_INTERP"); mode != "" {
-		p.env = append(p.env, "GRSH_INTERP="+mode)
-	}
+	p.env = append(p.env, interpEnv()...)
 	// As the reader does it, with no argument: HOME is what makes it safe.
 	if out := p.run(home, p.grsh, filepath.Join(bookExamples(t), "playground.grsh")); out != "ready: "+p.dir+"\n" {
 		t.Fatalf("playground.grsh printed %q", out)

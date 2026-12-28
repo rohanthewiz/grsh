@@ -14,6 +14,9 @@ import (
 // buildBinary compiles grsh once per test run.
 func buildBinary(t *testing.T) string {
 	t.Helper()
+	// It inherits this, and go test has to know that the results depend on it
+	// (interp.walkByDefault).
+	_ = os.Getenv("GRSH_INTERP")
 	dir := t.TempDir()
 	bin := filepath.Join(dir, "grsh")
 	cmd := exec.Command("go", "build", "-o", bin, ".")

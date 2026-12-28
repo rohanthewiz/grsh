@@ -5,6 +5,9 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -525,6 +528,25 @@ default:
 		case walk && (compiled || loops != 0):
 			t.Error("GRSH_INTERP=walk: something was compiled anyway")
 		}
+	}
+}
+
+// TestEvaluatorIsNoted: go test's cache has to know that GRSH_INTERP matters, or
+// `GRSH_INTERP=walk go test` answers with the results of the compiled run
+// (N-108). It knows the variables that a test binary writes to its test log, so
+// this looks at the log of one other test.
+func TestEvaluatorIsNoted(t *testing.T) {
+	log := filepath.Join(t.TempDir(), "testlog")
+	out, err := exec.Command(os.Args[0], "-test.run=^TestLoopAllocationShape$", "-test.testlogfile="+log).CombinedOutput()
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	b, err := os.ReadFile(log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(b), "\ngetenv GRSH_INTERP\n") {
+		t.Errorf("GRSH_INTERP is not in the test log:\n%s", b)
 	}
 }
 

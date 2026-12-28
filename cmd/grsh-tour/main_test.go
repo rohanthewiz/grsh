@@ -30,6 +30,9 @@ import (
 // happens for real, which is the half under test.
 func runTour(t *testing.T, args []string, fn func(base string)) (code int, stdout, stderr string) {
 	t.Helper()
+	// A visitor's worker inherits this, and go test has to know that the
+	// results depend on it (interp.walkByDefault).
+	_ = os.Getenv("GRSH_INTERP")
 	defer swap(t, &serve, func(s *tour.Server, ready <-chan struct{}) error {
 		errc := make(chan error, 1)
 		go func() { errc <- s.Run() }()

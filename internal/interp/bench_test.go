@@ -288,7 +288,7 @@ func TestLoopAllocationShape(t *testing.T) {
 	for _, shape := range loopShapes {
 		t.Run(shape.name, func(t *testing.T) {
 			want := shape.allocs
-			if walkByDefault {
+			if walkByDefault() {
 				want = shape.walkAllocs
 			}
 			got := perIterationAllocs(t, shape.body)

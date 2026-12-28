@@ -565,7 +565,7 @@ func New(sh *shellexec.State, builtinFns map[string]any) *Interp {
 	for k, v := range builtinFns {
 		g.Define(k, v)
 	}
-	return &Interp{sh: sh, globals: g, id: interpIDs.Add(1), walkOnly: walkByDefault}
+	return &Interp{sh: sh, globals: g, id: interpIDs.Add(1), walkOnly: walkByDefault()}
 }
 
 // WrapBuiltins puts wrap's result in the place of each builtin function, for a

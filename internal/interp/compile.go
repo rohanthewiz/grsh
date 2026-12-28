@@ -5,6 +5,7 @@ import (
 	"go/ast"
 	"go/token"
 	"os"
+	"sync"
 
 	"github.com/rohanthewiz/grsh/internal/shellexec"
 )
@@ -76,9 +77,21 @@ type execFn func(in *Interp, env *Env) (control, error)
 // condFn is a compiled condition: evalBool for one node.
 type condFn func(in *Interp, env *Env) (bool, error)
 
-// walkByDefault is New's walkOnly. Read once, at start-up: it is a switch
-// for checking the compiler, not a setting a session changes.
-var walkByDefault = os.Getenv("GRSH_INTERP") == "walk"
+// walkByDefault is New's walkOnly. Read once, by the first New: it is a
+// switch for checking the compiler, not a setting a session changes.
+//
+// By the first New, and not as the package is initialized, for the sake of
+// `go test`. Its cache goes by the variables that a test binary reads, and
+// it notes them only while the tests run (testing.M.Run):
+//
+//	package init ─▶ TestMain ─▶ m.Run: ┌ noted: test, test, ... ┐ ─▶ exit
+//	      ▲                            └───────────▲────────────┘
+//	      └ was read here, so `walk` got           └ the first New
+//	        "(cached)" from the compiled run
+//
+// A test that only starts another process has no New of its own. It has to
+// read the variable itself, or its results are cached for both (N-108).
+var walkByDefault = sync.OnceValue(func() bool { return os.Getenv("GRSH_INTERP") == "walk" })
 
 // codeCacheMax bounds a unit's compiled-code maps, for the reason
 // litCacheMax bounds its literals. A {expr} fragment is re-parsed into

@@ -304,6 +304,9 @@ go test ./...
 `go test ./...` caches per package, and the pty and tour tests build or
 serve things the change may be in — use `-count=1` when a change to
 `internal/tutor` or `internal/tour` needs to reach them.
+`GRSH_INTERP=walk go test ./...` runs the same tests on the tree walker. It never
+answers with what is cached of the usual run, and going from one to the other
+runs many of the tests again.
 
 On macOS the tests also replay [the book](docs/book/README.md) and this page:
 every recorded output is compared with what grsh prints now
