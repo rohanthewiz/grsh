@@ -32,7 +32,7 @@ Earlier closures live in the session docs.
   performance, **[ux]** usability — so the list reads by concern as well
   as by ID.
 
-**Next ID: N-110**
+**Next ID: N-112**
 
 ## Open
 
@@ -51,14 +51,20 @@ Earlier closures live in the session docs.
 Items whose remaining work is purely testing — run, measure, or write or
 repair a test. No product change is planned unless the check finds one.
 
-- **N-108** · raised `2026-1226-0833-n105-n106-job-names-and-the-lost-rest` · value medium
-  **`GRSH_INTERP=walk go test` can give back the results of the other evaluator.**
-  `walkByDefault` (interp/compile.go) reads the variable as the package is
-  initialized. That is before `go test` begins to note which variables a test
-  reads, so its cache does not know about this one, and says `(cached)` for code
-  that never ran with `walk`. `-count=1` is the way round it. Have the test
-  binaries read it once more where it is noted (a TestMain), and check that a
-  change of the variable is no longer cached. Then run all of `walk` once.
+- **N-110** · raised `2026-1228-1319-n108-walk-and-the-test-cache` · value medium
+  **Tests of `cmd/grsh` with a time limit fail on a busy machine.**
+  `TestChainAtTheEnd` wants grsh to be gone within 1.5 s, also in the cases that
+  have to wait for something (`over in time` sleeps for 0.7 s, `wait` for 0.1 s).
+  When it took 28 ms to start a process, and not 1 or 2, it failed in 3 of 6 runs of
+  the package, and in none of 8 by itself. `TestResume/ctrl+c in for {}` failed
+  once, with nothing in its log. Have the limit only where grsh must not stay, with
+  a longer sleep behind it, and find out what the Ctrl+C came too early for.
+
+- **N-111** · raised `2026-1228-1319-n108-walk-and-the-test-cache` · value low
+  **The shards of TestCrash outlive a `go test` that times out.** They are processes
+  of their own, started without a time limit, so after the panic of the parent all
+  eight go on for minutes, and slow down whatever is run next. Give them the
+  parent's deadline (`t.Deadline`) as their `-test.timeout`.
 
 ## Roadmap
 
@@ -161,6 +167,17 @@ Wanted, but not next.
 ## Closed
 
 Newest first. Earlier closures live in the session docs.
+
+- **N-108** · raised `2026-1226-0833-n105-n106-job-names-and-the-lost-rest` · closed 2026-12-28, `2026-1228-1319-n108-walk-and-the-test-cache`
+  **`GRSH_INTERP=walk go test` runs with `walk`.** The first `interp.New` reads the
+  variable now, and that is inside a test, where `go test` notes it. A TestMain, as
+  this item proposed, is too early: noting begins in `m.Run`. Tests that only start
+  other processes read it themselves (cmd/grsh, both tour packages, TestCrash). The
+  pty tests of `repl` made up an environment without it, so they had always run
+  compiled, and pass it on now. Checked by TestEvaluatorIsNoted, which fails with
+  either of the early reads, and by going from one evaluator to the other: nothing
+  that runs Go code is `(cached)`. All of `walk` ran, TestCrash and the pty tests
+  included, and found no difference.
 
 - **N-107** · raised `2026-1226-0833-n105-n106-job-names-and-the-lost-rest` · closed 2026-12-28, `2026-1228-1202-n107-where-a-resumed-job-began`
   **A job that a resume began in the middle is started again from there.** goLive
