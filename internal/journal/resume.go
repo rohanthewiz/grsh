@@ -315,13 +315,28 @@ func (r *Run) inDoubt(opt Options, e *Event) (again bool, err error) {
 func (r *Run) jobInDoubt(opt Options, e *Event) (again bool, err error) {
 	text, done, redo := "this background job was still running when the script ended. It may be running now\n"+eventList(r, e),
 		"done, take it as finished", "start it again"
+	// running is the part that is in doubt. What an earlier attempt has done is not
+	// in it, and is named by itself: it is not going to be started again.
+	running, before := strings.TrimSuffix(e.Text, " &"), ""
+	if e.lost.Rest != "" {
+		running = e.lost.Before
+	}
+	if rest, ok := e.began.after(running); ok && e.began.At > 0 {
+		running, before = rest, fmt.Sprintf("  This was done before:     %s\n", e.began.Front)
+	}
 	if l := e.lost; l.Rest != "" {
-		text = "this background job was still running when the script ended, and the rest of it was not started\n" + eventList(r, e) +
-			fmt.Sprintf("  This may be running now:  %s\n  This was not started:     %s\n", l.Before, l.Rest)
+		text = "this background job was still running when the script ended, and the rest of it was not started\n" + eventList(r, e) + before +
+			fmt.Sprintf("  This may be running now:  %s\n  This was not started:     %s\n", running, l.Rest)
 		redo = "start all of it again"
 		if l.Due {
 			done = "done, so start the rest"
 		}
+	} else if before != "" {
+		text = "this background job was still running when the script ended\n" + eventList(r, e) + before +
+			fmt.Sprintf("  This may be running now:  %s\n", running)
+	}
+	if before != "" {
+		redo = "start it again, without what was done"
 	}
 	q := question{text: text, answers: []answer{{done, "--in-doubt=" + Done}}}
 	if !r.pidRead(e) {

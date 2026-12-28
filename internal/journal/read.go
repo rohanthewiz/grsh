@@ -45,6 +45,7 @@ type Run struct {
 	input, boot     string
 	copies          map[string]string // the kept copies of sourced files, with their paths
 	lost            map[int64]lost    // what jobs had still to start, by their events
+	began           map[int64]began   // where jobs began that a resume has started, by the same
 }
 
 // The states of a run that has not written down how it ended.
@@ -77,9 +78,11 @@ type Event struct {
 	// is not quite what its row says, assumed ones included.
 	assumed, rerun, changed bool
 	// lost is what a job had still to start, for one with no end. goOn is set if a
-	// resume is to start that, and nothing in front of it.
-	lost lost
-	goOn bool
+	// resume is to start that, and nothing in front of it. began is where the job
+	// began the last time, which is where it begins if it is started again.
+	lost  lost
+	goOn  bool
+	began began
 }
 
 // Command reports whether the event is something the script did, and not a
@@ -226,7 +229,7 @@ func (r *Run) readFacts(db *bytdb.Engine) error {
 	r.Name, r.how, r.input, r.event, r.said = facts["name"], facts["how"], facts["input"], num("event"), num("said")
 	r.unwound, r.boot = num("unwound"), facts["boot"]
 	r.cleaned, r.noHold = facts["cleaned"] != "", facts["nohold"] != ""
-	r.copies, r.lost = map[string]string{}, map[int64]lost{}
+	r.copies, r.lost, r.began = map[string]string{}, map[int64]lost{}, map[int64]began{}
 	for k, v := range facts {
 		if name, ok := strings.CutPrefix(k, copyFact); ok {
 			r.copies[name] = v
@@ -238,6 +241,14 @@ func (r *Run) readFacts(db *bytdb.Engine) error {
 				return serr.Wrap(err, "op", "read the journal", "run", r.ID)
 			}
 			r.lost[seq] = l
+		}
+		if name, ok := strings.CutPrefix(k, beganFact); ok && v != "" {
+			seq, _ := strconv.ParseInt(name, 10, 64)
+			var b began
+			if err := json.Unmarshal([]byte(v), &b); err != nil {
+				return serr.Wrap(err, "op", "read the journal", "run", r.ID)
+			}
+			r.began[seq] = b
 		}
 	}
 	r.Started, r.Ended = microTime(facts["started"]), microTime(facts["ended"])
@@ -273,6 +284,7 @@ func (r *Run) readEvents(db *bytdb.Engine, dir string) error {
 			// A job that has an end as well has got to it after all: what was next
 			// was passed over.
 			e.lost = r.lost[e.Seq]
+			e.began = r.began[e.Seq]
 		}
 		if e.outfile != "" {
 			if e.Out, err = os.ReadFile(filepath.Join(dir, e.outfile)); err != nil {

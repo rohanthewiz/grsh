@@ -406,6 +406,18 @@ func (s *Step) rest(i int) *Step {
 	return &Step{Pipes: s.Pipes[i:], Ops: s.Ops[i:], Background: s.Background, Loc: s.Loc}
 }
 
+// Front is what is in front of pipeline i of a job's chain, with the operator that
+// joins the two: `a &&` for the b of `a && b &`. It is empty for the first one. Line
+// begins with it and a space, so a Recorder that has kept both can take them apart
+// without parsing anything.
+func (s *Step) Front(i int) string {
+	if i == 0 {
+		return ""
+	}
+	front := Step{Pipes: s.Pipes[:i], Ops: s.Ops[:i-1]}
+	return front.Line() + " " + opText(s.Ops[i-1])
+}
+
 func opText(op shellparse.LogicOp) string {
 	if op == shellparse.OrOp {
 		return "||"

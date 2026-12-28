@@ -977,6 +977,10 @@ would answer the question.
 | `--in-doubt=rerun` | run a command that has no end again |
 | `--in-doubt=done` | take it as done |
 
+Of a job like `a && b &`, only the part that was running is in doubt. "Done"
+goes on with what comes after it. If the run is then cut off again, with `b`
+running, starting the job again starts `b`, and not `a`.
+
 `--from` also works for a run that got to its end. It is refused for a place
 that a `defer` has made impossible: one between making a temp directory and
 using it, when the directory is gone. grsh then names the nearest line before

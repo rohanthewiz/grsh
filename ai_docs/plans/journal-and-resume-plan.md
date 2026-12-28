@@ -240,6 +240,7 @@ their recorded statuses.
 | `cmd &` | start row at launch, end row from the job | recreate the finished job |
 | a job still running when the run ended | start row only | in doubt, as after a crash |
 | what such a job had still to start (`b` of `a && b &`) | a fact in the run table, `lost N` | started, if `a` is said to be done |
+| where such a job began, if a resume has started it in the middle | a fact in the run table, `began N` | it begins there, if it is started again |
 
 Three consequences worth stating:
 

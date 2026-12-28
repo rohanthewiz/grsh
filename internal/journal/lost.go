@@ -80,6 +80,50 @@ func (j *Journal) JobKept(job *shellexec.Step) {
 	e.lost = lost{}
 }
 
+// began is where a job began, for one that a resume has started in the middle.
+//
+//	attempt 1   a && b &   a is running at the end, and b is lost
+//	attempt 2       b &    "done" was said of a, so this is what is started
+//	attempt 3       b &    if b was running at the end of 2, only b is in doubt
+//
+// Without it, "start it again" would run a for a second time in attempt 3, after
+// somebody has said that it is done (N-107).
+//
+// It is a fact in the run table like lost, for the same reasons. But it is written
+// by goLive, in the transaction that makes the run live, which is before the job
+// starts anything. So it is there after a kill -9 as well.
+type began struct {
+	At int `json:"at"` // the pipeline it began with, 0 if that is the first one
+	// Front is what comes before that, with its operator: `a &&`. The operator
+	// counts, since b was the next one because of it. In `a || b &` it would not be.
+	Front string `json:"front"`
+}
+
+// beganFact is how the facts begin that say where a job began. The number of its
+// event follows.
+const beganFact = "began "
+
+func beganKey(seq int64) string { return beganFact + strconv.FormatInt(seq, 10) }
+
+// value is the fact, which is empty for a job that began at its beginning.
+func (b began) value() (string, error) {
+	if b.At == 0 {
+		return "", nil
+	}
+	v, err := json.Marshal(b)
+	return string(v), err
+}
+
+// after returns what text, all or the first part of a job, has behind b.Front. ok is
+// false if it does not begin like that, so that it is not a job that can begin where
+// this one did. The texts can be compared as in startsLike.
+func (b began) after(text string) (rest string, ok bool) {
+	if b.At == 0 {
+		return text, true
+	}
+	return strings.CutPrefix(text, b.Front+" ")
+}
+
 // certain reports whether nothing of the job is in doubt: it was stuck in opening a
 // file, with nothing running.
 func (l lost) certain() bool { return l.Rest != "" && !l.Running }

@@ -166,6 +166,12 @@ func (j *Journal) differs(old *Event, k kind, at shellexec.Loc, text, cwd, fp st
 			keepText = "start the rest of the new one"
 		}
 	}
+	if old.rerun && old.began.At > 0 {
+		msg += "\n  Done before of the old one:  " + old.began.Front
+		if _, ok := old.began.after(text); ok {
+			keepText = "start the rest of the new one" // what was done is the same in both
+		}
+	}
 	// The old result will do for the same sort of thing only. `cd` and `source`
 	// have none: the script needs what they do to the shell.
 	callee := func(s string) string { return s[:strings.IndexAny(s+"(", "( ")] }
@@ -212,8 +218,15 @@ func (j *Journal) again(step *shellexec.Step, k kind, old *Event) (shellexec.Ver
 			if from < 0 {
 				_ = old.assume()
 			}
+		} else if _, ok := old.began.after(step.Line()); ok && old.rerun {
+			// It begins where it did the last time, as what is in front of that is
+			// done. A job that has been edited there is another one, and all new.
+			from = old.began.At
 		}
 		if from >= 0 && (old.rerun || old.goOn) {
+			// Written down by goLive, which is what the job waits for. Until then
+			// the run is to stay as it was.
+			old.began = began{At: from, Front: step.Front(from)}
 			e := &event{Event: *old, inTable: true} // its End is still to come
 			e.lost = lost{}                         // see goLive
 			j.open[step] = e
@@ -362,6 +375,23 @@ func (j *Journal) goLive(at shellexec.Loc) {
 		for seq := range re.run.lost {
 			if !j.abandon || seq >= re.at {
 				facts[lostKey(seq)] = ""
+			}
+		}
+		// Where a job began stays true, but for the numbers that other events get.
+		for seq := range re.run.began {
+			if seq >= re.at {
+				facts[beganKey(seq)] = ""
+			}
+		}
+		for i := range re.events {
+			// The jobs that are being started, as again has settled it. One that begins
+			// at its beginning is written too, over what there may be from before.
+			if e := &re.events[i]; e.rerun || e.goOn {
+				v, err := e.began.value()
+				if err != nil {
+					return err
+				}
+				facts[beganKey(e.Seq)] = v
 			}
 		}
 		if err := putFacts(tx, facts); err != nil {

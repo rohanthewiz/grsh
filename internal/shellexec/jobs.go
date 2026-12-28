@@ -144,11 +144,16 @@ func (t *JobTable) Add(cmdline string) *Job {
 	return j
 }
 
-// launched notes what j is going to run, and what it waits for before that. Under
-// the lock, for Halt: it may look at any time, and passes over a job without this.
-func (t *JobTable) launched(j *Job, held <-chan struct{}, chain *Step) {
+// launched notes what j is going to run, from which pipeline on (Verdict.From), and
+// what it waits for before that. Under the lock, for Halt: it may look at any time,
+// and passes over a job without this.
+//
+// at is set here and not only by advance. If Settle gives up on a job before its
+// goroutine has got anywhere, what is lost begins there, and not with something that
+// an earlier run has done.
+func (t *JobTable) launched(j *Job, held <-chan struct{}, chain *Step, from int) {
 	t.mu.Lock()
-	j.held, j.chain = held, chain
+	j.held, j.chain, j.at = held, chain, from
 	t.mu.Unlock()
 }
 
@@ -741,7 +746,7 @@ func launchJob(st *State, ao *shellparse.AndOr, ev WordEvaluator, stdio Stdio) (
 		st.Jobs.finish(job, v.Status)
 		return 0, nil
 	}
-	st.Jobs.launched(job, v.After, step)
+	st.Jobs.launched(job, v.After, step, v.From)
 	// The End is the job's to report, from its goroutine, and to the recorder
 	// that saw it begin.
 	var ended func(status int)

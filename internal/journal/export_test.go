@@ -101,6 +101,9 @@ func (r *Run) Cleaned() bool { return r.cleaned }
 // Unstarted is what the run says is lost of a job.
 func (e *Event) Unstarted() string { return e.lost.Rest }
 
+// Began is what the run says was done of a job before it was started the last time.
+func (e *Event) Began() string { return e.began.Front }
+
 // Captured reports whether the command is in a $(...).
 func (e *Event) Captured() bool { return e.captured() }
 

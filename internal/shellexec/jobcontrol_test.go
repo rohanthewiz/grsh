@@ -2,6 +2,7 @@ package shellexec
 
 import (
 	"bytes"
+	"context"
 	"os"
 	"os/exec"
 	"slices"
@@ -170,14 +171,18 @@ func TestLost(t *testing.T) {
 		running      bool
 		before, rest string
 		due          int
+		front        string // Step.Front of the same place
 	}{
-		{0, false, "", src, 0},
-		{1, true, "a", "|| b > 'x y' && c | d || e &", 2}, // a went well, so b is passed over
-		{1, false, "a", "b > 'x y' && c | d || e &", 1},   // a has failed, and it was b's turn
-		{2, true, "a || b > 'x y'", "&& c | d || e &", 2},
-		{3, true, "a || b > 'x y' && c | d", "|| e &", -1},
-		{3, false, "a || b > 'x y' && c | d", "e &", 3},
+		{0, false, "", src, 0, ""},
+		{1, true, "a", "|| b > 'x y' && c | d || e &", 2, "a ||"}, // a went well, so b is passed over
+		{1, false, "a", "b > 'x y' && c | d || e &", 1, "a ||"},   // a has failed, and it was b's turn
+		{2, true, "a || b > 'x y'", "&& c | d || e &", 2, "a || b > 'x y' &&"},
+		{3, true, "a || b > 'x y' && c | d", "|| e &", -1, "a || b > 'x y' && c | d ||"},
+		{3, false, "a || b > 'x y' && c | d", "e &", 3, "a || b > 'x y' && c | d ||"},
 	} {
+		if got := job.Front(tc.at); got != tc.front {
+			t.Errorf("in front of %d: %q, want %q", tc.at, got, tc.front)
+		}
 		l := Lost{Job: job, At: tc.at, Running: tc.running}
 		if l.Before() != tc.before || l.Rest() != tc.rest || l.Due() != tc.due {
 			t.Errorf("at %d, running %v: %q, %q, %d", tc.at, tc.running, l.Before(), l.Rest(), l.Due())
@@ -263,6 +268,21 @@ func TestJobFrom(t *testing.T) {
 		if n := len(rec.log); n != 2 || rec.log[1] != "end 0 "+tc.line {
 			t.Errorf("%s from %d: recorded %q", tc.line, tc.from, rec.log)
 		}
+	}
+}
+
+// TestLostBeforeItBegins: a job that is to begin in the middle, and that Settle gives
+// up on before it has got anywhere, has not lost what is in front of that.
+func TestLostBeforeItBegins(t *testing.T) {
+	jobs := NewJobTable()
+	chain := &Step{Pipes: [][]Stage{{{Argv: []string{"a"}}}, {{Argv: []string{"b"}}}}, Ops: []shellparse.LogicOp{shellparse.AndOp}, Background: true}
+	j := jobs.Add(chain.Line())
+	jobs.launched(j, nil, chain, 1) // and its goroutine is never scheduled
+	late, cancel := context.WithCancel(context.Background())
+	cancel()
+	l, ok := jobs.settle(j, late)
+	if !ok || l.Rest() != "b &" {
+		t.Errorf("lost %v %q, want b &", ok, l.Rest())
 	}
 }
 
